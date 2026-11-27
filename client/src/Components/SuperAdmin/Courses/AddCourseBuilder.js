@@ -189,14 +189,23 @@ function aiCopyOf(t) {
   let status = t?.compressedVideoStatus && matchesVideo ? t.compressedVideoStatus
     : (t?.compressedVideoStatus ? 'processing' : null);
   if (!status && t?.videoUrl && t?.compressedVideoError) status = 'retry';
-  return { status, size: t?.compressedVideoSize || null, error: t?.compressedVideoError || null };
+  return {
+    status, size: t?.compressedVideoSize || null, error: t?.compressedVideoError || null,
+    // The server is making this video's copy right now (a copy of an older video is not:
+    // Generate starts a new one), so the quiz popup waits for it with Generate disabled.
+    running: t?.compressedVideoStatus === 'processing' && matchesVideo,
+  };
 }
-const formatMB = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+const formatMB = (bytes) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+// How often the quiz popup re-reads a compressed copy that is still being made.
+const AI_COPY_POLL_MS = 5000;
+// Quiz popup, while the lesson's compressed copy is being made (Generate is disabled).
+const COMPRESSING_NOTE = `Compressing the lesson video to under ${COMPRESSED_LESSON_VIDEO_LABEL} for AI quiz generation. Please wait…`;
 // One line about the compressed copy, for the lesson popup and the quiz popup.
+// Nothing is shown while the copy is being made; the note appears once it is ready.
 function aiCopyNote(aiCopy) {
   switch (aiCopy?.status) {
     case 'ready': return `Compressed copy for AI QA ready${aiCopy.size ? ` (${formatMB(aiCopy.size)})` : ''}.`;
-    case 'processing': return `Making the compressed copy (up to ${COMPRESSED_LESSON_VIDEO_LABEL}) for AI QA… This can take a few minutes.`;
     case 'failed': return `The compressed copy for AI QA could not be made${aiCopy.error ? `: ${aiCopy.error}` : '.'} Please upload the video again.`;
     case 'retry': return 'The compressed copy for AI QA could not be made last time. It is made again when you click Generate.';
     default: return '';
@@ -656,6 +665,22 @@ export default function AddCourseBuilder({ editId } = {}) {
     setQuizModal(null);
     resetQAPanelState();
   }
+
+  // While the picked lesson's compressed copy is being made, the quiz popup re-reads it
+  // every few seconds: the progress and time left update, and once the copy is ready the
+  // "ready" note shows and Generate is enabled.
+  const pickedQuizLesson = quizModal
+    ? quizLessonsOf(quizModal.chIdx).find(l => String(l.serverId) === quizLessonId)
+    : null;
+  const quizLessonCompressing = pickedQuizLesson?.aiCopy?.running === true;
+  useEffect(() => {
+    if (!quizModal || !quizLessonCompressing || !pickedQuizLesson) return undefined;
+    const { chIdx } = quizModal;
+    const lessonServerId = pickedQuizLesson.serverId;
+    const timer = setInterval(() => { refreshLessonAiCopy(chIdx, lessonServerId); }, AI_COPY_POLL_MS);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quizModal?.chIdx, quizLessonId, quizLessonCompressing]);
   // Generated QA delete icon: removes the question from the database for good.
   async function deletePoolQuestion({ q, kind }) {
     const id = String(q._id);
@@ -793,9 +818,14 @@ export default function AddCourseBuilder({ editId } = {}) {
       toast.success(`${newQAs.length} questions generated from "${lesson.name}".`);
       if (res?.warning) toast.warning(res.warning); // e.g. a difficulty tier could not be generated
     } catch (err) {
-      toast.warning(err?.message || 'Failed to generate questions.');
-      // e.g. "still being compressed": show the copy's current state.
-      refreshLessonAiCopy(chIdx, lesson.serverId);
+      // e.g. the compressed copy isn't made yet (the server has now started it): the popup
+      // shows its progress and enables Generate when it is ready, instead of an error.
+      const aiCopy = await refreshLessonAiCopy(chIdx, lesson.serverId);
+      if (aiCopy?.running) {
+        toast.info('The lesson video is being compressed first. Generate will be available as soon as it is ready.');
+      } else {
+        toast.warning(err?.message || 'Failed to generate questions.');
+      }
     } finally {
       setQuizQAGenerating(false);
     }
@@ -2624,7 +2654,7 @@ export default function AddCourseBuilder({ editId } = {}) {
       <div className={s.modalOverlay}>
         <div className={`${s.quizModalBox} ${s.quizModalBoxWide}`} aria-busy={quizQAGenerating}>
           {quizQAGenerating && (
-            <QAGenerateOverlay text="Sending the compressed lesson video to AI and creating the questions in Hindi. Long videos can take a few minutes, so please keep this window open." />
+            <QAGenerateOverlay text="Sending the compressed lesson video to AI and creating the questions in Hindi. So please keep this window open." />
           )}
           {/* Header */}
           <div className={s.quizModalHeader}>
@@ -2961,16 +2991,21 @@ export default function AddCourseBuilder({ editId } = {}) {
                     ) : (
                       <p className={s.quizLessonHint}>This chapter has no lesson yet. Add the lesson video first.</p>
                     )}
-                    {isLessonPicked && aiCopyNote(quizLessons.find(l => String(l.serverId) === quizLessonId)?.aiCopy) && (
-                      <p className={s.quizLessonHint} role="status">
-                        {aiCopyNote(quizLessons.find(l => String(l.serverId) === quizLessonId)?.aiCopy)}
+                    {isLessonPicked && quizLessonCompressing ? (
+                      <p className={s.quizLessonHint} role="status" aria-live="polite">
+                        {COMPRESSING_NOTE}
                       </p>
-                    )}
+                    ) : isLessonPicked && aiCopyNote(pickedQuizLesson?.aiCopy) ? (
+                      <p className={s.quizLessonHint} role="status" aria-live="polite">
+                        {aiCopyNote(pickedQuizLesson?.aiCopy)}
+                      </p>
+                    ) : null}
                   </div>
 
                   <button type="button" className={s.btnGenerate}
-                    disabled={quizQAGenerating || !isLessonPicked}
-                    title={isLessonPicked ? undefined : 'Select a lesson video first'}
+                    disabled={quizQAGenerating || !isLessonPicked || quizLessonCompressing}
+                    title={!isLessonPicked ? 'Select a lesson video first'
+                      : quizLessonCompressing ? 'Available once the compressed copy of the lesson video is ready' : undefined}
                     onClick={generateQuizQA}>
                     {quizQAGenerating ? (
                       <>
