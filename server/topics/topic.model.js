@@ -25,6 +25,10 @@ const TopicSchema = new Schema({
   compressedVideoSize: { type: Number, default: null }, // bytes
   compressedVideoError: { type: String, default: null },
   compressedVideoStartedAt: { type: Date, default: null }, // when the current compression began
+  // While it is being made: % encoded (null: waiting to start) and estimated seconds left
+  // (null: not measurable yet) — shown in the course builder's quiz popup.
+  compressedVideoProgress: { type: Number, default: null },
+  compressedVideoEtaSec: { type: Number, default: null },
   // Compressed lesson video → OpenAI transcription → transcript, used to generate
   // Quiz/Aptitude QA (topic.transcript.js). transcriptVideoUrl is the compressed copy the
   // transcript was made from; a replaced video no longer matches it, so its transcript is

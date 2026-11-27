@@ -9,7 +9,6 @@ import IndustryTypeTree from './IndustryTypeTree';
 import sPage from "./AddOrganization.module.css";
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { withAdminKit } from '../AdminKit/AdminKit';
-import { orDash } from '../../../lib/displayValue';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -35,12 +34,6 @@ const OwnerIcon = (
   </svg>
 );
 
-const CoursesIcon = (
-  <svg viewBox="0 0 20 20" fill="#7c3aed">
-    <path d="M9 4.804A7.968 7.968 0 005.5 4c-1.255 0-2.443.29-3.5.804v10A7.969 7.969 0 015.5 14c1.669 0 3.218.51 4.5 1.385A7.962 7.962 0 0114.5 14c1.255 0 2.443.29 3.5.804v-10A7.968 7.968 0 0014.5 4 7.962 7.962 0 009 5.189V4.804z" />
-  </svg>
-);
-
 // Optional 10-digit Indian mobile number, with or without a +91 country code
 // (matches the "+91 98765 43210" format already used elsewhere,
 // e.g. client/src/Components/StoreOwner/AddLearner/AddLearner.js).
@@ -60,23 +53,12 @@ export default function AddOrganization() {
   const [ownerConfirmPassword, setOwnerConfirmPassword] = useState('');
   const [pwReadOnly, setPwReadOnly]             = useState(true);
   const [confirmPwReadOnly, setConfirmPwReadOnly] = useState(true);
-  const [courses, setCourses]                   = useState([]);
-  const [selectedCourses, setSelectedCourses]   = useState([]);
-  const [courseSearch, setCourseSearch]         = useState('');
   const [errors, setErrors]                     = useState({});
   const [submitting, setSubmitting]             = useState(false);
 
   useEffect(() => {
-    Promise.all([
-      apiServiceHandler('GET', 'course/list-pagination?limit=500&page=1&status=published'),
-      apiServiceHandler('GET', 'industry-type/list-all'),
-    ])
-      .then(([courseRes, indRes]) => {
-        const list = Array.isArray(courseRes?.data) ? courseRes.data
-          : Array.isArray(courseRes?.data?.courses) ? courseRes.data.courses
-          : Array.isArray(courseRes?.courses) ? courseRes.courses
-          : [];
-        setCourses(list);
+    apiServiceHandler('GET', 'industry-type/list-all')
+      .then(indRes => {
         const types = Array.isArray(indRes?.data) ? indRes.data : (Array.isArray(indRes) ? indRes : []);
         setIndustryTypes(types);
       })
@@ -94,30 +76,6 @@ export default function AddOrganization() {
     setLogoFile(null);
     setLogoPreview('');
   }
-
-  function toggleCourse(id) {
-    setSelectedCourses(prev =>
-      prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id]
-    );
-  }
-
-  function toggleSelectAll() {
-    const visible = filteredCourses.map(c => String(c._id));
-    const allSelected = visible.every(id => selectedCourses.includes(id));
-    if (allSelected) {
-      setSelectedCourses(prev => prev.filter(id => !visible.includes(id)));
-    } else {
-      setSelectedCourses(prev => [...new Set([...prev, ...visible])]);
-    }
-  }
-
-  const filteredCourses = courses.filter(c =>
-    (c.title ?? c.name ?? '').toLowerCase().includes(courseSearch.toLowerCase())
-  );
-
-  const allVisibleSelected =
-    filteredCourses.length > 0 &&
-    filteredCourses.every(c => selectedCourses.includes(String(c._id)));
 
   function validate() {
     const e = {};
@@ -145,7 +103,6 @@ export default function AddOrganization() {
       const fd = new FormData();
       fd.append('org_name', orgName.trim());
       fd.append('ownerId', '');
-      fd.append('course_ids', JSON.stringify(selectedCourses));
       fd.append('industryTypeIds', JSON.stringify(industryTypeIds));
       fd.append('status', 'active');
       if (logoFile) fd.append('org_logo', logoFile);
@@ -166,15 +123,6 @@ export default function AddOrganization() {
 
       if (orgId && userId) {
         await apiServiceHandler('PUT', `organization/update/${orgId}`, { ownerId: userId });
-      }
-
-      if (orgId && selectedCourses.length > 0) {
-        await Promise.all(
-          selectedCourses.map(courseId =>
-            apiServiceHandler('POST', 'organization-course/create', { orgId, courseId, status: 'active' })
-              .catch(() => null)
-          )
-        );
       }
 
       toast.success('Organization created successfully.');
@@ -320,58 +268,6 @@ export default function AddOrganization() {
                 {errors.owner_confirm && <span className={s.errorMsg}>{errors.owner_confirm}</span>}
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* ── Courses ── */}
-        <div className={s.sectionCard}>
-          <div className={s.sectionHeader}>
-            <div className={s.sectionHeaderLeft}>
-              {CoursesIcon} Courses
-              {selectedCourses.length > 0 && (
-                <span className={s.coursesBadge}>{selectedCourses.length} selected</span>
-              )}
-            </div>
-          </div>
-          <div className={s.sectionBody}>
-            <input
-              className={s.input}
-              type="text"
-              placeholder="Search courses…"
-              value={courseSearch}
-              onChange={e => setCourseSearch(e.target.value)}
-              autoComplete="off"
-            />
-            {courses.length === 0 ? (
-              <p className={s.coursesEmpty}>No courses available.</p>
-            ) : (
-              <div className={s.coursesContainer}>
-                <label className={s.courseSelectAllRow}>
-                  <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} autoComplete="off" />
-                  <span>Select All</span>
-                </label>
-                <div className={s.coursesList} style={{ maxHeight: 200, overflowY: 'auto', overflowX: 'hidden' }}>
-                  {filteredCourses.length === 0 ? (
-                    <p className={s.coursesEmpty}>No matching courses.</p>
-                  ) : (
-                    filteredCourses.map(course => {
-                      const cid = String(course._id);
-                      return (
-                        <label key={cid} className={s.courseRow}>
-                          <input
-                            type="checkbox"
-                            checked={selectedCourses.includes(cid)}
-                            onChange={() => toggleCourse(cid)}
-                            autoComplete="off"
-                          />
-                          <span className={s.courseTitle}>{orDash(course.title || course.name)}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         </div>
 

@@ -16,6 +16,7 @@ import {
     initialVideoStatus, isLocalUploadPath, queueVideoConversion,
     isAllowedVideoName, ALLOWED_VIDEO_FORMATS_LABEL, MAX_VIDEO_BYTES, MAX_VIDEO_LABEL,
 } from '../_helpers/videoConvert.js';
+import { deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -195,7 +196,12 @@ const updateCourse = async (req, res, next) => {
             const data = await CourseHelper.updateCourse(req.params.id, body);
             if (!data) removeUploadedFiles(req.files); // no such course: nothing references the upload
             // updateCourse returns the course as it was *before* the update, so use what was saved.
-            else if (req.files?.intro_video?.[0]) afterIntroVideoSaved({ _id: data._id, ...body });
+            else if (req.files?.intro_video?.[0]) {
+                afterIntroVideoSaved({ _id: data._id, ...body });
+                // The intro video it replaced (up to 2 GB) is no longer used: remove it from disk.
+                // deleteVideoFiles keeps a file another course or lesson still points at.
+                if (data.intro_video && data.intro_video !== body.intro_video) void deleteVideoFiles([data.intro_video]);
+            }
             res.status(200).json({ status: 200, message: "Successfully updated.", data });
         } catch (error) {
             removeUploadedFiles(req.files);

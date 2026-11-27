@@ -114,10 +114,12 @@ function uploadError(err) {
 const SERVER_ONLY_FIELDS = [
     'videoStatus', 'compressedVideoUrl', 'compressedSourceUrl', 'compressedVideoStatus',
     'compressedVideoSize', 'compressedVideoError', 'compressedVideoStartedAt',
+    'compressedVideoProgress', 'compressedVideoEtaSec',
 ];
 const NO_COMPRESSED_VIDEO = {
     compressedVideoUrl: null, compressedSourceUrl: null, compressedVideoStatus: null,
     compressedVideoSize: null, compressedVideoError: null, compressedVideoStartedAt: null,
+    compressedVideoProgress: null, compressedVideoEtaSec: null,
 };
 
 async function applyLessonVideo(body, files) {

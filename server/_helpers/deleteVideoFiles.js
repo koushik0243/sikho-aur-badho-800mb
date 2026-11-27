@@ -25,6 +25,8 @@ export const CLEARED_LESSON_VIDEO = {
   compressedVideoStatus: null,
   compressedVideoSize: null,
   compressedVideoError: null,
+  compressedVideoProgress: null,
+  compressedVideoEtaSec: null,
 };
 
 export const CLEARED_INTRO_VIDEO = {

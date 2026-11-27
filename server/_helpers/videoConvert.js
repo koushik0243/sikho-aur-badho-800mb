@@ -55,10 +55,18 @@ export function resolveUploadPath(fileUrl) {
   return fs.existsSync(fullPath) ? fullPath : null;
 }
 
-/** Runs ffmpeg; resolves to { code, signal, stderr } (stderr capped at STDERR_LIMIT). */
-export function runFfmpeg(args, timeoutMs) {
+/**
+ * Runs ffmpeg; resolves to { code, signal, stderr } (stderr capped at STDERR_LIMIT).
+ * `onStdout(text)` receives ffmpeg's stdout as it arrives (e.g. `-progress pipe:1` output).
+ */
+export function runFfmpeg(args, timeoutMs, { onStdout } = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn(ffmpegPath, args, { windowsHide: true });
+    if (onStdout) {
+      proc.stdout.on('data', (chunk) => {
+        try { onStdout(chunk.toString()); } catch { /* a progress listener never stops the encode */ }
+      });
+    }
     let stderr = '';
     const timer = setTimeout(() => proc.kill('SIGKILL'), timeoutMs);
     proc.stderr.on('data', (chunk) => {

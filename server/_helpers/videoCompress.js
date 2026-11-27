@@ -51,6 +51,33 @@ const inFlight = new Set();
 // cluster workers can tell a live job from one whose worker died (topic.transcript.js).
 export const COMPRESSION_HEARTBEAT_MS = 60 * 1000;
 
+// Progress of a running encode is reported at most this often (each report is a DB write).
+export const COMPRESSION_PROGRESS_MS = 5 * 1000;
+// The time-left estimate needs a little measured speed first: before then it is null.
+const MIN_ESTIMATE_ELAPSED_MS = 5 * 1000;
+const MIN_ESTIMATE_FRACTION = 0.01;
+
+/**
+ * How much of a `durationSec`-long video an encode has done (0..1), from ffmpeg's
+ * `-progress` output (its latest `out_time_us=` line); null when it can't be read.
+ */
+export function encodedFraction(progressText, durationSec) {
+  if (!(durationSec > 0)) return null;
+  // Complete lines only: a chunk may end in the middle of a number.
+  const times = [...String(progressText).matchAll(/out_time_us=(\d+)\r?\n/g)];
+  if (!times.length) return null;
+  const doneSec = Number(times[times.length - 1][1]) / 1e6;
+  return Math.min(1, doneSec / durationSec);
+}
+
+/** Seconds left at the speed so far, or null until there is enough to measure. */
+export function estimateSecondsLeft({ fraction, elapsedMs }) {
+  if (fraction === null || fraction === undefined) return null;
+  if (fraction >= 1) return 0;
+  if (fraction < MIN_ESTIMATE_FRACTION || elapsedMs < MIN_ESTIMATE_ELAPSED_MS) return null;
+  return Math.round(((elapsedMs / fraction) * (1 - fraction)) / 1000);
+}
+
 // A failure that trying again can't fix (unreadable file, too long for 24 MB): the video
 // has to be uploaded again. Any other failure (ffmpeg killed, timeout, …) is retried.
 const permanent = (message) => Object.assign(new Error(message), { permanent: true });
@@ -89,7 +116,11 @@ export function planCompression({ durationSec, hasAudio = true, sourceFps = 0 },
 }
 
 function compressArgs(src, dest, plan, probe) {
-  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', src, '-sn', '-dn'];
+  const args = [
+    '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+    '-progress', 'pipe:1', '-nostats', // machine-readable progress on stdout (encodedFraction)
+    '-i', src, '-sn', '-dn',
+  ];
   if (probe.hasVideo) {
     const v = plan.videoKbps;
     args.push(
@@ -110,8 +141,29 @@ function compressArgs(src, dest, plan, probe) {
   return args;
 }
 
-async function encode(src, dest, plan, probe) {
-  const { code, signal, stderr } = await runFfmpeg(compressArgs(src, dest, plan, probe), COMPRESS_TIMEOUT_MS);
+// Calls onProgress({ percent, etaSec }) at most every COMPRESSION_PROGRESS_MS while the
+// encode runs, with how much is done and the estimated seconds left (null: not known yet).
+function progressListener(durationSec, onProgress) {
+  const startedAt = Date.now();
+  let lastReport = 0;
+  let pending = '';
+  return (text) => {
+    pending = (pending + text).slice(-4096); // the latest progress block is all that's needed
+    const now = Date.now();
+    if (now - lastReport < COMPRESSION_PROGRESS_MS) return;
+    const fraction = encodedFraction(pending, durationSec);
+    if (fraction === null) return;
+    lastReport = now;
+    onProgress({
+      percent: Math.floor(fraction * 100),
+      etaSec: estimateSecondsLeft({ fraction, elapsedMs: now - startedAt }),
+    });
+  };
+}
+
+async function encode(src, dest, plan, probe, onProgress) {
+  const onStdout = progressListener(probe.durationSec, onProgress || (() => {}));
+  const { code, signal, stderr } = await runFfmpeg(compressArgs(src, dest, plan, probe), COMPRESS_TIMEOUT_MS, { onStdout });
   if (code === 0) return;
   if (signal) throw new Error('Compressing the video took too long.');
   throw new Error(`Could not compress the video: ${stderr.trim().split('\n').pop() || `ffmpeg exited with code ${code}`}`);
@@ -119,10 +171,11 @@ async function encode(src, dest, plan, probe) {
 
 /**
  * Compresses `src` into `dest` (an MP4 of at most COMPRESSED_MAX_BYTES). When an encode
- * overshoots, it is redone at a proportionally lower bitrate.
+ * overshoots, it is redone at a proportionally lower bitrate (its progress starts over).
+ * `onProgress({ percent, etaSec })` is called while each encode runs.
  * @returns {Promise<{ size: number, plan: object }>}
  */
-export async function compressVideoFile(src, dest) {
+export async function compressVideoFile(src, dest, onProgress) {
   const probe = await probeMedia(src);
   if (!probe.hasVideo && !probe.hasAudio) throw permanent('This file could not be read as a video.');
   let targetBytes = COMPRESSED_MAX_BYTES * TARGET_FILL;
@@ -130,7 +183,7 @@ export async function compressVideoFile(src, dest) {
   try {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
       const plan = planCompression({ durationSec: probe.durationSec, hasAudio: probe.hasAudio, sourceFps: probe.fps }, targetBytes);
-      await encode(src, partial, plan, probe);
+      await encode(src, partial, plan, probe, onProgress);
       const { size } = await fsp.stat(partial);
       if (size <= COMPRESSED_MAX_BYTES) {
         await fsp.rename(partial, dest);
@@ -160,19 +213,23 @@ export function compressedTargetFor(videoUrl) {
  *   onReady()      — called once the record points at the copy
  *   onFailed(err)  — marks the record failed (err.permanent: uploading again is needed)
  *   onHeartbeat()  — called every COMPRESSION_HEARTBEAT_MS while queued or running
+ *   onProgress(p)  — { percent, etaSec }: once when the job starts ({ 0, null }), then while
+ *                    it encodes (etaSec: estimated seconds left, null until measurable)
  */
-export function queueCompression({ key, src, videoUrl, save, onReady, onFailed, onHeartbeat }) {
+export function queueCompression({ key, src, videoUrl, save, onReady, onFailed, onHeartbeat, onProgress }) {
   if (!key || inFlight.has(key)) return;
   inFlight.add(key);
   const heartbeat = onHeartbeat
     ? setInterval(() => Promise.resolve(onHeartbeat()).catch(() => {}), COMPRESSION_HEARTBEAT_MS)
     : null;
   heartbeat?.unref?.();
+  const report = (p) => { Promise.resolve(onProgress?.(p)).catch(() => {}); };
   runCompression(async () => {
     if (!src || !fs.existsSync(src)) throw permanent('The uploaded video file is missing.');
+    report({ percent: 0, etaSec: null }); // started (no longer waiting behind another video)
     await fsp.mkdir(COMPRESSED_DIR, { recursive: true });
     const target = compressedTargetFor(videoUrl);
-    const { size } = await compressVideoFile(src, target.filePath);
+    const { size } = await compressVideoFile(src, target.filePath, report);
     let matched = false;
     try {
       matched = await save({ url: target.url, size });

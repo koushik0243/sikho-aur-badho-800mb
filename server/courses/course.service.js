@@ -4,6 +4,7 @@ import Course from './course.model.js';
 import Chapter from '../chapters/chapter.model.js';
 import Topic from '../topics/topic.model.js';
 import { CLEARED_INTRO_VIDEO, deleteLessonsWithVideos, deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
+import { allowedCourseStatus, PUBLISHED, DRAFT } from '../_helpers/coursePublishable.js';
 
 // Aptitude test settings (course builder → Aptitude Test → Settings). Only
 // these keys are kept; values are normalised to the builder's form types.
@@ -43,6 +44,21 @@ const toCoursePrice = (value) => {
 };
 
 const generateSlug = (title) => slugify(title, { lower: true, strict: true, trim: true });
+
+const DUPLICATE_KEY = 11000;
+/**
+ * A save rejected by the unique slug index (another course already has a title with the
+ * same slug) becomes a 409 the course builder can show; any other error is returned as is.
+ */
+function duplicateTitleError(error, title) {
+    const isSlugClash = error?.code === DUPLICATE_KEY
+        && (error.keyPattern?.slug !== undefined || /slug/.test(String(error.message)));
+    if (!isSlugClash) return error;
+    const shown = String(title ?? '').trim() || error.keyValue?.slug || 'This course title';
+    const err = new Error(`"${shown}" already exists. Enter a different course title.`);
+    err.statusCode = 409;
+    return err;
+}
 
 /**
  * Category fields to store: catIds = all selected categories, catId = the first
@@ -123,10 +139,11 @@ export const createCourse = async (data, userId) => {
             aptitudeSettings: sanitizeAptitudeSettings(data.aptitudeSettings),
             certificate_template_id: data.certificate_template_id || null,
             createdBy: userId,
-            status: data.status || 'draft'
+            // A new course has no chapters yet, so it can't be published (_helpers/coursePublishable.js).
+            status: data.status === PUBLISHED ? DRAFT : (data.status || DRAFT)
         }).save();
     } catch (error) {
-        throw error;
+        throw duplicateTitleError(error, data.title);
     }
 };
 
@@ -168,6 +185,10 @@ export const updateCourse = async (updateId, data) => {
         for (const field of fields) {
             if (data[field] !== undefined) updateFields[field] = data[field];
         }
+        // Published only with a chapter holding a lesson and a quiz; otherwise saved as draft.
+        if (updateFields.status !== undefined) {
+            updateFields.status = await allowedCourseStatus(updateId, updateFields.status);
+        }
 
         if (Object.keys(updateFields).length === 0) {
             return await Course.findOne({ _id: updateId, deletedAt: null }).lean();
@@ -175,13 +196,16 @@ export const updateCourse = async (updateId, data) => {
 
         updateFields.updatedAt = new Date();
 
-        return await Course.findOneAndUpdate(
+        const before = await Course.findOneAndUpdate(
             { _id: updateId, deletedAt: null },
             { $set: updateFields },
             { returnDocument: 'before', runValidators: true }
         ).lean();
+        // savedStatus: the status now stored, e.g. 'draft' when 'published' was asked for
+        // but the course isn't complete yet (the course builder tells the admin so).
+        return before && updateFields.status !== undefined ? { ...before, savedStatus: updateFields.status } : before;
     } catch (error) {
-        throw error;
+        throw duplicateTitleError(error, data.title);
     }
 };
 

@@ -255,10 +255,10 @@ function LocalVideoPreview({ file, className, noteClassName }) {
 
 // Covers a popup while it works (QA Generate / Re-Generate, saving a lesson), so nothing in
 // it can be clicked meanwhile. `progress` (0–100) adds a progress bar, e.g. a video upload.
-function BusyOverlay({ title, text, progress }) {
+function BusyOverlay({ title, text, progress, className = '' }) {
   const hasProgress = Number.isFinite(progress);
   return (
-    <div className={s.qaGenOverlay} role="status" aria-live="polite">
+    <div className={`${s.qaGenOverlay} ${className}`} role="status" aria-live="polite">
       <span className={s.qaGenSpinner} aria-hidden="true" />
       <p className={s.qaGenTitle}>{title}</p>
       {hasProgress && (
@@ -276,11 +276,12 @@ function QAGenerateOverlay({ text }) {
   return <BusyOverlay title="Generating questions…" text={text} />;
 }
 
-// What the lesson popup's overlay says while Save runs: the upload (with %), then the server's part.
-function lessonSaveOverlayProps({ hasVideo, hasFile, progress }) {
+// What a save overlay says while a file is sent: the upload (with %), then the server's part.
+// `what` is the thing being saved ('lesson', 'course'); `videoName` names the video.
+function uploadSaveOverlayProps({ hasVideo, hasFile, progress }, what, videoName = 'video') {
   if (hasFile && progress < 100) {
     return {
-      title: `${hasVideo ? 'Uploading video' : 'Uploading image'}… ${progress}%`,
+      title: `${hasVideo ? `Uploading ${videoName}` : 'Uploading image'}… ${progress}%`,
       text: hasVideo
         ? 'Large videos can take several minutes to upload. Please keep this window open.'
         : 'Please keep this window open.',
@@ -288,12 +289,28 @@ function lessonSaveOverlayProps({ hasVideo, hasFile, progress }) {
     };
   }
   return {
-    title: 'Saving lesson…',
+    title: `Saving ${what}…`,
     text: hasVideo
-      ? 'Upload complete. Checking the video and saving the lesson — almost done.'
+      ? `Upload complete. Checking the video and saving the ${what} — almost done.`
       : 'Please keep this window open.',
   };
 }
+
+// What the lesson popup's overlay says while Save runs.
+const lessonSaveOverlayProps = (save) => uploadSaveOverlayProps(save, 'lesson');
+
+// Step 1 (Basics) save with a new intro video or course image: the page is covered until it is done.
+const courseSaveOverlayProps = (save) => uploadSaveOverlayProps(save, 'course', 'intro video');
+
+// A course needs at least one chapter to go to Additional (step 3). It is published only with a
+// chapter that has both a lesson and a quiz — the server enforces this (coursePublishable.js);
+// until then every save, Publish included, keeps it a draft.
+const NO_CHAPTERS_MESSAGE = 'This course has no chapters. Add at least one chapter before going to the next step.';
+const NOT_PUBLISHABLE_DRAFT_MESSAGE = 'A course needs at least one chapter with a lesson and a quiz to be published, so it was saved as a draft.';
+
+/** True when a saved chapter of the course has a saved lesson and a saved quiz. */
+const hasPublishableChapter = (chapters) => chapters.some(ch =>
+  ch.serverId && ch.lessons?.some(l => l.serverId) && ch.quizzes?.some(q => q.serverId));
 
 /* ── Icons ─────────────────────────────────────────────────────── */
 const TrashIcon = (
@@ -511,6 +528,8 @@ export default function AddCourseBuilder({ editId } = {}) {
   const [submitting, setSubmitting] = useState(false);
   const [courseId, setCourseId] = useState(editId || null);
   const [savingStep1, setSavingStep1] = useState(false);
+  // { hasVideo, hasFile, progress } while Step 1 uploads a new intro video / course image.
+  const [step1Upload, setStep1Upload] = useState(null);
   const [savingChapterIdx, setSavingChapterIdx] = useState(null);
   const [featuredImageFile, setFeaturedImageFile] = useState(null);
   const [introVideoFile, setIntroVideoFile] = useState(null);
@@ -2138,7 +2157,10 @@ export default function AddCourseBuilder({ editId } = {}) {
     setErrors({});
     setSavingStep1(true);
     try {
-      const inProgressStatus = editId ? (form.status || 'draft') : 'deleted';
+      // A course is a draft from its first save (Next on Basics), so one left half-built still
+      // shows in the course list as a draft. A published course stays published while it
+      // keeps a chapter with a lesson and a quiz (the server checks).
+      const inProgressStatus = form.status === 'published' ? 'published' : 'draft';
       const aptitudeSelectedQuestionIds = overrides.selectedQuestionIds ?? form.aptitudeSelectedQuestionIds;
       const fd = new FormData();
       fd.append('title', form.title.trim());
@@ -2159,18 +2181,31 @@ export default function AddCourseBuilder({ editId } = {}) {
       fd.append('aptitudeContext', form.aptitudeContext || '');
       fd.append('aptitudeSettings', JSON.stringify(form.aptitudeSettings || DEFAULT_APTITUDE_SETTINGS));
       fd.append('aptitudeSelectedQuestionIds', JSON.stringify(aptitudeSelectedQuestionIds || []));
-      if (featuredImageFile) fd.append('course_image', featuredImageFile);
-      if (introVideoFile) fd.append('intro_video', introVideoFile);
+      const sentFiles = { video: introVideoFile, image: featuredImageFile };
+      if (sentFiles.image) fd.append('course_image', sentFiles.image);
+      if (sentFiles.video) fd.append('intro_video', sentFiles.video);
+
+      // A large intro video takes a while to upload: the page shows how far it has got.
+      const hasFile = !!(sentFiles.image || sentFiles.video);
+      if (hasFile) setStep1Upload({ hasVideo: !!sentFiles.video, hasFile, progress: 0 });
+      const onUploadProgress = hasFile
+        ? (progress) => setStep1Upload(prev => (prev ? { ...prev, progress } : prev))
+        : undefined;
 
       if (courseId) {
-        await apiServiceHandler('PUT', `course/update/${courseId}`, fd);
+        const res = await apiServiceHandler('PUT', `course/update/${courseId}`, fd, { onUploadProgress });
+        // e.g. 'draft' when the course was published but no longer has a chapter with a lesson and a quiz
+        const savedStatus = res?.data?.savedStatus;
+        if (savedStatus) setForm(prev => ({ ...prev, status: savedStatus }));
+        if (hasFile) await markCourseFilesSaved(courseId, sentFiles);
         toast.success('Course info updated.');
         return courseId;
       } else {
-        const res = await apiServiceHandler('POST', 'course/create', fd);
+        const res = await apiServiceHandler('POST', 'course/create', fd, { onUploadProgress });
         const id = res?.data?._id;
         if (id) {
           setCourseId(id);
+          if (hasFile) await markCourseFilesSaved(id, sentFiles, res.data);
           toast.success('Course basic info saved.');
           return id;
         } else {
@@ -2182,16 +2217,45 @@ export default function AddCourseBuilder({ editId } = {}) {
       toast.warning(err?.message || 'Failed to save course info. Please try again.');
       return null;
     } finally {
+      setStep1Upload(null);
       setSavingStep1(false);
+    }
+  }
+
+  // The intro video / course image just sent are on the server now: show them as the saved
+  // ones, so the next save (Next, Publish) does not upload the same file again. `saved` is
+  // the course from the create reply; an update replies with the old course, so it is read.
+  // If that read fails the files are kept and simply sent again with the next save.
+  async function markCourseFilesSaved(id, sentFiles, saved = null) {
+    let course = saved;
+    if (!course) {
+      try {
+        course = (await apiServiceHandler('GET', `course/edit/${id}`))?.data || null;
+      } catch {
+        return; // the save itself worked; the files go along with the next save
+      }
+    }
+    if (sentFiles.video && course?.intro_video) {
+      setIntroVideoFile(cur => (cur === sentFiles.video ? null : cur));
+      setExistingIntroVideo(course.intro_video);
+      setExistingIntroVideoStatus(course.introVideoStatus || null);
+    }
+    if (sentFiles.image && course?.course_image) {
+      setFeaturedImageFile(cur => (cur === sentFiles.image ? null : cur));
+      setExistingCourseImage(course.course_image);
     }
   }
 
   async function saveStep1AndProceed(targetStep = 2) {
     const id = await saveCourseBasicInfo();
-    if (id) setStep(targetStep);
+    if (!id) return;
+    // Jumping from Basics straight to Additional still needs a ready curriculum.
+    if (targetStep === 3 && !validateCurriculumBeforeProceed()) { setStep(2); return; }
+    setStep(targetStep);
   }
 
   function handleStepClick(targetStep) {
+    if (savingStep1) return; // Basics is still being saved (a large intro video can take minutes)
     // Always validate & save/update when leaving step 1 going forward
     if (step === 1 && targetStep > 1) {
       saveStep1AndProceed(targetStep);
@@ -2206,6 +2270,10 @@ export default function AddCourseBuilder({ editId } = {}) {
   }
 
   function validateCurriculumBeforeProceed() {
+    if (!chapters.length) {
+      toast.warning(NO_CHAPTERS_MESSAGE);
+      return false;
+    }
     const chapterErrors = {};
     const hasUnsavedChapter = chapters.some(ch => !ch?.saved);
 
@@ -2253,6 +2321,10 @@ export default function AddCourseBuilder({ editId } = {}) {
     });
     if (Object.keys(e).length) { setErrors(e); toast.warning('Please fix the errors before submitting.'); return; }
     setErrors({});
+    // Publish without a chapter that has a lesson and a quiz saves a draft (the server decides;
+    // this is the page's own view of it, used when the server's answer doesn't say).
+    const status = publishStatus === 'published' && !hasPublishableChapter(chapters) ? 'draft' : publishStatus;
+    let savedStatus = status;
     setSubmitting(true);
     try {
       let finalCourseId = courseId;
@@ -2292,16 +2364,19 @@ export default function AddCourseBuilder({ editId } = {}) {
       if (!finalCourseId) {
         const res = await apiServiceHandler('POST', 'course/create', buildFd(publishStatus));
         finalCourseId = res?.data?._id;
+        savedStatus = res?.data?.status || status;
       } else {
-        await apiServiceHandler('PUT', `course/update/${finalCourseId}`, buildFd(publishStatus));
+        const res = await apiServiceHandler('PUT', `course/update/${finalCourseId}`, buildFd(publishStatus));
+        savedStatus = res?.data?.savedStatus || status;
       }
 
-      // In ADD mode only: bulk-create all chapters + topics.
-      // In EDIT mode chapters are already persisted individually (saveChapter / saveLesson etc.),
-      // so we must NOT re-create them here — doing so duplicates existing chapters and
-      // re-introduces deleted ones that were already soft-deleted on the server.
-      if (finalCourseId && !editId) {
-        const chapterResults = await Promise.all(chapters.map((ch, idx) =>
+      // In ADD mode only: create the chapters that are not on the server yet (with their topics).
+      // Chapters saved in Curriculum (saveChapter / saveLesson etc.) already exist — in both
+      // modes — so they must NOT be created again: that duplicated every chapter as an empty
+      // one, and re-introduced chapters that were already deleted on the server.
+      const unsavedChapters = chapters.filter(ch => !ch.serverId);
+      if (finalCourseId && !editId && unsavedChapters.length) {
+        const chapterResults = await Promise.all(unsavedChapters.map((ch, idx) =>
           apiServiceHandler('POST', 'chapter/create', {
             courseId: finalCourseId, title: ch.title.trim(), desc: ch.desc.trim(),
             order: ch.order ?? idx + 1, status: ch.status ?? 'active',
@@ -2312,7 +2387,7 @@ export default function AddCourseBuilder({ editId } = {}) {
         chapterResults.forEach((chRes, chIdx) => {
           const chapterId = chRes?.data?._id;
           if (chapterId) {
-            chapters[chIdx].topics.forEach((tp, tIdx) => {
+            unsavedChapters[chIdx].topics.forEach((tp, tIdx) => {
               topicPromises.push(
                 apiServiceHandler('POST', 'topic/create', {
                   chapterId, courseId: finalCourseId,
@@ -2327,10 +2402,11 @@ export default function AddCourseBuilder({ editId } = {}) {
         await Promise.all(topicPromises);
       }
 
-      toast.success(editId ? 'Course updated successfully.' : 'Course created successfully.');
+      if (publishStatus === 'published' && savedStatus !== 'published') toast.warning(NOT_PUBLISHABLE_DRAFT_MESSAGE);
+      else toast.success(editId ? 'Course updated successfully.' : 'Course created successfully.');
       router.push('/superadmin/course-builder');
-    } catch {
-      toast.warning('Failed to create course. Please try again.');
+    } catch (err) {
+      toast.warning(err?.message || 'Failed to save the course. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -4562,6 +4638,17 @@ export default function AddCourseBuilder({ editId } = {}) {
   function Step3() {
     return (
       <div className={s.additionalWrap}>
+        {!hasPublishableChapter(chapters) && (
+          <div className={s.noChaptersNotice} role="alert">
+            <span>
+              <strong>Not ready to publish.</strong> A course needs at least one chapter with a lesson and a quiz.
+              Until then, Publish saves it as a draft.{' '}
+              <button type="button" className={s.noChaptersNoticeLink} onClick={() => setStep(2)}>
+                Go to Curriculum
+              </button>
+            </span>
+          </div>
+        )}
         {/* Overview card */}
         <div className={s.formCard}>
           <div className={s.addCardHeader}>
@@ -4681,6 +4768,9 @@ export default function AddCourseBuilder({ editId } = {}) {
         </div>
       </div>
 
+      {/* Basics save with a new intro video / image: upload %, then the server's part */}
+      {step1Upload && <BusyOverlay className={s.pageBusyOverlay} {...courseSaveOverlayProps(step1Upload)} />}
+
       {/* Step content */}
       {step === 1 && Step1()}
       {step === 2 && Step2()}
@@ -4702,7 +4792,9 @@ export default function AddCourseBuilder({ editId } = {}) {
               className={s.btnNext}
               disabled={savingStep1}
               onClick={goToNextStep}>
-              {step === 1 && savingStep1 ? 'Saving…' : 'Next →'}
+              {step === 1 && savingStep1
+                ? (step1Upload?.hasFile && step1Upload.progress < 100 ? `Uploading… ${step1Upload.progress}%` : 'Saving…')
+                : 'Next →'}
             </button>
           )}
         </div>

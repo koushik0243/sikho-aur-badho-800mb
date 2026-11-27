@@ -114,6 +114,7 @@ export async function startCompressedVideo(topic) {
     $set: {
       compressedVideoStatus: 'processing', compressedSourceUrl: videoUrl, compressedVideoUrl: null,
       compressedVideoSize: null, compressedVideoError: null, compressedVideoStartedAt: new Date(),
+      compressedVideoProgress: null, compressedVideoEtaSec: null, // null: waiting to start
     },
   });
   if (!started.matchedCount) return false;
@@ -126,7 +127,10 @@ export async function startCompressedVideo(topic) {
     videoUrl,
     save: async ({ url, size }) => {
       const before = await Topic.findOneAndUpdate(ours, {
-        $set: { compressedVideoUrl: url, compressedVideoSize: size, compressedVideoStatus: 'ready', compressedVideoError: null },
+        $set: {
+          compressedVideoUrl: url, compressedVideoSize: size, compressedVideoStatus: 'ready', compressedVideoError: null,
+          compressedVideoProgress: null, compressedVideoEtaSec: null,
+        },
       }, { returnDocument: 'before', projection: { compressedVideoUrl: 1 } }).lean();
       if (!before) return false;
       // A copy saved by a job this one replaced (its worker looked dead) is no longer used.
@@ -135,9 +139,16 @@ export async function startCompressedVideo(topic) {
     },
     onReady: () => prepareTranscriptInBackgroundById(id),
     onFailed: (err) => Topic.updateOne(ours, {
-      $set: { compressedVideoStatus: err.permanent ? 'failed' : null, compressedVideoError: err.message },
+      $set: {
+        compressedVideoStatus: err.permanent ? 'failed' : null, compressedVideoError: err.message,
+        compressedVideoProgress: null, compressedVideoEtaSec: null,
+      },
     }),
     onHeartbeat: () => Topic.updateOne(ours, { $set: { compressedVideoStartedAt: new Date() } }),
+    // Shown in the course builder's quiz popup ("… 40% — about 3 min left").
+    onProgress: ({ percent, etaSec }) => Topic.updateOne(ours, {
+      $set: { compressedVideoProgress: percent, compressedVideoEtaSec: etaSec },
+    }),
   });
   return true;
 }

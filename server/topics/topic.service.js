@@ -3,6 +3,10 @@ import Topic from './topic.model.js';
 import QuizQuestion from '../quiz_questions/quiz_question.model.js';
 import { CLEARED_LESSON_VIDEO, deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
 import { isCourseDeleted, isChapterOfDeletedCourse } from '../_helpers/deletedCourse.js';
+import { unpublishIfIncomplete } from '../_helpers/coursePublishable.js';
+
+// What a course needs to stay published: a chapter with a lesson and a quiz.
+const COUNTS_FOR_PUBLISHING = new Set(['lesson', 'quiz']);
 
 // A deleted course's lessons are not shown to anyone (_helpers/deletedCourse.js).
 const ofDeletedCourse = async (filters = {}) =>
@@ -65,6 +69,7 @@ export async function assertChapterHasNoLesson(chapterId, exceptId = null) {
 const COMPRESSED_FIELDS = [
     'compressedVideoUrl', 'compressedSourceUrl', 'compressedVideoStatus',
     'compressedVideoSize', 'compressedVideoError', 'compressedVideoStartedAt',
+    'compressedVideoProgress', 'compressedVideoEtaSec',
 ];
 
 // Course-builder details of a lesson that learners and store owners never need: the
@@ -152,12 +157,18 @@ export const updateTopic = async (updateId, data) => {
 
         updateFields.updatedAt = new Date();
 
-        return await Topic.findOneAndUpdate(
+        const saved = await Topic.findOneAndUpdate(
             { _id: updateId, deletedAt: null },
             { $set: updateFields },
             // the saved lesson — the builder reads the new video/image path from it
             { returnDocument: 'after', runValidators: true }
         ).lean();
+        // A lesson / quiz moved to another chapter or turned into another type can leave its
+        // course without a chapter that has both: the course is then a draft again.
+        if (saved && (updateFields.chapterId !== undefined || updateFields.video_type !== undefined || updateFields.courseId !== undefined)) {
+            await unpublishIfIncomplete(saved.courseId);
+        }
+        return saved;
     } catch (error) {
         throw error;
     }
@@ -230,6 +241,8 @@ export const deleteTopic = async (delId) => {
         const removedQuizIds = deleted.video_type === 'lesson'
             ? await deleteQuizOfLessonlessChapter(deleted.chapterId, deletedAt)
             : [];
+        // Without a chapter that has a lesson and a quiz the course is a draft again.
+        if (COUNTS_FOR_PUBLISHING.has(deleted.video_type)) await unpublishIfIncomplete(deleted.courseId);
         return { ...deleted, removedQuizIds };
     } catch (error) {
         throw error;

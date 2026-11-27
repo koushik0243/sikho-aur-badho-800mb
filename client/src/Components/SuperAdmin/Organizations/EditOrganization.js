@@ -10,7 +10,6 @@ import IndustryTypeTree from './IndustryTypeTree';
 import sPage from "./EditOrganization.module.css";
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { withAdminKit } from '../AdminKit/AdminKit';
-import { orDash } from '../../../lib/displayValue';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -33,12 +32,6 @@ const OrgInfoIcon = (
 const OwnerIcon = (
   <svg viewBox="0 0 20 20" fill="#0b7b7b">
     <path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" />
-  </svg>
-);
-
-const CoursesIcon = (
-  <svg viewBox="0 0 20 20" fill="#7c3aed">
-    <path d="M9 4.804A7.968 7.968 0 005.5 4c-1.255 0-2.443.29-3.5.804v10A7.969 7.969 0 015.5 14c1.669 0 3.218.51 4.5 1.385A7.962 7.962 0 0114.5 14c1.255 0 2.443.29 3.5.804v-10A7.968 7.968 0 0014.5 4 7.962 7.962 0 009 5.189V4.804z" />
   </svg>
 );
 
@@ -66,9 +59,6 @@ export default function EditOrganization() {
   const [ownerConfirmPassword, setOwnerConfirmPassword] = useState('');
   const [pwReadOnly, setPwReadOnly]             = useState(true);
   const [confirmPwReadOnly, setConfirmPwReadOnly] = useState(true);
-  const [courses, setCourses]                   = useState([]);
-  const [selectedCourses, setSelectedCourses]   = useState([]);
-  const [courseSearch, setCourseSearch]         = useState('');
   const [errors, setErrors]                     = useState({});
   const [submitting, setSubmitting]             = useState(false);
 
@@ -76,11 +66,9 @@ export default function EditOrganization() {
     if (!id) return;
     Promise.all([
       apiServiceHandler('GET', `organization/edit/${id}`).catch(() => null),
-      apiServiceHandler('GET', 'course/list-pagination?limit=500&page=1&status=published').catch(() => null),
       apiServiceHandler('GET', 'industry-type/list-all').catch(() => null),
-      apiServiceHandler('GET', `organization-course/list?orgId=${id}`).catch(() => null),
       apiServiceHandler('GET', `user/admin/list-pagination?page=1&limit=1&user_type=organization&orgId=${id}&orgRole=owner`).catch(() => null),
-    ]).then(([orgRes, courseRes, indRes, ocRes, ownerUserRes]) => {
+    ]).then(([orgRes, indRes, ownerUserRes]) => {
       const org = orgRes?.data;
       if (!org) { setNotFound(true); setLoading(false); return; }
 
@@ -103,23 +91,6 @@ export default function EditOrganization() {
       setOwnerUserId(resolvedOwnerId);
       setOwnerEmail(resolvedEmail);
       setOwnerWhatsapp(resolvedWhatsapp);
-
-      const ocCourseIds = (Array.isArray(ocRes?.data) ? ocRes.data : [])
-        .map(r => String(r.courseId?._id ?? r.courseId));
-      if (ocCourseIds.length > 0) {
-        setSelectedCourses(ocCourseIds);
-      } else {
-        const orgCourseIds = Array.isArray(org.course_ids)
-          ? org.course_ids.map(c => String(c._id ?? c))
-          : [];
-        setSelectedCourses(orgCourseIds);
-      }
-
-      const list = Array.isArray(courseRes?.data) ? courseRes.data
-        : Array.isArray(courseRes?.data?.courses) ? courseRes.data.courses
-        : Array.isArray(courseRes?.courses) ? courseRes.courses
-        : [];
-      setCourses(list);
       setLoading(false);
     });
   }, [id]);
@@ -138,30 +109,6 @@ export default function EditOrganization() {
     setLogoPreview('');
     setExistingLogo('');
   }
-
-  function toggleCourse(cid) {
-    setSelectedCourses(prev =>
-      prev.includes(cid) ? prev.filter(c => c !== cid) : [...prev, cid]
-    );
-  }
-
-  function toggleSelectAll() {
-    const visible = filteredCourses.map(c => String(c._id));
-    const allSelected = visible.every(id => selectedCourses.includes(id));
-    if (allSelected) {
-      setSelectedCourses(prev => prev.filter(id => !visible.includes(id)));
-    } else {
-      setSelectedCourses(prev => [...new Set([...prev, ...visible])]);
-    }
-  }
-
-  const filteredCourses = courses.filter(c =>
-    (c.title ?? c.name ?? '').toLowerCase().includes(courseSearch.toLowerCase())
-  );
-
-  const allVisibleSelected =
-    filteredCourses.length > 0 &&
-    filteredCourses.every(c => selectedCourses.includes(String(c._id)));
 
   function validate() {
     const e = {};
@@ -217,37 +164,12 @@ export default function EditOrganization() {
 
       const fd = new FormData();
       fd.append('org_name', orgName.trim());
-      fd.append('course_ids', JSON.stringify(selectedCourses));
+      // No course_ids: the organization's courses are not changed here (they come from
+      // course assignments / purchases), and the server keeps them as they are.
       fd.append('industryTypeIds', JSON.stringify(industryTypeIds));
       if (resolvedOwnerId) fd.append('ownerId', resolvedOwnerId);
       if (logoFile) fd.append('org_logo', logoFile);
       await apiServiceHandler('PUT', `organization/update/${id}`, fd);
-
-      const [existingOcRes, learnerRes] = await Promise.all([
-        apiServiceHandler('GET', `organization-course/list?orgId=${id}`).catch(() => null),
-        apiServiceHandler('GET', `organization-course-assignment/list?orgId=${id}`).catch(() => null),
-      ]);
-      const existingOcRecords = Array.isArray(existingOcRes?.data) ? existingOcRes.data : [];
-      const existingOcIds = new Set(existingOcRecords.map(r => String(r.courseId?._id ?? r.courseId)));
-      const lockedIds = new Set(
-        (Array.isArray(learnerRes?.data) ? learnerRes.data : [])
-          .map(r => String(r.courseId?._id ?? r.courseId))
-      );
-      const toAdd    = selectedCourses.filter(cid => !existingOcIds.has(cid));
-      const toRemove = existingOcRecords.filter(r => {
-        const cid = String(r.courseId?._id ?? r.courseId);
-        return !selectedCourses.includes(cid) && !lockedIds.has(cid);
-      });
-      await Promise.all([
-        ...toAdd.map(courseId =>
-          apiServiceHandler('POST', 'organization-course/create', { orgId: id, courseId, status: 'active' })
-            .catch(() => null)
-        ),
-        ...toRemove.map(r =>
-          apiServiceHandler('GET', `organization-course/delete/${r._id}`)
-            .catch(() => null)
-        ),
-      ]);
 
       toast.success('Organization updated successfully.');
       router.push('/superadmin/organizations');
@@ -411,58 +333,6 @@ export default function EditOrganization() {
                 {errors.owner_confirm && <span className={s.errorMsg}>{errors.owner_confirm}</span>}
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* ── Courses ── */}
-        <div className={s.sectionCard}>
-          <div className={s.sectionHeader}>
-            <div className={s.sectionHeaderLeft}>
-              {CoursesIcon} Courses
-              {selectedCourses.length > 0 && (
-                <span className={s.coursesBadge}>{selectedCourses.length} selected</span>
-              )}
-            </div>
-          </div>
-          <div className={s.sectionBody}>
-            <input
-              className={s.input}
-              type="text"
-              placeholder="Search courses…"
-              value={courseSearch}
-              onChange={e => setCourseSearch(e.target.value)}
-              autoComplete="off"
-            />
-            {courses.length === 0 ? (
-              <p className={s.coursesEmpty}>No courses available.</p>
-            ) : (
-              <div className={s.coursesContainer}>
-                <label className={s.courseSelectAllRow}>
-                  <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} autoComplete="off" />
-                  <span>Select All</span>
-                </label>
-                <div className={s.coursesList} style={{ maxHeight: 200, overflowY: 'auto', overflowX: 'hidden' }}>
-                  {filteredCourses.length === 0 ? (
-                    <p className={s.coursesEmpty}>No matching courses.</p>
-                  ) : (
-                    filteredCourses.map(course => {
-                      const cid = String(course._id);
-                      return (
-                        <label key={cid} className={s.courseRow}>
-                          <input
-                            type="checkbox"
-                            checked={selectedCourses.includes(cid)}
-                            onChange={() => toggleCourse(cid)}
-                            autoComplete="off"
-                          />
-                          <span className={s.courseTitle}>{orDash(course.title || course.name)}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
