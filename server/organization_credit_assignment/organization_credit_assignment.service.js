@@ -5,6 +5,8 @@ import Organization from '../organizations/organization.model.js';
 import Order from '../orders/order.model.js';
 import Invoice from '../invoices/invoice.model.js';
 import User from '../users/user.model.js';
+import { gstOnTopFields } from '../settings/setting.service.js';
+import { gstRatesForOrg } from '../settings/gst_place.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -52,7 +54,7 @@ const populateRefs = (query) =>
         .populate('creditId', '_id title limit_from limit_to price')
         .populate('assignedBy', '_id name email');
 
-export const createOrgCreditAssignment = async (data, assignedBy = null) => {
+export const createOrgCreditAssignment = async (data, assignedBy = null, createdBy = null) => {
     try {
         if (!data.orgId || !ObjectId.isValid(data.orgId)) {
             const err = new Error('A valid orgId is required.');
@@ -81,25 +83,28 @@ export const createOrgCreditAssignment = async (data, assignedBy = null) => {
         ]);
 
         const creditAmount = credit?.price ? parseFloat(credit.price.toString()) : 0;
+        // GST on top of the package price: CGST + SGST, or IGST for another state (Setting rates).
+        const gst = gstOnTopFields(creditAmount, await gstRatesForOrg(data.orgId));
 
         const order = await new Order({
             organizer_id:    data.orgId,
             credit_id:       data.creditId,
-            credit_amount:   creditAmount,
+            credit_amount:   gst.total,
+            ...gst.order,
             purchase_date:   new Date(),
             payment_gateway: 'manual',
             status:          'success',
+            created_by:      createdBy,
         }).save();
 
         await new Invoice({
             org_id:         data.orgId,
             order_id:       order._id,
-            invoice_no:     `INV-${Date.now()}-${Math.floor(Math.random() * 10000).toString().padStart(4, '0')}`,
             currency:       'INR',
             sub_total:      creditAmount,
             discount:       0,
-            tax:            0,
-            total_amount:   creditAmount,
+            ...gst.invoice,
+            total_amount:   gst.total,
             payment_status: 'paid',
             payment_method: 'manual',
             transaction_id: null,

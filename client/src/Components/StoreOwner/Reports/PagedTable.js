@@ -10,6 +10,9 @@ import { ReportTable, Pagination } from '../../SuperAdmin/Reports/ReportParts';
 
 export const PAGE_SIZE = 20;
 
+/** A learner's detail page (Track & Analysis), for linking names in the report tables. */
+export const learnerHref = (id) => (id ? `/storeowner/track-analysis/${id}` : null);
+
 /**
  * Which page each table of a report is on, as query params for useReport:
  * { limit, <table>Page } — `limit` asks the server for paged tables.

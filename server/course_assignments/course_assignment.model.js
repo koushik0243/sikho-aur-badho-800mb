@@ -9,7 +9,11 @@ const CourseAssignmentSchema = new Schema({
   answers: Object,
   score: { type: Number, default: 0 },
   passed: { type: Boolean, default: false },
-  attemptedAt: { type: Date, default: Date.now }
+  attemptedAt: { type: Date, default: Date.now },
+  // When the learner's access to the course ends: the expiry of the purchase (seat batch) the
+  // learner came from, else assignment date + the course's expiration days. null = never
+  // (also every assignment made before this field existed). Certificates earned stay.
+  expiresAt: { type: Date, default: null }
 });
 
 // listCourseAssignment/listCourseAssignmentPagination (course_assignment.service.js)
@@ -21,5 +25,7 @@ CourseAssignmentSchema.index({ userId: 1, courseId: 1 });
 CourseAssignmentSchema.index({ organizationId: 1, attemptedAt: -1 });
 // "Students enrolled" counts learners per course.
 CourseAssignmentSchema.index({ courseId: 1, userId: 1 });
+// Daily expiry reminders: assignments ending in the next few days (only those with a date).
+CourseAssignmentSchema.index({ expiresAt: 1 }, { partialFilterExpression: { expiresAt: { $type: 'date' } } });
 
 export default mongoose.model("course_assignments", CourseAssignmentSchema);

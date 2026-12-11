@@ -241,9 +241,13 @@
 
 
 
+/* Select circle sits to the left of the course name, not above it */
 .courseItem {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
   padding: 14px 0;
   border-bottom: 1px solid #f0f4f4;
   transition: background 0.12s;
@@ -406,6 +410,13 @@
     flex-wrap: wrap;
     gap: 12px;
   }
+
+  /* Back / Next share the row (or each take a full row) instead of two odd-width buttons hugging the left */
+  .footer > .btnCancel, .footer > .btnNext { flex: 1 1 140px; justify-content: center; }
+
+  /* Phone: the shell already pads the page (as on step 1) */
+  .content { padding: 0; }
+  .footer { padding: 16px 0 20px; }
 }
 
 @media (max-width: 480px) {

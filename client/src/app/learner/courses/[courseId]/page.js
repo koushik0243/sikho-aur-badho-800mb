@@ -5,10 +5,13 @@ import { useRouter } from 'next/navigation';
 import { selectUser } from '../../../../redux/slices/authSlice';
 import apiServiceHandler, { clearGetCache } from '../../../../service/apiService';
 import { COURSE_DELETED_NOTE, isCourseDeletedError } from '../../../../lib/courseAvailability';
+import { accessStatus, isAccessEndedError, accessErrorMessage } from '../../../../lib/accessExpiry';
 import { toast } from 'sonner';
 import { API_URL } from '../../../../lib/constant';
-import { useMediaToken, getMediaToken, secureMediaUrl } from '../../../../lib/mediaToken';
+import { useMediaToken, getMediaToken, secureMediaUrl, openMediaInNewTab } from '../../../../lib/mediaToken';
 import useVoiceAnswer from '../../../../hooks/useVoiceAnswer';
+import useReadAloud from '../../../../hooks/useReadAloud';
+import VoiceBar, { ReadAloudBar, ReadOneButton, VOICE_LANGUAGE_KEY, withLiveText } from '../../../../Components/Learner/VoiceBar';
 import { normalizeQuizSettings } from '../../../../Components/Learner/quizSettings';
 import { recordCourseCompletion, completedChapterIdSet } from '../../../../Components/Learner/courseCompletion';
 import {
@@ -163,12 +166,15 @@ function pictureCornerInset(video) {
   return { right: Math.round(sideBar + WATERMARK_MARGIN_PX), bottom: Math.round(topBar + WATERMARK_MARGIN_PX) };
 }
 
-function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange, topicId, courseId, savedPosition, onProgress, onDurationLoad, isCompleted, serverPct, onVideoEnded, playCommand, courseCompleted, resetSignal = 0, watermark = '', onSourceError }) {
+// upNext: in a course that doesn't autoplay the next lesson ("normal"), what the "Up next"
+// card shows when the video ends — { kicker, title, label, onGo } — or null for no card.
+function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange, topicId, courseId, savedPosition, onProgress, onDurationLoad, isCompleted, serverPct, onVideoEnded, playCommand, courseCompleted, resetSignal = 0, watermark = '', onSourceError, upNext = null }) {
   const videoRef      = useRef(null);
   const containerRef  = useRef(null);
   const lastSavedRef  = useRef(0);
   const maxReachedRef = useRef(0); // furthest second ever reached this session
   const [paused,   setPaused]   = useState(true);
+  const [ended,    setEnded]    = useState(false); // played to the end (shows the "Up next" card)
   const [timeNow,  setTimeNow]  = useState(0);
   const [dur,      setDur]      = useState(0);
   const [speed,    setSpeed]    = useState(1);
@@ -239,6 +245,7 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
     v.currentTime = pos;
     setTimeNow(pos);
     setPaused(true);
+    setEnded(false);
     onPlayStateChange?.(false);
   }, [topicId]);
 
@@ -283,6 +290,7 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
     onProgress?.({ topicId, courseId, watchedSeconds: d, durationSeconds: d, lastPosition: 0 });
     maxReachedRef.current = d;
     setPaused(true);
+    setEnded(true);
     onPlayStateChange?.(false);
     if (document.fullscreenElement) document.exitFullscreen?.();
     onVideoEnded?.();
@@ -293,7 +301,7 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
     setDur(d);
     if (d > 0) onDurationLoad?.(topicId, d);
   }
-  function handlePlay() { setPaused(false); onPlayStateChange?.(true); }
+  function handlePlay() { setPaused(false); setEnded(false); onPlayStateChange?.(true); }
   function handlePause() { setPaused(true); onPlayStateChange?.(false); }
 
   // A quiz was started in another tab/device — the latest activity wins, so
@@ -306,6 +314,7 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
     v.pause();
     v.currentTime = 0;
     setTimeNow(0);
+    setEnded(false);
     if (topicId && courseId && v.duration) {
       onProgress?.({ topicId, courseId, watchedSeconds: 0, durationSeconds: Math.floor(v.duration), lastPosition: 0 });
       lastSavedRef.current = Date.now();
@@ -370,9 +379,11 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
   const watched    = isCompleted || courseCompleted;
   // localPct: real-time playback position bar
   const localPct   = dur > 0 ? Math.min(100, Math.round((timeNow / dur) * 100)) : 0;
-  // displayPct: best-ever watched % (server-persisted, shown as badge)
-  const displayPct = courseCompleted ? 100
-    : serverPct > 0 ? serverPct : Math.min(100, dur > 0 ? Math.round((maxReachedRef.current / dur) * 100) : 0);
+  // displayPct: best-ever watched % (server-persisted, shown as badge). Rounded down and
+  // at most 99% until the lesson is complete — "100%" only ever means watched to the end
+  // (which is what unlocks the chapter's quiz).
+  const displayPct = courseCompleted || isCompleted ? 100
+    : Math.min(99, serverPct > 0 ? Math.floor(serverPct) : (dur > 0 ? Math.floor((maxReachedRef.current / dur) * 100) : 0));
   // Show Re-watch when video is completed and currently paused at start
   const showRewatch = watched && paused && timeNow < 1;
   // Re-watching a completed lesson: show how far through this viewing is.
@@ -407,6 +418,20 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
           {watermark && (
             <div className={s.videoWatermark} style={wmInset} aria-hidden="true">
               {watermark}
+            </div>
+          )}
+
+          {ended && upNext && !obscured && (
+            <div className={s.upNext} role="region" aria-label="Up next">
+              <span className={s.upNextKicker}>{upNext.kicker}</span>
+              {upNext.title && <span className={s.upNextTitle}>{upNext.title}</span>}
+              <div className={s.upNextActions}>
+                <button type="button" className={s.upNextBtn} onClick={upNext.onGo}>
+                  {upNext.label}
+                  {Icon.playFill}
+                </button>
+                <button type="button" className={s.upNextGhost} onClick={handleRewatch}>Re-watch</button>
+              </div>
             </div>
           )}
 
@@ -506,35 +531,98 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
   );
 }
 
+// ── Course introduction (Overview) ───────────────────────────────────────────
+// The course's intro video and its supporting PDFs (course builder → Basics → Intro Video).
+// Both are protected uploads, opened with a media token (server/middleware/mediaAuth.js).
+function CourseIntro({ course, mediaToken, refreshMediaToken }) {
+  const videoPath = course?.intro_video && !['processing', 'failed'].includes(course.introVideoStatus)
+    ? course.intro_video : null;
+  const pdfs = Array.isArray(course?.intro_pdfs) ? course.intro_pdfs : [];
+  // The video's URL is fixed once a token is there, so a background token refresh never
+  // reloads a playing video; it changes only after the server refuses the token.
+  const [video, setVideo] = useState({ path: null, src: null, retried: false });
+  if (videoPath && mediaToken && video.path !== videoPath) {
+    setVideo({ path: videoPath, src: secureMediaUrl(videoPath, mediaToken), retried: false });
+  }
+  async function retryVideo() {
+    if (video.retried) return;
+    const token = await refreshMediaToken();
+    setVideo({ path: videoPath, src: secureMediaUrl(videoPath, token), retried: true });
+  }
+  async function openPdf(url) {
+    if (!(await openMediaInNewTab(url))) toast.warning('Could not open the document. Please try again.');
+  }
+  if (!videoPath && !pdfs.length) return null;
+  return (
+    <section className={s.introSection} aria-labelledby="course-intro-title">
+      <h4 id="course-intro-title" className={s.overviewTitle}>Course introduction</h4>
+      {videoPath && (
+        video.src
+          ? <video className={s.introVideo} src={video.src} controls preload="metadata"
+              controlsList="nodownload" onContextMenu={e => e.preventDefault()} onError={retryVideo} />
+          : <div className={s.introVideoLoading}>Loading video…</div>
+      )}
+      {pdfs.length > 0 && (
+        <div className={s.introDocs}>
+          <span className={s.introDocsTitle}>Supporting documents</span>
+          <ul className={s.introDocList}>
+            {pdfs.map(p => (
+              <li key={p.url}>
+                <button type="button" className={s.introDoc} onClick={() => openPdf(p.url)} title={`Open ${p.name}`}>
+                  <span className={s.introDocBadge} aria-hidden="true">PDF</span>
+                  <span className={s.introDocName}>{p.name}</span>
+                  <span className={s.introDocOpen} aria-hidden="true">Open ↗</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
 // ── OverviewTab ───────────────────────────────────────────────────────────────
-function OverviewTab({ course, chapter }) {
+function OverviewTab({ course, chapter, mediaToken, refreshMediaToken }) {
   const points = [];
   if (course?.what_will_learn) points.push(course.what_will_learn);
   if (chapter?.desc) points.push(chapter.desc);
   const fallback = [
-    'One chapter at a time — pass its quiz to open the next chapter',
-    'Everything in the open chapter is available in any order',
+    'One chapter at a time — watch its lessons to 100%, pass its quiz and get its assignments approved to open the next chapter',
+    'Watch the chapter’s lesson video to 100% to unlock its quiz',
+    'After passing, you can take the quiz once more — the better score counts',
     'Playback tracking (5s intervals)',
     'Admin override available',
   ];
+  const bullets = points.length > 0 ? points : fallback;
+  // What "Read overview aloud" reads: the text on this tab, in order.
+  const readItems = [course?.desc, 'Chapter logic.', ...bullets].map(t => String(t || '').trim()).filter(Boolean);
+  const reader = useReadAloud();
   return (
     <div className={s.overviewSection}>
+      <CourseIntro course={course} mediaToken={mediaToken} refreshMediaToken={refreshMediaToken} />
       {course?.desc && <p className={s.overviewDesc}>{course.desc}</p>}
       <h4 className={s.overviewTitle}>Chapter logic</h4>
       <ul className={s.bulletList}>
-        {(points.length > 0 ? points : fallback).map((p, i) => <li key={i}>{p}</li>)}
+        {bullets.map((p, i) => <li key={i}>{p}</li>)}
       </ul>
+      <ReadAloudBar reader={reader} items={readItems} label="Read overview aloud" />
     </div>
   );
 }
 
 // ── NoteTab ───────────────────────────────────────────────────────────────────
 function NoteTab({ courseId, chapterId, topicId, topicTitle, notes, setNotes }) {
-  const [text,   setText]   = useState('');
+  // The note being written: typed, or spoken (useVoiceAnswer appends each phrase).
+  const voice = useVoiceAnswer({ rememberLanguageKey: VOICE_LANGUAGE_KEY });
+  const reader = useReadAloud();
+  const text = voice.transcript;
+  const setText = voice.setTranscript;
+  const listening = voice.isRecording || voice.isTranscribing;
   const [saving, setSaving] = useState(false);
 
   async function handleSave() {
-    if (!text.trim() || saving) return;
+    if (!text.trim() || saving || listening) return;
     setSaving(true);
     try {
       const res = await apiServiceHandler('POST', 'note/create', {
@@ -546,7 +634,7 @@ function NoteTab({ courseId, chapterId, topicId, topicTitle, notes, setNotes }) 
       const newNote = res?.data ?? res;
       if (newNote?._id) {
         setNotes(prev => [newNote, ...prev]);
-        setText('');
+        voice.clear();
       }
     } catch { /* silent */ } finally {
       setSaving(false);
@@ -556,6 +644,7 @@ function NoteTab({ courseId, chapterId, topicId, topicTitle, notes, setNotes }) 
   async function handleDelete(id) {
     try {
       await apiServiceHandler('DELETE', `note/delete/${id}`);
+      if (reader.currentKey === `note-${id}`) reader.stop();
       setNotes(prev => prev.filter(n => String(n._id) !== String(id)));
     } catch { /* silent */ }
   }
@@ -568,19 +657,24 @@ function NoteTab({ courseId, chapterId, topicId, topicTitle, notes, setNotes }) 
       + dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   }
 
+  // What "Read notes aloud" says for each saved note, newest first (as listed).
+  const noteSpeech = (n, i) => `Note ${i + 1}. ${fmtNoteDate(n.createdAt).replace(' · ', ', ')}. ${n.text}`;
+
   return (
     <div className={s.noteWrap}>
       <span className={s.contextChip}>@ {topicTitle || 'Current Topic'}</span>
       <textarea
         className={s.noteArea}
         placeholder="Write your notes here…"
-        value={text}
+        value={listening ? withLiveText(text, voice.liveText) : text}
         onChange={e => setText(e.target.value)}
+        readOnly={listening}
+        aria-label="Note"
         onKeyDown={e => { if (e.ctrlKey && e.key === 'Enter') handleSave(); }}
       />
       <div className={s.noteFooter}>
-        <span className={s.noteHint}>Ctrl+Enter to save</span>
-        <button className={s.sendBtn} onClick={handleSave} disabled={!text.trim() || saving} title="Save note">
+        <span className={s.noteHint}>{listening ? 'Speaking… stop to edit or save' : 'Ctrl+Enter to save · or use Speak below'}</span>
+        <button className={s.sendBtn} onClick={handleSave} disabled={!text.trim() || saving || listening} title="Save note">
           {saving ? <span style={{fontSize:11,padding:'0 4px'}}>…</span> : Icon.send}
         </button>
       </div>
@@ -593,7 +687,11 @@ function NoteTab({ courseId, chapterId, topicId, topicTitle, notes, setNotes }) 
             <div key={String(n._id)} className={s.noteItem}>
               <div className={s.noteItemHeader}>
                 <span className={s.noteItemDate}>{fmtNoteDate(n.createdAt)}</span>
-                <button className={s.noteDeleteBtn} onClick={() => handleDelete(n._id)} title="Delete">✕</button>
+                <span className={s.noteItemActions}>
+                  <ReadOneButton reader={reader} itemKey={`note-${n._id}`} text={n.text}
+                    label="Read this note aloud" disabled={listening} />
+                  <button className={s.noteDeleteBtn} onClick={() => handleDelete(n._id)} title="Delete">✕</button>
+                </span>
               </div>
               <p className={s.noteItemText}>{n.text}</p>
             </div>
@@ -602,6 +700,16 @@ function NoteTab({ courseId, chapterId, topicId, topicTitle, notes, setNotes }) 
       ) : (
         <p className={s.notesEmpty}>No notes saved for this topic yet.</p>
       )}
+
+      <VoiceBar
+        voice={voice}
+        reader={reader}
+        speakLabel="Speak your note"
+        draft={text}
+        readAllItems={notes.map(noteSpeech)}
+        readAllLabel={`Read notes aloud (${notes.length})`}
+        emptyLabel="No saved notes to read yet."
+      />
     </div>
   );
 }
@@ -615,7 +723,13 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
   const [loading,      setLoading]      = useState(true);
   const [userRating,   setUserRating]   = useState(0);
   const [hover,        setHover]        = useState(0);
-  const [reviewText,   setReviewText]   = useState('');
+  // The review being written: typed, or spoken (useVoiceAnswer appends each phrase).
+  const voice = useVoiceAnswer({ rememberLanguageKey: VOICE_LANGUAGE_KEY });
+  const reader = useReadAloud();
+  const reviewText = voice.transcript;
+  const setReviewText = voice.setTranscript;
+  const resetReviewText = voice.reset;
+  const listening = voice.isRecording || voice.isTranscribing;
   const [saving,       setSaving]       = useState(false);
   const [submitted,    setSubmitted]    = useState(false);
   const [helpfulVotes, setHelpfulVotes] = useState({}); // reviewId -> 'up' | 'down' (local only, no backend support)
@@ -636,7 +750,7 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
         if (mine?._id) {
           setMyReview(mine);
           setUserRating(mine.rating || 0);
-          setReviewText(mine.text || '');
+          resetReviewText(mine.text || '');
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -644,7 +758,7 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
     }
     fetchReviews();
     return () => { cancelled = true; };
-  }, [courseId, chapterId]);
+  }, [courseId, chapterId, resetReviewText]);
 
   if (!enableReview) {
     return (
@@ -657,7 +771,7 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
   }
 
   async function handleSubmit() {
-    if (!userRating || !reviewText.trim() || saving) return;
+    if (!userRating || !reviewText.trim() || saving || listening) return;
     setSaving(true);
     try {
       const res = await apiServiceHandler('POST', 'review/submit', {
@@ -699,6 +813,12 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
     ? Math.round((reviews.reduce((sum, r) => sum + (r.rating || 0), 0) / totalReviews) * 10) / 10
     : 0;
   const starCounts = [5, 4, 3, 2, 1].map(star => reviews.filter(r => r.rating === star).length);
+
+  const stars = (n) => `${n} star${n === 1 ? '' : 's'}`;
+  const reviewSpeech = (r) => `${r.userId?.name || 'Learner'}, ${stars(r.rating || 0)}, ${fmtDate(r.createdAt)}. ${r.text || ''}`;
+  const reviewsToRead = reviews.length
+    ? [`${reviews.length} review${reviews.length === 1 ? '' : 's'} for this chapter, average ${avgRating} out of 5.`, ...reviews.map(reviewSpeech)]
+    : [];
 
   function toggleHelpful(reviewId, vote) {
     setHelpfulVotes(prev => ({ ...prev, [reviewId]: prev[reviewId] === vote ? null : vote }));
@@ -765,9 +885,11 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
         )}
         <textarea
           className={s.reviewTextarea}
-          placeholder="Share your experience with this chapter..."
-          value={reviewText}
+          placeholder="Share your experience with this chapter... (or use Speak below)"
+          value={listening ? withLiveText(reviewText, voice.liveText) : reviewText}
           onChange={e => setReviewText(e.target.value)}
+          readOnly={listening}
+          aria-label="Your review"
           rows={3}
         />
         <div className={s.reviewFormFooter}>
@@ -775,7 +897,7 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
             {alreadyReviewed ? 'Review updated!' : 'Thank you! Your review has been submitted.'}
           </p>}
           <button className={s.reviewSubmitBtn} onClick={handleSubmit}
-            disabled={!userRating || !reviewText.trim() || saving}>
+            disabled={!userRating || !reviewText.trim() || saving || listening}>
             {saving ? 'Saving…' : alreadyReviewed ? 'Update Review' : 'Submit Review'}
           </button>
         </div>
@@ -800,6 +922,8 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
                   <div className={s.reviewMeta}>
                     <span className={s.reviewName}>{name}</span>
                     <span className={s.reviewAge}>{fmtDate(r.createdAt)}</span>
+                    <ReadOneButton reader={reader} itemKey={`review-${rid}`} text={reviewSpeech(r)}
+                      label={`Read ${name}'s review aloud`} disabled={listening} />
                   </div>
                   <div className={s.reviewStars}>
                     {[1,2,3,4,5].map(n => (
@@ -828,6 +952,16 @@ function ReviewsTab({ enableReview, courseId, chapterId }) {
           })}
         </>
       )}
+
+      <VoiceBar
+        voice={voice}
+        reader={reader}
+        speakLabel="Speak your review"
+        draft={reviewText}
+        readAllItems={loading ? [] : reviewsToRead}
+        readAllLabel={`Read reviews aloud (${reviews.length})`}
+        emptyLabel={loading ? 'Loading reviews…' : 'No reviews to read yet.'}
+      />
     </div>
   );
 }
@@ -983,14 +1117,21 @@ function QuizVideoBlockedNote() {
   );
 }
 
-function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCount = 0, isPassed = false, onContinue, onActiveChange, videoBlocked = false, onVideoConflict, onWatchLesson }) {
+// isPassed: passed before. extraAttemptUsed: the one attempt allowed after passing is used
+// (the quiz is then closed). bestScore: the learner's best score so far. lessonsWatched:
+// every lesson video of the chapter is watched to 100% (needed before the quiz can start).
+function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCount = 0, isPassed = false, extraAttemptUsed = false, bestScore = null, lessonsWatched = true, lessonWatchedPct = 0, onContinue, onActiveChange, videoBlocked = false, onVideoConflict, onWatchLesson }) {
   // The quiz's own rules from the course builder's Settings tab.
   const qSettings = normalizeQuizSettings(topic.quizSettings);
   const timeLimit = qSettings.timeLimitSeconds; // 0 = no limit
   const attemptsLeft = qSettings.attemptsAllowed > 0
     ? Math.max(0, qSettings.attemptsAllowed - attemptCount)
     : Infinity;
-  const outOfAttempts = attemptsLeft <= 0;
+  // Before a pass the quiz's "Attempts allowed" applies; after it, exactly one more attempt.
+  const quizClosed = isPassed && extraAttemptUsed;
+  const outOfAttempts = isPassed ? quizClosed : attemptsLeft <= 0;
+  const canStart = lessonsWatched && !outOfAttempts;
+  const finalScoreText = bestScore != null ? `${bestScore}%` : 'your best score';
   const [phase,       setPhase]       = useState('start');
   const [checkingLock, setCheckingLock] = useState(false);
   const [cancelNotice, setCancelNotice] = useState(false); // quiz was cancelled by a lesson video playing elsewhere
@@ -1098,14 +1239,14 @@ function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCoun
   }
 
   async function beginRetake() {
-    if (outOfAttempts) return;
+    if (!canStart) return;
     if (videoBlocked || await isVideoPlayingElsewhere()) return;
     setSubmitError('');
     setAnswers({}); setCurrentIdx(0); setQuizElapsed(0); setEvalResult(null); setPhase('question');
   }
 
   async function startQuiz() {
-    if (outOfAttempts) return;
+    if (!canStart) return;
     if (videoBlocked || await isVideoPlayingElsewhere()) return;
     setCancelNotice(false);
     setSubmitError('');
@@ -1141,7 +1282,7 @@ function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCoun
   // only while attempts remain). Only on first open, not after a cancel.
   const autoStartedRef = useRef(false);
   useEffect(() => {
-    if (autoStartedRef.current || !qSettings.quizAutoStart || isPassed || outOfAttempts) return;
+    if (autoStartedRef.current || !qSettings.quizAutoStart || isPassed || !canStart) return;
     autoStartedRef.current = true;
     startQuiz();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1220,7 +1361,7 @@ function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCoun
       const res    = await apiServiceHandler('POST', 'quiz-attempt/submit', payload);
       const result = res?.data || res;
       setEvalResult(result);
-      onQuizAttempt?.(String(topic._id));
+      onQuizAttempt?.(String(topic._id), result);
       if (result?.passed) onQuizPass?.(String(topic._id));
       setPhase('results');
     } catch (err) {
@@ -1236,15 +1377,35 @@ function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCoun
       <div className={s.panelInner}>
         <div className={s.panelIcon} style={{ background: '#fef9e7', color: '#d97706' }}>{QuizIcon}</div>
         <h3 className={s.panelTitle}>{topic.title}</h3>
-        <p className={s.panelSub}>Complete this quiz to test your understanding of the chapter</p>
+        <p className={s.panelSub}>
+          {!lessonsWatched
+            ? (lessonWatchedPct > 0
+              ? `You've watched ${lessonWatchedPct}% of this chapter's lesson video. Watch it to the end (100%) to unlock this quiz.`
+              : 'Watch the lesson video of this chapter to 100% to unlock this quiz.')
+            : quizClosed
+              ? `Quiz complete. Your final score is ${finalScoreText} — the better of your two attempts.`
+              : isPassed
+                ? `You passed with ${finalScoreText}. You can take this quiz one more time to improve your score — the better of the two scores counts.`
+                : 'Complete this quiz to test your understanding of the chapter'}
+        </p>
         <div className={s.startBtns}>
-          <button className={s.panelBtn} onClick={startQuiz} disabled={phase === 'loading' || checkingLock || videoBlocked || outOfAttempts}>
-            {phase === 'loading' ? 'Loading…' : checkingLock ? 'Checking…' : attemptCount > 0 ? 'Re-Take Quiz' : 'Start Quiz'}
-          </button>
-          {onWatchLesson && (
-            <button className={s.panelBtnOutline} onClick={onWatchLesson} disabled={phase === 'loading' || checkingLock}>
-              Re-watch Lesson
+          {!lessonsWatched && onWatchLesson ? (
+            <button className={s.panelBtn} onClick={onWatchLesson} disabled={phase === 'loading' || checkingLock}>
+              Watch Lesson
             </button>
+          ) : (
+            <>
+              {!quizClosed && (
+                <button className={s.panelBtn} onClick={startQuiz} disabled={phase === 'loading' || checkingLock || videoBlocked || !canStart}>
+                  {phase === 'loading' ? 'Loading…' : checkingLock ? 'Checking…' : isPassed ? 'Improve Score' : attemptCount > 0 ? 'Re-Take Quiz' : 'Start Quiz'}
+                </button>
+              )}
+              {onWatchLesson && (
+                <button className={s.panelBtnOutline} onClick={onWatchLesson} disabled={phase === 'loading' || checkingLock}>
+                  Re-watch Lesson
+                </button>
+              )}
+            </>
           )}
         </div>
         {videoBlocked && <QuizVideoBlockedNote />}
@@ -1255,8 +1416,15 @@ function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCoun
           </p>
         )}
         {submitError && <p className={s.quizBlockedNote}>{submitError}</p>}
-        <QuizRulesNote settings={qSettings} />
-        {outOfAttempts ? (
+        {!quizClosed && <QuizRulesNote settings={qSettings} />}
+        {!lessonsWatched ? null : isPassed ? (
+          !quizClosed && (
+            <p className={s.attemptNote}>
+              This is your one extra attempt. Only a submitted quiz counts — if you leave it before
+              submitting, you can come back and take it later.
+            </p>
+          )
+        ) : outOfAttempts ? (
           <p className={s.quizBlockedNote}>
             You&apos;ve used all {qSettings.attemptsAllowed} attempt{qSettings.attemptsAllowed === 1 ? '' : 's'} for this quiz.
           </p>
@@ -1378,9 +1546,9 @@ function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCoun
         )}
 
         <div className={s.resultBtns}>
-          {!outOfAttempts && (
+          {canStart && (
             <button className={s.panelBtn} onClick={beginRetake} disabled={checkingLock || videoBlocked}>
-              {checkingLock ? 'Checking…' : 'Re-Take Quiz'}
+              {checkingLock ? 'Checking…' : isPassed ? 'Improve Score' : 'Re-Take Quiz'}
             </button>
           )}
           {passed && onContinue && (
@@ -1390,7 +1558,15 @@ function QuizPanel({ topic, chapterTitle, onQuizPass, onQuizAttempt, attemptCoun
           )}
         </div>
         {videoBlocked && <QuizVideoBlockedNote />}
-        {!passed && (!outOfAttempts ? (
+        {quizClosed ? (
+          <p className={s.attemptNote}>
+            Your final score for this quiz is {finalScoreText} — the better of your two attempts. This quiz is now closed.
+          </p>
+        ) : isPassed ? (
+          <p className={s.attemptNote}>
+            You can take this quiz one more time to improve your score — the better of the two scores counts.
+          </p>
+        ) : !passed && (!outOfAttempts ? (
           <p className={s.attemptNote}>
             Re-taking will be your {ordinal(attemptCount + 1)} attempt at this quiz
             {Number.isFinite(attemptsLeft) ? ` (${attemptsLeft} left)` : ''}
@@ -1753,7 +1929,9 @@ function UploadRow({ courseId, topicId, onUploaded }) {
   );
 }
 
-function AssignmentPanel({ topic, courseId, record, onSubmitted, continueLabel, onContinue }) {
+// lessonsWatched: every lesson video of the chapter is watched to 100% — needed before the
+// assignment opens (an assignment already sent or approved stays open).
+function AssignmentPanel({ topic, courseId, record, onSubmitted, continueLabel, onContinue, lessonsWatched = true, lessonWatchedPct = 0, onWatchLesson }) {
   const [downloading, setDownloading] = useState(false);
   // Upload rows: one "choose → Upload" row; "+ Add More" adds the next once it is uploaded.
   const [rows, setRows] = useState([{ id: 1, uploaded: false }]);
@@ -1796,6 +1974,29 @@ function AssignmentPanel({ topic, courseId, record, onSubmitted, continueLabel, 
     } finally {
       setDownloading(false);
     }
+  }
+
+  if (!lessonsWatched && !isDone && videos.length === 0) {
+    return (
+      <div className={`${s.panelInner} ${s.assignPanel}`}>
+        <div className={s.panelIcon} style={{ background: '#f1f5f9', color: '#64748b' }}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="32" height="32" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+          </svg>
+        </div>
+        <h3 className={s.panelTitle}>{topic.title}</h3>
+        <p className={s.panelSub}>
+          {lessonWatchedPct > 0
+            ? `You've watched ${lessonWatchedPct}% of this chapter's lesson video. Watch it to the end (100%) to unlock this assignment.`
+            : 'Watch the lesson video of this chapter to 100% to unlock this assignment.'}
+        </p>
+        {onWatchLesson && (
+          <div className={s.startBtns}>
+            <button type="button" className={s.panelBtn} onClick={onWatchLesson}>Watch Lesson</button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   const tone = isDone ? { bg: '#f0fdf4', fg: '#16a34a' } : waiting ? { bg: '#fff7ed', fg: '#d97706' } : { bg: '#eff6ff', fg: '#2563eb' };
@@ -1927,6 +2128,8 @@ export default function CourseDetailPage({ params }) {
 
   const [course,       setCourse]       = useState(null);
   const [courseDeleted, setCourseDeleted] = useState(false); // deleted by the super admin: can't be opened
+  const [accessEnded,  setAccessEnded]  = useState(''); // the server's "Your access … ended on <date>." (403)
+  const [access,       setAccess]       = useState(() => accessStatus(null)); // validity shown in the header
   const [chapters,     setChapters]     = useState([]);
   const [topics,       setTopics]       = useState([]);
   const [reviewStats,  setReviewStats]  = useState({ avgRating: 0, total: 0 });
@@ -1941,6 +2144,10 @@ export default function CourseDetailPage({ params }) {
   const [progressMap,     setProgressMap]     = useState({}); // topicId -> progress record
   const [quizPassedMap,   setQuizPassedMap]   = useState({}); // topicId -> true if any attempt passed
   const [quizAttemptCounts, setQuizAttemptCounts] = useState({}); // topicId -> number of attempts made
+  // After a quiz is passed the learner gets ONE more attempt to improve the score; the
+  // better of the two counts and the quiz then closes (server: quiz_attempts/quiz_rules.js).
+  const [quizAfterPassCounts, setQuizAfterPassCounts] = useState({}); // topicId -> attempts submitted after the first pass
+  const [quizBestScores, setQuizBestScores] = useState({}); // topicId -> best score (%)
   const [assignDoneMap,   setAssignDoneMap]   = useState({}); // topicId -> submission record once the homework is done
   const [pendingAdvanceFrom, setPendingAdvanceFrom] = useState(null); // topicId just completed
   const [completion, setCompletion] = useState(null); // permanent certificate record (server), or null
@@ -1963,6 +2170,8 @@ export default function CourseDetailPage({ params }) {
   const [videoUrlNonce, setVideoUrlNonce] = useState(0);
   const videoRetryRef = useRef('');
   const watermarkText = [user?.name, user?.email].filter(Boolean).join(' · ');
+  // Course builder → Autoplay Next Lesson (on unless the super admin set the course to "normal").
+  const autoplayNext = course?.autoplay_next !== false;
   async function handleVideoSourceError(rawVid) {
     // One retry per lesson + token: fetch a fresh token and rebuild the URL.
     const k = `${rawVid}|${videoUrlNonce}`;
@@ -1984,9 +2193,13 @@ export default function CourseDetailPage({ params }) {
         // course, chapters, topics, review stats, my progress / quiz attempts / homework /
         // certificate, the enrolled count, the quiz & video locks and — for a course with an
         // aptitude test — my aptitude attempts. Timestamp defeats apiServiceHandler's 60s cache.
-        const bundleRes = await apiServiceHandler('GET', `learner-bundle/course/${courseId}?t=${Date.now()}`).catch(() => null);
+        let bundleError = null;
+        const bundleRes = await apiServiceHandler('GET', `learner-bundle/course/${courseId}?t=${Date.now()}`).catch((err) => { bundleError = err; return null; });
         if (cancelled) return;
+        // Access to this course has ended: the page shows the server's message instead.
+        if (isAccessEndedError(bundleError)) setAccessEnded(accessErrorMessage(bundleError));
         const bundle = bundleRes?.data;
+        setAccess(accessStatus(bundle?.access?.expiresAt));
         const [courseRes, chRes, topRes, statsRes, progRes, quizRes, assignRes, activityRes, attemptRes] = coursePlayerResponses(bundle);
         const completionRec = bundle?.completion?._id ? bundle.completion : null;
         if (isCourseDeletedError(bundlePieceError(bundle, 'course'))) setCourseDeleted(true);
@@ -2039,14 +2252,23 @@ export default function CourseDetailPage({ params }) {
         if (attempts.length > 0) {
           const qmap = {};
           const counts = {};
-          attempts.forEach(a => {
-            const tid = String(a.topicId?._id || a.topicId || '');
-            if (!tid) return;
-            counts[tid] = (counts[tid] || 0) + 1;
-            if (a.passed) qmap[tid] = true;
-          });
+          const afterPass = {};
+          const best = {};
+          // Oldest first, so attempts made after the first pass can be counted.
+          [...attempts]
+            .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+            .forEach(a => {
+              const tid = String(a.topicId?._id || a.topicId || '');
+              if (!tid) return;
+              counts[tid] = (counts[tid] || 0) + 1;
+              if (qmap[tid]) afterPass[tid] = (afterPass[tid] || 0) + 1;
+              if (a.passed) qmap[tid] = true;
+              best[tid] = Math.max(best[tid] ?? 0, Number(a.totalScore) || 0);
+            });
           setQuizPassedMap(qmap);
           setQuizAttemptCounts(counts);
+          setQuizAfterPassCounts(afterPass);
+          setQuizBestScores(best);
         }
 
         // Homework is done once the server has the learner's submission (a video; older records may have none)
@@ -2113,10 +2335,12 @@ export default function CourseDetailPage({ params }) {
   const activeChapter = chapters.find(c => String(c._id) === activeChId);
 
   // ── Chapter gating ────────────────────────────────────────────────────────
-  // Chapters open in order. Everything inside an open chapter (lessons, quiz,
-  // assignments) can be used in any order. Passing the chapter's quiz completes it and
-  // opens the next chapter; finished chapters stay open, later ones stay locked. Once
-  // the certificate is earned every chapter is open, for good.
+  // Chapters open in order. Inside an open chapter the lesson videos come first: the
+  // quiz and assignments unlock once every lesson video is watched to 100%. A chapter
+  // is complete — and the next one opens — only when its lessons are watched, its quiz
+  // is passed and its assignments are approved by the store owner / super admin.
+  // Finished chapters stay open, later ones stay locked. Once the certificate is
+  // earned every chapter is open, for good.
   function isChapterComplete(chIdx) {
     // A chapter that was never unlocked can't be "complete" — without this, a
     // later locked chapter with no quiz of its own would still count as done
@@ -2125,11 +2349,34 @@ export default function CourseDetailPage({ params }) {
     if (!isChapterUnlocked(chIdx)) return false;
     const ch = chapters[chIdx];
     if (!ch) return false;
-    const chTopics = topicsByChapter[String(ch._id)] || [];
-    const quizzes = chTopics.filter(t => getTopicType(t) === 'quiz');
-    // With a quiz: complete once it is passed. Without one: once every topic in it is done.
-    if (quizzes.length > 0) return quizzes.every(q => quizPassedMap[String(q._id)] === true);
-    return chTopics.every(isTopicDone);
+    return chapterTodo(chIdx).length === 0;
+  }
+  // What is still left before this chapter is complete, in plain words (empty = complete).
+  function chapterTodo(chIdx) {
+    const ch = chapters[chIdx];
+    if (!ch) return [];
+    const left = (topicsByChapter[String(ch._id)] || []).filter(t => !isTopicDone(t));
+    const has = (type) => left.some(t => getTopicType(t) === type);
+    const assignments = left.filter(t => getTopicType(t) === 'assignment');
+    const sent = assignments.filter(t => { const r = assignDoneMap[String(t._id)]; return Boolean(r?.submission || r?.videos?.length) && r?.review?.status !== 'reupload'; });
+    const todo = [];
+    if (has('lesson')) todo.push('watch the lesson video to 100%');
+    if (has('quiz')) todo.push('pass the quiz');
+    if (sent.length < assignments.length) todo.push('upload your assignment');
+    if (sent.length > 0) todo.push('wait for your assignment to be approved');
+    return todo;
+  }
+  // The first chapter before `chIdx` that is not complete yet (what blocks `chIdx`).
+  function firstIncompleteChapter(chIdx) {
+    for (let i = 0; i < chIdx; i += 1) if (!isChapterComplete(i)) return i;
+    return Math.max(0, chIdx - 1);
+  }
+  // "Finish Chapter 1 first: watch …, pass the quiz and upload your assignment."
+  function chapterTodoMessage(chIdx) {
+    const todo = chapterTodo(chIdx);
+    if (todo.length === 0) return '';
+    const list = todo.length === 1 ? todo[0] : `${todo.slice(0, -1).join(', ')} and ${todo[todo.length - 1]}`;
+    return `Complete ${chapters[chIdx]?.title || `Chapter ${chIdx + 1}`} first — ${list}.`;
   }
   function isChapterUnlocked(chIdx) {
     // `completion` (the server's certificate record), not courseFullyComplete:
@@ -2196,8 +2443,36 @@ export default function CourseDetailPage({ params }) {
     setQuizPassedMap(prev => ({ ...prev, [topicId]: true }));
   }
 
-  function handleQuizAttempt(topicId) {
+  // A submitted quiz (onQuizPass follows for a pass, so quizPassedMap still shows whether
+  // it was passed BEFORE this attempt — i.e. whether this was the extra attempt).
+  function handleQuizAttempt(topicId, result) {
     setQuizAttemptCounts(prev => ({ ...prev, [topicId]: (prev[topicId] || 0) + 1 }));
+    if (quizPassedMap[topicId] === true) {
+      setQuizAfterPassCounts(prev => ({ ...prev, [topicId]: (prev[topicId] || 0) + 1 }));
+    }
+    const score = Number(result?.totalScore);
+    if (Number.isFinite(score)) setQuizBestScores(prev => ({ ...prev, [topicId]: Math.max(prev[topicId] ?? 0, score) }));
+  }
+
+  // A chapter's quiz and assignments open only once every lesson video of that chapter has been
+  // watched to 100% (lessons without a video have nothing to watch). Always true once the
+  // course is complete.
+  function chapterLessonsWatched(quizTopId) {
+    return chapterLessonsLeft(quizTopId).length === 0;
+  }
+  // The chapter's lesson videos not yet watched to the end (none once the course is complete).
+  function chapterLessonsLeft(quizTopId) {
+    if (courseFullyComplete) return [];
+    const ch = chapters.find(c => (topicsByChapter[String(c._id)] || []).some(t => String(t._id) === String(quizTopId)));
+    if (!ch) return [];
+    return (topicsByChapter[String(ch._id)] || [])
+      .filter(t => getTopicType(t) === 'lesson' && t.videoUrl && !isTopicDone(t));
+  }
+  // How far the learner has watched the first lesson still to finish (0–99), for the quiz screen.
+  function chapterLessonWatchedPct(quizTopId) {
+    const left = chapterLessonsLeft(quizTopId);
+    if (left.length === 0) return 100;
+    return Math.min(99, Math.floor(Number(progressMap[String(left[0]._id)]?.percentage) || 0));
   }
 
   // After the learner's video upload: it now waits for review — nothing completes or moves on yet.
@@ -2240,11 +2515,19 @@ export default function CourseDetailPage({ params }) {
       ...prev,
       [topicId]: { ...(prev[topicId] || {}), topicId, completed: true, percentage: 100 },
     }));
-    setPendingAdvanceFrom(topicId);
+    // Autoplay: move on to the next lesson (effect below). Normal: stay; the "Up next" card shows.
+    if (autoplayNext) setPendingAdvanceFrom(topicId);
   }
 
   function toggleChapter(chIdx, chId) {
-    if (!isChapterInteractive(chIdx)) return;
+    if (!isChapterInteractive(chIdx)) {
+      // A locked chapter: say what is left in the chapter before it.
+      if (!quizInProgress && !remoteQuizActive && chIdx > 0) {
+        const msg = chapterTodoMessage(firstIncompleteChapter(chIdx));
+        if (msg) toast.info(msg, { id: 'chapter-locked' });
+      }
+      return;
+    }
     setExpanded(prev => ({ ...prev, [chId]: !prev[chId] }));
   }
 
@@ -2312,7 +2595,10 @@ export default function CourseDetailPage({ params }) {
   // "Watch Lesson" on a quiz: open and play its lesson; when the video ends
   // the pending-advance effect brings the learner back to the quiz.
   function watchLessonForQuiz(quizTopId) {
-    const target = lessonForQuiz(quizTopId);
+    // Prefer the first lesson of the chapter still to be watched to 100%.
+    const unwatched = chapterLessonsLeft(quizTopId)[0];
+    const near = lessonForQuiz(quizTopId);
+    const target = unwatched && near ? { ...near, lessonId: String(unwatched._id) } : near;
     if (!target) return;
     setReturnToQuiz({ chIdx: target.chIdx, chId: target.chId, topId: quizTopId });
     selectTopic(target.chIdx, target.chId, target.lessonId);
@@ -2333,11 +2619,52 @@ export default function CourseDetailPage({ params }) {
 
     const nextChIdx = chIdx + 1;
     if (nextChIdx >= chapters.length) return;
+    if (!isChapterUnlocked(nextChIdx)) {
+      // This chapter isn't finished: open what is left in it and say what to do.
+      const pending = chTopics.find(t => !isTopicDone(t));
+      if (pending && String(pending._id) !== String(fromTopicId)) selectTopic(chIdx, chId, String(pending._id));
+      const msg = chapterTodoMessage(chIdx);
+      if (msg) toast.info(msg, { id: 'chapter-locked' });
+      return;
+    }
     const nextChId = String(chapters[nextChIdx]._id);
     const nextChTopics = topicsByChapter[nextChId] || [];
     if (nextChTopics.length > 0) {
       selectTopic(nextChIdx, nextChId, String(nextChTopics[0]._id));
     }
+  }
+
+  /**
+   * "Normal" courses: what the finished lesson's "Up next" card offers — back to the quiz it
+   * was opened from, the chapter's next lesson (opened and played), or the next topic /
+   * chapter (advanceToNextTopic, which still enforces the chapter lock). null when nothing follows.
+   */
+  function lessonUpNext(topicId) {
+    const titleOf = (chId, topId) => (topicsByChapter[chId] || []).find(t => String(t._id) === topId)?.title || '';
+    if (returnToQuiz) {
+      const rq = returnToQuiz;
+      return {
+        kicker: 'Lesson complete', title: titleOf(rq.chId, rq.topId), label: 'Back to Quiz',
+        onGo: () => { selectTopic(rq.chIdx, rq.chId, rq.topId); setReturnToQuiz(null); },
+      };
+    }
+    const nextLesson = nextLessonInChapter(topicId);
+    if (nextLesson) {
+      return {
+        kicker: 'Up next', title: titleOf(nextLesson.chId, nextLesson.topId), label: 'Play Next Lesson',
+        onGo: () => {
+          selectTopic(nextLesson.chIdx, nextLesson.chId, nextLesson.topId);
+          setPlayCommand(c => ({ n: c.n + 1, topicId: nextLesson.topId, toggle: false, at: Date.now() }));
+        },
+      };
+    }
+    const step = nextStepLabel(topicId);
+    if (!step) return null;
+    const chIdx = chapters.findIndex(c => String(c._id) === activeChId);
+    const chTopics = topicsByChapter[activeChId] || [];
+    const idx = chTopics.findIndex(t => String(t._id) === String(topicId));
+    const title = idx !== -1 && idx + 1 < chTopics.length ? chTopics[idx + 1].title : chapters[chIdx + 1]?.title;
+    return { kicker: 'Up next', title: title || '', label: step, onGo: () => advanceToNextTopic(topicId) };
   }
 
   // The next lesson with a video after `fromTopicId` in the same chapter, or null.
@@ -2357,6 +2684,8 @@ export default function CourseDetailPage({ params }) {
   // locked, so the move happens here, after the update has rendered.
   // A finished lesson moves straight to the next lesson of the chapter and starts
   // playing it; after the chapter's last lesson it moves to the next topic (the quiz).
+  // A course set to "normal" (course builder → Autoplay Next Lesson off) never gets here
+  // (handleVideoEnded): the lesson stays open and its "Up next" card (lessonUpNext) moves on.
   useEffect(() => {
     if (!pendingAdvanceFrom) return;
     if (returnToQuiz) {
@@ -2422,9 +2751,9 @@ export default function CourseDetailPage({ params }) {
         setRemoteQuizActive(quiz);
         setRemoteVideoActive(video);
       } catch (err) {
-        // 404: not one of this learner's courses (the page shows "Course not found."), so
-        // stop asking. Anything else: keep the last known state and try again next time.
-        if (err?.statusCode === 404) { cancelled = true; clearInterval(iv); }
+        // 404: not one of this learner's courses (the page shows "Course not found."); 403: the
+        // access ended. Either way stop asking. Anything else: keep the last known state and try again next time.
+        if (err?.statusCode === 404 || err?.statusCode === 403) { cancelled = true; clearInterval(iv); }
       }
     }
     // No check on open: the page's initial load reads the locks from the course bundle.
@@ -2479,12 +2808,19 @@ export default function CourseDetailPage({ params }) {
     return <div className={s.loadingWrap}><div className={s.spinner}/></div>;
   }
   if (!course) {
+    const note = accessEnded || (courseDeleted ? COURSE_DELETED_NOTE : 'Course not found.');
     return (
       <div className={s.errorWrap}>
-        <p role={courseDeleted ? 'alert' : undefined}>{courseDeleted ? COURSE_DELETED_NOTE : 'Course not found.'}</p>
+        <p role={courseDeleted || accessEnded ? 'alert' : undefined}>{note}</p>
+        {accessEnded && <p className={s.accessEndedHint}>Certificates you earned in this course are still available.</p>}
         <button className={s.backBtn} onClick={() => router.push('/learner/courses')}>
           {BackArrow} Back to Courses
         </button>
+        {accessEnded && (
+          <button className={s.backBtn} onClick={() => router.push(`/learner/certificate?courseId=${courseId}`)}>
+            View Certificate
+          </button>
+        )}
       </div>
     );
   }
@@ -2543,6 +2879,11 @@ export default function CourseDetailPage({ params }) {
           <div className={s.watchHead}>
             <span className={s.watchKind}>{watchKind}{activeChapter?.title ? ` · ${activeChapter.title}` : ''}</span>
             <h1 className={s.watchTitle}>{watchTitle}</h1>
+            {access.label && (
+              <span className={`${s.accessBadge} ${s[`access_${access.state}`] || ''}`} title={access.date ? `Access until ${access.date}` : undefined}>
+                {access.label}
+              </span>
+            )}
           </div>
 
           {/* Stats — no outer background div; individual stat items keep their own boxes */}
@@ -2585,6 +2926,10 @@ export default function CourseDetailPage({ params }) {
                 onQuizAttempt={handleQuizAttempt}
                 attemptCount={quizAttemptCounts[activeTopId] || 0}
                 isPassed={quizPassedMap[activeTopId] === true}
+                extraAttemptUsed={(quizAfterPassCounts[activeTopId] || 0) >= 1}
+                bestScore={quizBestScores[activeTopId] ?? null}
+                lessonsWatched={chapterLessonsWatched(activeTopId)}
+                lessonWatchedPct={chapterLessonWatchedPct(activeTopId)}
                 onContinue={() => advanceToNextTopic(activeTopId)}
                 onActiveChange={handleQuizActiveChange}
                 videoBlocked={remoteVideoActive}
@@ -2601,6 +2946,9 @@ export default function CourseDetailPage({ params }) {
                 onSubmitted={handleAssignmentSubmitted}
                 continueLabel={nextStepLabel(activeTopic._id)}
                 onContinue={() => advanceToNextTopic(String(activeTopic._id))}
+                lessonsWatched={chapterLessonsWatched(activeTopId)}
+                lessonWatchedPct={chapterLessonWatchedPct(activeTopId)}
+                onWatchLesson={lessonForQuiz(activeTopId) ? () => watchLessonForQuiz(activeTopId) : undefined}
               />
             )}
             {topicType === 'lesson' && activeTopic?.videoStatus === 'processing' && (
@@ -2649,6 +2997,7 @@ export default function CourseDetailPage({ params }) {
                   resetSignal={videoResetSignal}
                   watermark={watermarkText}
                   onSourceError={() => handleVideoSourceError(rawVid)}
+                  upNext={!autoplayNext && activeTopId ? lessonUpNext(activeTopId) : null}
                 />
               );
             })()}
@@ -2667,7 +3016,7 @@ export default function CourseDetailPage({ params }) {
                 ))}
               </div>
               <div className={s.tabContent}>
-                {activeTab === 'overview' && <OverviewTab course={course} chapter={activeChapter}/>}
+                {activeTab === 'overview' && <OverviewTab course={course} chapter={activeChapter} mediaToken={mediaToken} refreshMediaToken={refreshMediaToken}/>}
                 {activeTab === 'note'     && <NoteTab courseId={courseId} chapterId={activeChId} topicId={activeTopId} topicTitle={activeTopic?.title} notes={notes} setNotes={setNotes}/>}
                 {activeTab === 'reviews'  && <ReviewsTab enableReview={course?.enable_review !== false} courseId={courseId} chapterId={activeChId}/>}
               </div>
@@ -2708,7 +3057,7 @@ export default function CourseDetailPage({ params }) {
               const chReadOnly = !chLocked && (quizInProgress || remoteQuizActive);
               const isOpen    = !chLocked && !!expanded[chId];
               const addedLater = isChapterAddedAfterCompletion(ch);
-              const lockTitle = chLocked ? 'Complete the previous chapter to unlock'
+              const lockTitle = chLocked ? (chapterTodoMessage(firstIncompleteChapter(idx)) || 'Complete the previous chapter to unlock')
                               : chDone ? 'Chapter completed' : undefined;
 
               return (

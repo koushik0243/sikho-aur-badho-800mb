@@ -4,6 +4,9 @@
   flex-direction: row;
   min-height: 100vh;
   overflow-x: hidden;
+  /* clip (not hidden): clips the same, but is not a scroll box, so position: sticky inside
+     the page (e.g. the course page voice bar) sticks to the window. */
+  overflow-x: clip;
   background: #edf4f3;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 15px;
@@ -541,13 +544,17 @@
 
   .sidebar {
     transform: translateX(-100%);
-    transition: transform 0.22s ease;
+    /* Hidden while closed so its links can't be reached with Tab */
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
     /* No shadow while closed — it would show as a strip down the left edge */
     box-shadow: none;
   }
 
   .sidebarMobileOpen {
     transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.22s ease, visibility 0s;
     box-shadow: 6px 0 24px rgba(0, 0, 0, 0.18);
   }
 
@@ -598,10 +605,14 @@
     height: 30px;
   }
 
+  /* Pinned to the screen so neither edge is cut off */
   .notifDropdown,
   .userMenuDropdown {
-    width: calc(100vw - 24px);
-    right: -12px;
+    position: fixed;
+    top: 64px;
+    left: 12px;
+    right: 12px;
+    width: auto;
   }
 
   .content {

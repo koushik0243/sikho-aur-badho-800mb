@@ -26,6 +26,7 @@ const isLatin = (t) => !/[^\x00-\xFF]/.test(t);
 /**
  * @param {{ title: string, subtitle: string, rightLines?: string[] }} header
  * @returns builder: tiles, note, section, columnChart, splitBar, table, empty, save — y advances as you add.
+ * Every generate*PDF wrapper takes `output` ('save' | 'blob') in its options and returns `save()`'s result.
  */
 export async function createReportPdf({ title, subtitle, rightLines = [] }) {
   const { jsPDF } = await import('jspdf');
@@ -295,8 +296,11 @@ export async function createReportPdf({ title, subtitle, rightLines = [] }) {
       draw(fit(text, CW), ML, y - 3);
       y += 4;
     },
-    /** Adds the footer (title + "Page x of y") to every page and downloads. */
-    save(filename) {
+    /**
+     * Adds the footer (title + "Page x of y") to every page, then
+     * output 'save' (default) downloads the file; 'blob' returns { blob, filename } for a preview.
+     */
+    save(filename, output = 'save') {
       const pages = doc.getNumberOfPages();
       for (let p = 1; p <= pages; p++) {
         doc.setPage(p);
@@ -306,7 +310,9 @@ export async function createReportPdf({ title, subtitle, rightLines = [] }) {
         draw(fit(title, CW - 30), ML, PH - 6);
         doc.text(`Page ${p} of ${pages}`, MR, PH - 6, { align: 'right' });
       }
+      if (output === 'blob') return { blob: doc.output('blob'), filename };
       doc.save(filename);
+      return { filename };
     },
   };
   return api;

@@ -76,3 +76,18 @@
   font-weight: 700;
   color: #0b5f5f;
 }
+
+/* Phone: the table scrolls sideways, so keep the amount column pinned on the right and the
+   total labels on the left — every total row shows its label and amount without scrolling. */
+@media (max-width: 560px) {
+  .table th:last-child,
+  .table td:last-child {
+    position: sticky;
+    right: 0;
+    background: #fff;
+    box-shadow: inset 1px 0 0 #e3eaea;
+  }
+  .table th:last-child { background: #f6f9f9; }
+  .table tfoot td:last-child { background: #fbfdfd; }
+  .totalLabel { text-align: left; }
+}

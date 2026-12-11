@@ -1,10 +1,10 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
-import { DownloadIcon, useReport, PeriodFields, ReportTable, SplitBar, ShareCell } from './ReportParts';
+import { useReport, PeriodFields, ReportTable, SplitBar, ShareCell } from './ReportParts';
+import { PdfActions } from './ReportPdf';
 import { dateLabel, periodText } from './reportFormat';
 import { percentText } from './traineeData';
 import { OUTCOME, LEVELS, daysText, doneText } from './testPerformanceData';
@@ -49,7 +49,6 @@ export default function TestPerformanceReport() {
   const [courseId, setCourseId] = useState('');
   const [orgs, setOrgs] = useState([]);
   const [courses, setCourses] = useState([]);
-  const [exporting, setExporting] = useState(false);
   const state = useReport('test-performance', { orgId, courseId }, 'all');
   const { range, customInvalid, report, loading, error, startLoading } = state;
 
@@ -65,17 +64,10 @@ export default function TestPerformanceReport() {
   const periodDesc = periodText(range.from, range.to);
   const oneCourse = Boolean(courseId);
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateTestPerformancePDF } = await import('../../../lib/generateTestPerformancePDF');
-      await generateTestPerformancePDF(report, { periodText: periodDesc, organization: orgName, course: courseName, oneCourse });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateTestPerformancePDF } = await import('../../../lib/generateTestPerformancePDF');
+    return generateTestPerformancePDF(report, { periodText: periodDesc, organization: orgName, course: courseName, oneCourse, output });
   }
 
   const q = report?.quiz, sk = report?.skip, apt = report?.aptitude, hw = report?.homework, zm = report?.zoom, cp = report?.completion;
@@ -98,9 +90,7 @@ export default function TestPerformanceReport() {
             <h1 className={s.title}>Test Performance</h1>
             <p className={s.subtitle}>Tests taken {periodDesc} · {orgName} · {courseName}</p>
           </div>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="Test Performance Report" build={buildPdf} disabled={!report || loading} />
         </header>
 
         <div className={s.filters} role="group" aria-label="Report filters">

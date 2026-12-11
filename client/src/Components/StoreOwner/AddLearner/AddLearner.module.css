@@ -1056,6 +1056,9 @@
     flex-wrap: wrap;
     gap: 12px;
   }
+
+  /* Back / Next share the row (or each take a full row) instead of two odd-width buttons hugging the left */
+  .footer > .btnCancel, .footer > .btnNext { flex: 1 1 140px; justify-content: center; }
 }
 
 @media (max-width: 700px) {
@@ -1133,3 +1136,7 @@
   color: #7a9a9a;
   margin-top: 2px;
 }
+
+/* globals.css already draws the down arrow on every <select>; this second, offset copy
+   overlapped it into a blurred double chevron. */
+.selectChevron.selectChevron { display: none; }

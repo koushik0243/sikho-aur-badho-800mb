@@ -1,6 +1,9 @@
 import slugify from 'slugify';
 import CourseSubCategory from './course_subcategory.model.js';
 
+// A→Z ignoring case and with numbers in order ("asad" before "Cotton", "Item 2" before "Item 10").
+const NAME_ORDER = { locale: 'en', strength: 2, numericOrdering: true };
+
 const generateSlug = (name) => slugify(name, { lower: true, strict: true, trim: true });
 
 const buildQuery = (filters = {}) => {
@@ -68,7 +71,7 @@ export const updateCourseSubCategory = async (updateId, data) => {
 export const listCourseSubCategory = async (filters = {}) => {
     try {
         const query = buildQuery(filters);
-        return await CourseSubCategory.find(query).populate('categoryId', 'title').sort({ name: 1 }).lean();
+        return await CourseSubCategory.find(query).populate('categoryId', 'title').sort({ name: 1 }).collation(NAME_ORDER).lean();
     } catch (error) {
         throw error;
     }
@@ -79,7 +82,7 @@ export const listCourseSubCategoryPagination = async (page, limit, filters = {})
         const query = buildQuery(filters);
         return await CourseSubCategory.find(query)
             .populate('categoryId', 'title')
-            .sort({ name: 1 })
+            .sort({ name: 1 }).collation(NAME_ORDER)
             .skip((page - 1) * limit)
             .limit(limit)
             .lean();

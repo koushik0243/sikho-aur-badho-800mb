@@ -579,3 +579,6 @@ select.select.select {
 
 /* ── Dropdown text fully visible: fixed-height dropdowns have no top/bottom padding, so the 15px text isn't cut off ── */
 select.select.select { padding-top: 0; padding-bottom: 0; }
+
+/* Two stacked form cards (Select Category, Sub-Category Details) were touching: keep a gap between them */
+.card + .card { margin-top: 16px; }

@@ -2,11 +2,15 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import Link from 'next/link';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import vpPage from "./ViewOrder.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
-import { isCourseOrder, orderCourseItems, orderLearnerCount } from '../../../lib/orderDisplay';
+import { isCourseOrder, orderCourseItems, orderLearnerCount, orderNumber } from '../../../lib/orderDisplay';
+import { orderDiscount } from '../../../lib/orderDiscount';
+import { addressRows, orderAddress, sameAsBilling } from '../../../lib/addressDisplay';
+import PurchasedCoursesBlock from './PurchasedCoursesBlock';
 
 // Page styles + the shared super admin look.
 const vp = withAdminKit(vpPage);
@@ -24,67 +28,82 @@ function fmtDate(val) {
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+/** "06 Feb 2027, 10:15 am", or '' when there is no date. */
+function fmtDateTime(val) {
+  const d = val ? new Date(val) : null;
+  if (!d || isNaN(d)) return '';
+  return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
 function fmtAmount(val) {
   if (val === null || val === undefined) return '—';
   return `₹${Number(val).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-const learnersText = (n) => `${n} learner${Number(n) === 1 ? '' : 's'}`;
+// Status badge class and wording (same labels as the Orders list).
+const STATUS_BADGE = {
+  active:   { cls: 'badgeActive',   label: 'Active' },
+  success:  { cls: 'badgeSuccess',  label: 'Success' },
+  paid:     { cls: 'badgePaid',     label: 'Paid' },
+  pending:  { cls: 'badgePending',  label: 'Pending' },
+  failed:   { cls: 'badgeFailed',   label: 'Failed' },
+  canceled: { cls: 'badgeCanceled', label: 'Canceled' },
+  refunded: { cls: 'badgeRefunded', label: 'Refunded' },
+};
 
-// A course order's courses, laid out like the Payment section: one row per course
-// ("₹price × learners = row total"), then the GST split (when charged) and the total.
-function PurchasedCourses({ order }) {
-  const items = orderCourseItems(order);
-  // credit_amount includes GST on orders that have it (gst_amount > 0).
-  const gstAmount = Number(order.gst_amount) || 0;
-  const courseAmount = Math.round(((Number(order.credit_amount) || 0) - gstAmount) * 100) / 100;
-  const gstPercent = Math.round((Number(order.gst_rate) || 0) * 10000) / 100;
+function StatusBadge({ status }) {
+  const st = STATUS_BADGE[String(status || '').toLowerCase()];
+  if (st) return <span className={vp[st.cls]}>{st.label}</span>;
+  return <span className={vp.badgeNeutral} style={{ textTransform: 'capitalize' }}>{status || '—'}</span>;
+}
+
+/** One label / value row; left out when the value is empty. */
+function Row({ label, children, variant = 'sectionValue', style }) {
+  if (children === null || children === undefined || children === '' || children === false) return null;
   return (
-    <div className={vp.sectionBlock}>
-      <div className={vp.sectionTitle}>Purchased Courses</div>
-      <div className={vp.sectionRows}>
-        {items.length === 0 && (
-          <div className={vp.sectionRow}>
-            <span className={vp.sectionLabel}>Courses</span>
-            <span className={vp.sectionValue}>—</span>
-          </div>
-        )}
-        {items.map((item, i) => (
-          <div className={vp.sectionRow} key={`${item.courseId}-${i}`}>
-            <span className={vp.sectionLabel}>{item.title || `Course ${i + 1}`}</span>
-            <span className={vp.sectionValue}>
-              {fmtAmount(item.unit_price)} × {learnersText(item.learners)} = <strong>{fmtAmount(item.line_total)}</strong>
-            </span>
-          </div>
-        ))}
-        {gstAmount > 0 && (
-          <>
-            <div className={vp.sectionRow}>
-              <span className={vp.sectionLabel}>Course Amount</span>
-              <span className={vp.sectionValue}>{fmtAmount(courseAmount)}</span>
-            </div>
-            <div className={vp.sectionRow}>
-              <span className={vp.sectionLabel}>GST ({gstPercent}%)</span>
-              <span className={vp.sectionValue}>{fmtAmount(gstAmount)}</span>
-            </div>
-          </>
-        )}
-        <div className={vp.sectionRow}>
-          <span className={vp.sectionLabel}>Total</span>
-          <span className={vp.sectionValueEmph}>{fmtAmount(order.credit_amount)}</span>
-        </div>
-      </div>
+    <div className={vp.sectionRow}>
+      <span className={vp.sectionLabel}>{label}</span>
+      <span className={vp[variant]} style={style}>{children}</span>
     </div>
   );
 }
 
-const STATUS_BADGE = {
-  active:   vp => vp.badgeActive,
-  paid:     vp => vp.badgePaid,
-  pending:  vp => vp.badgePending,
-  failed:   vp => vp.badgeFailed,
-  refunded: vp => vp.badgeRefunded,
-};
+/** "Asha Rao (Super admin)" — who the order was recorded as placed by. */
+function creatorText(order) {
+  const c = order?.created_by;
+  if (!c?.name) return '';
+  return c.role ? `${c.name} (${c.role})` : c.name;
+}
+
+/** "10% of the course amount (− ₹500.00)" / "₹500.00 off", or '' without a discount. */
+function discountText(order) {
+  const amount = orderDiscount(order);
+  if (!(amount > 0)) return '';
+  if (order.discount_type === 'percent' && order.discount_value > 0) {
+    return `${order.discount_value}% of the course amount (− ${fmtAmount(amount)})`;
+  }
+  if (order.coupon_type === 'percentage' && order.coupon_value > 0) {
+    return `${order.coupon_value}% coupon (− ${fmtAmount(amount)})`;
+  }
+  return `${fmtAmount(amount)} off`;
+}
+
+/** Labelled billing / shipping rows; shipping falls back to "Same as billing details". */
+function AddressBlock({ title, address, sameAs }) {
+  const rows = addressRows(address);
+  return (
+    <div className={vp.sectionBlock}>
+      <div className={vp.sectionTitle}>{title}</div>
+      <div className={vp.sectionRows}>
+        {sameAs ? (
+          <Row label="Address">Same as billing details</Row>
+        ) : rows.length === 0 ? (
+          <Row label="Details">—</Row>
+        ) : rows.map(([label, value]) => <Row key={label} label={label}>{value}</Row>)}
+      </div>
+    </div>
+  );
+}
 
 export default function ViewOrder() {
   const router = useRouter();
@@ -110,11 +129,11 @@ export default function ViewOrder() {
     </SuperAdminShell>
   );
 
-  const shortId    = `#${String(order._id).slice(-8).toUpperCase()}`;
-  const statusKey  = (order.status || '').toLowerCase();
-  const badgeCls   = STATUS_BADGE[statusKey] ? STATUS_BADGE[statusKey](vp) : vp.badgeNeutral;
-  const statusText = order.status ? order.status.charAt(0).toUpperCase() + order.status.slice(1) : '—';
+  const shortId     = orderNumber(order);
   const courseOrder = isCourseOrder(order);
+  const billing     = orderAddress(order.billing);
+  const shipping    = orderAddress(order.shipping);
+  const via         = order.created_by?.via_name;
 
   return (
     <SuperAdminShell activeSection="orders">
@@ -134,7 +153,7 @@ export default function ViewOrder() {
             <div>
               <h1 className={vp.detailTitle}>{shortId}</h1>
               <div className={vp.detailBadges}>
-                <span className={badgeCls}>{statusText}</span>
+                <StatusBadge status={order.status} />
               </div>
             </div>
           </div>
@@ -144,78 +163,63 @@ export default function ViewOrder() {
           <div className={vp.sectionBlock}>
             <div className={vp.sectionTitle}>{courseOrder ? 'Organization & Courses' : 'Organization & Credit'}</div>
             <div className={vp.sectionRows}>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Organization</span>
-                <span className={vp.sectionValue}>{order.organizer_id?.org_name || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Org Email</span>
-                <span className={vp.sectionValue}>{order.organizer_id?.org_email || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Org Phone</span>
-                <span className={vp.sectionValue}>{order.organizer_id?.org_phone || '—'}</span>
-              </div>
+              <Row label="Organization">{order.organizer_id?.org_name || '—'}</Row>
+              <Row label="Org Email">{order.organizer_id?.org_email || '—'}</Row>
+              <Row label="Org Phone">{order.organizer_id?.org_phone || '—'}</Row>
               {courseOrder ? (
                 <>
-                  <div className={vp.sectionRow}>
-                    <span className={vp.sectionLabel}>Order Type</span>
-                    <span className={vp.sectionValue}>Course purchase</span>
-                  </div>
-                  <div className={vp.sectionRow}>
-                    <span className={vp.sectionLabel}>Courses / Learners</span>
-                    <span className={vp.sectionValue}>{orderCourseItems(order).length} / {orderLearnerCount(order)}</span>
-                  </div>
+                  <Row label="Order Type">Course purchase</Row>
+                  <Row label="Courses / Learners">{orderCourseItems(order).length} / {orderLearnerCount(order)}</Row>
                 </>
               ) : (
-                <div className={vp.sectionRow}>
-                  <span className={vp.sectionLabel}>Credit Package</span>
-                  <span className={vp.sectionValue}>{order.credit_id?.title || '—'}</span>
-                </div>
+                <Row label="Credit Package">{order.credit_id?.title || '—'}</Row>
               )}
+            </div>
+          </div>
+
+          {/* The order's number, its invoice's (matching) number and who placed it. */}
+          <div className={vp.sectionBlock}>
+            <div className={vp.sectionTitle}>Order &amp; Invoice</div>
+            <div className={vp.sectionRows}>
+              <Row label="Order No" variant="sectionValueMono">{orderNumber(order)}</Row>
+              <Row label="Invoice No" variant="sectionValueMono">
+                {order.invoice_id
+                  ? <Link href={`/superadmin/payments/invoices/view/${order.invoice_id}`} className={vp.breadcrumbLink}>{order.invoice_no || 'View invoice'}</Link>
+                  : order.invoice_no ? `${order.invoice_no} (not issued yet)` : '—'}
+              </Row>
+              <Row label="Invoice Date">{fmtDate(order.invoice_date)}</Row>
+              <Row label="Financial Year">{order.financial_year}</Row>
+              <Row label="Created By">{creatorText(order) || '—'}</Row>
+              <Row label="Creator Email">{order.created_by?.email}</Row>
+              {/* A super admin working inside the store owner's account. */}
+              {via && <Row label="On Behalf Of">{`${order.created_by?.name || 'Store owner'}, placed by super admin ${via}`}</Row>}
             </div>
           </div>
 
           <div className={vp.sectionBlock}>
             <div className={vp.sectionTitle}>Payment</div>
             <div className={vp.sectionRows}>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Amount</span>
-                <span className={vp.sectionValueEmph}>{fmtAmount(order.credit_amount)}</span>
-              </div>
-              {order.payment_mode ? (
-                <>
-                  <div className={vp.sectionRow}>
-                    <span className={vp.sectionLabel}>Payment Mode</span>
-                    <span className={vp.sectionValue} style={{ textTransform: 'capitalize' }}>{order.payment_mode}</span>
-                  </div>
-                  <div className={vp.sectionRow}>
-                    <span className={vp.sectionLabel}>Payment Details</span>
-                    <span className={vp.sectionValue} style={{ whiteSpace: 'pre-wrap' }}>{order.payment_details || '—'}</span>
-                  </div>
-                </>
-              ) : (
-                <div className={vp.sectionRow}>
-                  <span className={vp.sectionLabel}>Payment Gateway</span>
-                  <span className={vp.sectionValue}>{order.payment_gateway || '—'}</span>
-                </div>
-              )}
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Purchase Date</span>
-                <span className={vp.sectionValue}>{fmtDate(order.purchase_date)}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Created</span>
-                <span className={vp.sectionValue}>{fmtDate(order.createdAt)}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Updated</span>
-                <span className={vp.sectionValue}>{fmtDate(order.updatedAt)}</span>
-              </div>
+              <Row label="Status"><StatusBadge status={order.status} /></Row>
+              <Row label="Amount" variant="sectionValueEmph">{fmtAmount(order.credit_amount)}</Row>
+              <Row label="Discount">{discountText(order)}</Row>
+              <Row label="Payment Mode" style={{ textTransform: 'capitalize' }}>{order.payment_mode}</Row>
+              <Row label="Payment Gateway" style={{ textTransform: 'capitalize' }}>{order.payment_gateway || (order.payment_mode ? '' : '—')}</Row>
+              <Row label="Payment Details" style={{ whiteSpace: 'pre-wrap' }}>{order.payment_mode ? (order.payment_details || '—') : order.payment_details}</Row>
+              <Row label="Razorpay Order ID" variant="sectionValueMono">{order.razorpay_order_id}</Row>
+              <Row label="Razorpay Payment ID" variant="sectionValueMono">{order.razorpay_payment_id}</Row>
+              <Row label="Purchase Date">{fmtDate(order.purchase_date)}</Row>
+              <Row label="Paid / Fulfilled At">{fmtDateTime(order.fulfilled_at)}</Row>
+              <Row label="Created">{fmtDate(order.createdAt)}</Row>
+              <Row label="Updated">{fmtDate(order.updatedAt)}</Row>
             </div>
           </div>
 
-          {courseOrder && <PurchasedCourses order={order} />}
+          {billing && <AddressBlock title="Billing Details" address={billing} />}
+          {(billing || shipping) && (
+            <AddressBlock title="Shipping Details" address={shipping} sameAs={Boolean(billing) && sameAsBilling(billing, shipping)} />
+          )}
+
+          {courseOrder && <PurchasedCoursesBlock order={order} styles={vp} showExpiry />}
         </div>
       </div>
     </SuperAdminShell>

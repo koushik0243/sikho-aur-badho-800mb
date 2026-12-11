@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, PeriodFields, ReportTable, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { useReport, PeriodFields, ReportTable, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { dateLabel, periodText } from '../../SuperAdmin/Reports/reportFormat';
 import { percentText } from '../../SuperAdmin/Reports/traineeData';
 import { BAND_STYLE, DIFFICULTY_LABEL, duration, resultText, RULES_TEXT } from './myTestResultsData';
@@ -34,23 +34,15 @@ function ScoreCard({ id, title, block, bands, emptyText }) {
 
 export default function MyTestResultsReport() {
   const [courseId, setCourseId] = useState('');
-  const [exporting, setExporting] = useState(false);
   const state = useReport('test-results', { courseId }, 'all', 'my-report');
   const { range, customInvalid, report, loading, error, startLoading } = state;
   const periodDesc = periodText(range.from, range.to);
   const courseName = courseId ? (report?.options.courses.find(c => c.id === courseId)?.title || 'Selected course') : 'All my courses';
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateMyTestResultsPDF } = await import('../../../lib/generateMyTestResultsPDF');
-      await generateMyTestResultsPDF(report, { periodText: periodDesc, course: courseName });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateMyTestResultsPDF } = await import('../../../lib/generateMyTestResultsPDF');
+    return generateMyTestResultsPDF(report, { periodText: periodDesc, course: courseName, output });
   }
 
   const t = report?.totals;
@@ -64,9 +56,7 @@ export default function MyTestResultsReport() {
           <h1 className={s.title}>My Test Results</h1>
           <p className={s.subtitle}>{report?.me?.name || 'Me'} · taken {periodDesc} · {courseName}</p>
         </div>
-        <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-          <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </button>
+        <PdfActions title="My Test Results" build={buildPdf} disabled={!report || loading} />
       </header>
 
       <div className={s.filters} role="group" aria-label="Report filters">

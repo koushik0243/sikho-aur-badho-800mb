@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
+import { SEATS_EXPIRED_MESSAGE, isSeatExpired, seatStatus } from '../../../lib/seatExpiry';
 import pageStyles from "./AssignCourses.module.css";
 import { withFormKit } from '../PageKit/PageKit';
 
@@ -23,13 +24,32 @@ const PAGE_SIZE = 50;
 const SEARCH_DELAY_MS = 350;
 
 const idOf = (v) => String(v?._id ?? v ?? '');
-const learnersAvailableText = (n) => (n > 0 ? `${n} available` : 'No learners available');
+const learnersAvailableText = (seat) => {
+  const n = seat?.available || 0;
+  if (n > 0) return `${n} available`;
+  return isSeatExpired(seat) ? 'Learners expired' : 'No learners available';
+};
 
-/** Learners still available per course: { [courseId]: number } (purchased − used). */
+/** Tooltip for a course option: why it can't be picked, or until when its learners last. */
+function learnersTitle(seat) {
+  if (isSeatExpired(seat)) return SEATS_EXPIRED_MESSAGE;
+  if (!(seat?.available > 0)) return 'No learners available for this course. Buy more learners to assign it.';
+  const st = seatStatus(seat);
+  return st.state === 'expires' ? `The next of these learners expire on ${st.expiresAt}` : undefined;
+}
+
+/**
+ * Learners per course: { [courseId]: { available, expired, nextExpiry } }. `available` counts
+ * unused learners in purchases that haven't expired; `expired` unused ones that lapsed.
+ */
 async function loadAvailableLearners() {
   const res = await apiServiceHandler('GET', `course-seat/list?t=${Date.now()}`);
   const seats = Array.isArray(res?.data) ? res.data : [];
-  return Object.fromEntries(seats.map(st => [String(st.courseId), Number(st.available) || 0]));
+  return Object.fromEntries(seats.map(st => [String(st.courseId), {
+    available:  Number(st.available) || 0,
+    expired:    Number(st.expired) || 0,
+    nextExpiry: st.nextExpiry || null,
+  }]));
 }
 
 /** "A, B and C" */
@@ -112,7 +132,7 @@ export default function AssignCoursesPage() {
     setAvailable(latest);
     // A course that ran out of learners can't stay selected.
     setSelectedCourseIds(prev => {
-      const next = new Set([...prev].filter(cid => (latest[cid] || 0) >= 1));
+      const next = new Set([...prev].filter(cid => (latest[cid]?.available || 0) >= 1));
       return next.size === prev.size ? prev : next;
     });
     return latest;
@@ -165,7 +185,7 @@ export default function AssignCoursesPage() {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [courseDropdownOpen]);
 
-  const availableFor = (courseId) => available[courseId] || 0;
+  const availableFor = (courseId) => available[courseId]?.available || 0;
 
   function toggleCourseSelection(courseId) {
     if (availableFor(courseId) < 1) return; // no learner left for this course
@@ -384,13 +404,13 @@ export default function AssignCoursesPage() {
                   ) : filteredCourses.map(c => {
                     const courseId  = idOf(c.courseId);
                     const title     = c.courseId?.title || courseId;
-                    const learnersLeft = availableFor(courseId);
-                    const enabled   = learnersLeft >= 1;
+                    const seat      = available[courseId];
+                    const enabled   = availableFor(courseId) >= 1;
                     return (
                       <label
                         key={courseId}
                         className={`${s.multiSelectOption} ${enabled ? '' : s.multiSelectOptionDisabled}`}
-                        title={enabled ? undefined : 'No learners available for this course. Buy more learners to assign it.'}
+                        title={learnersTitle(seat)}
                       >
                         <input
                           type="checkbox"
@@ -400,7 +420,7 @@ export default function AssignCoursesPage() {
                           onChange={() => toggleCourseSelection(courseId)}
                         />
                         <span className={s.multiSelectOptionText}>{title}</span>
-                        <span className={`${s.multiSelectBadge} ${enabled ? '' : s.multiSelectBadgeNone}`}>{learnersAvailableText(learnersLeft)}</span>
+                        <span className={`${s.multiSelectBadge} ${enabled ? '' : s.multiSelectBadgeNone}`}>{learnersAvailableText(seat)}</span>
                       </label>
                     );
                   })}

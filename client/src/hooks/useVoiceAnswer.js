@@ -19,8 +19,10 @@ import { openMic, createLevelTracker, createPhraseFilter } from './voiceGate';
  *  • Surrounding sounds (people nearby, TV, traffic) are muted before
  *    recording — see voiceGate.js — so only the learner's voice is sent.
  *  • The browser's speech service, where available, only drives a grey live
- *    preview (`liveText`) of the phrase being spoken — if it drops out, nothing
- *    is lost, because the answer itself comes from the recording.
+ *    preview (`liveText`) — in Hindi (Devanagari) unless the learner is answering
+ *    in English. A phrase's preview stays on screen after the pause until the
+ *    server's text replaces it, so nothing disappears while the learner speaks.
+ *    If the preview drops out nothing is lost: the answer comes from the recording.
  */
 
 export const MAX_RECORDING_MS = 15 * 60 * 1000;   // 15 minutes per answer
@@ -48,13 +50,33 @@ function joinSpeech(...parts) {
   return parts.map(p => String(p || '').trim()).filter(Boolean).join(' ');
 }
 
-export default function useVoiceAnswer() {
+/** The language a remembered-language screen starts in: the learner's last one, else the browser's. */
+function savedLanguage(key) {
+  if (!key || typeof window === 'undefined') return '';
+  try {
+    const saved = window.localStorage.getItem(key);
+    if (saved === 'english' || saved === 'hindi') return saved;
+  } catch { /* storage blocked */ }
+  return /^hi\b/i.test(navigator.language || '') ? 'hindi' : 'english';
+}
+
+/**
+ * @param {{ rememberLanguageKey?: string }} [opts]
+ *   rememberLanguageKey — localStorage key: the live preview starts in the language the
+ *   learner last spoke on such screens (notes, reviews), so English is previewed in English
+ *   letters and Hindi in Devanagari from the first word. Without it (quizzes) the preview
+ *   starts in Hindi, as before. The text itself always comes from the server, in the
+ *   language actually spoken.
+ */
+export default function useVoiceAnswer({ rememberLanguageKey } = {}) {
   const [transcript, setTranscript] = useState('');
   const [liveText, setLiveText] = useState('');      // grey preview of the phrase being spoken
   const [isRecording, setIsRecording] = useState(false);
   const [recordTime, setRecordTime] = useState(0);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [micError, setMicError] = useState('');
+  // Language of the last phrase the server wrote down: 'english' | 'hindi' | ''.
+  const [language, setLanguage] = useState('');
 
   // Bumped by reset()/clear() so late results for a previous answer are ignored.
   const sessionIdRef = useRef(0);
@@ -78,15 +100,21 @@ export default function useVoiceAnswer() {
 
   /* ── Live preview (browser speech service; best effort) ─────────────── */
   // Restarts with a fresh recognizer after every pause and revives itself if it
-  // dies. Reports the text heard since the last phrase cut.
-  // canShow(): false while the mic hears only silence, so words the browser
-  // "hears" in background noise never flash up in the preview.
-  function startLivePreview(isCurrent, canShow = () => true) {
+  // dies. Shows everything heard that the server hasn't transcribed yet:
+  //   • phrases already sent (cut) but not yet back from the server stay visible,
+  //     so the text never vanishes while the learner pauses — it is replaced in
+  //     place by the server's text (confirm);
+  //   • the phrase being spoken now, but only while the mic hears the learner
+  //     (canShow) — words the browser "hears" in background noise never flash up.
+  // getLang(): recognition language — Hindi by default, so Hindi is previewed in
+  // Devanagari, not English letters; English once the learner is heard speaking it.
+  function startLivePreview(isCurrent, canShow = () => true, getLang = () => 'hi-IN') {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return { cut() {}, stop() {}, fullText: () => '' };
+    if (!SR) return { cut() { return 0; }, confirm() {}, take() { return ''; }, relang() {}, stop() {}, fullText: () => '' };
     let committed = '';
     let sessionText = '';
-    let offset = 0;          // length of the text already handed over to a phrase
+    let confirmed = 0;       // text up to here is already in the answer (from the server)
+    let lastCut = 0;         // text up to here was sent for transcription
     let current = null;
     let running = false;
     let starting = false;
@@ -94,7 +122,14 @@ export default function useVoiceAnswer() {
     let stopped = false;
     let dead = false;        // mic blocked etc. — preview gives up quietly
     const fullText = () => joinSpeech(committed, sessionText);
-    const publish = () => { if (isCurrent()) setLiveText(canShow() ? fullText().slice(offset).trim() : ''); };
+    const publish = () => {
+      if (!isCurrent()) return;
+      const text = fullText();
+      const sentAt = Math.max(confirmed, lastCut);
+      const waiting = text.slice(confirmed, sentAt);
+      const speaking = canShow() ? text.slice(sentAt) : '';
+      setLiveText(joinSpeech(waiting, speaking));
+    };
     const alive = () => !stopped && !dead && isCurrent();
     const scheduleRestart = () => {
       if (restartTimer || !alive()) return;
@@ -105,7 +140,7 @@ export default function useVoiceAnswer() {
       const rec = new SR();
       rec.continuous = true;
       rec.interimResults = true;
-      rec.lang = 'en-IN';
+      rec.lang = getLang();
       rec.onstart = () => { if (current === rec) { starting = false; running = true; } };
       rec.onresult = e => {
         if (current !== rec) return;
@@ -133,8 +168,20 @@ export default function useVoiceAnswer() {
     }, PREVIEW_WATCHDOG_MS);
     spawn();
     return {
-      // The phrase so far was sent for transcription — preview starts afresh.
-      cut() { offset = fullText().length; publish(); },
+      // The phrase so far was sent for transcription; it stays shown until confirmed.
+      // Returns where it ends, to confirm it later.
+      cut() { lastCut = fullText().length; publish(); return lastCut; },
+      // The server's text for everything up to pos is now in the answer.
+      confirm(pos) { confirmed = Math.max(confirmed, Math.min(pos, fullText().length)); publish(); },
+      // The previewed text up to pos (a phrase the server couldn't transcribe), confirmed.
+      take(pos) {
+        const end = Math.min(pos, fullText().length);
+        const text = end > confirmed ? fullText().slice(confirmed, end).trim() : '';
+        this.confirm(end);
+        return text;
+      },
+      // Recognition language changed — restart the recognizer with it.
+      relang() { if (current && running) { try { current.stop(); } catch { /* restarts anyway */ } } },
       stop() {
         stopped = true;
         clearTimeout(restartTimer);
@@ -167,12 +214,19 @@ export default function useVoiceAnswer() {
 
     const mimeType = pickRecorderMimeType();
     let seg = null; // current phrase recording
-    const preview = startLivePreview(isCurrent, () => !!seg && seg.hadSpeech);
+    // Language of the answer so far, from the server: the preview listens in Hindi
+    // (Devanagari) unless the learner is heard answering in English.
+    let languageHint = savedLanguage(rememberLanguageKey);
+    setLanguage(languageHint);
+    const preview = startLivePreview(
+      isCurrent,
+      () => !!seg && seg.hadSpeech,
+      () => (languageHint === 'english' ? 'en-IN' : 'hi-IN'),
+    );
 
     // Transcriptions run one at a time so phrases are appended in order.
     let queue = Promise.resolve();
     let pending = 0;
-    let languageHint = '';
     let failures = 0;
     const settleIfDone = () => {
       if (pending > 0 || !isCurrent()) return;
@@ -182,7 +236,9 @@ export default function useVoiceAnswer() {
         if (!heardAnything && answer === base) setMicError('No speech detected. Speak a little louder, closer to the microphone.');
       }
     };
-    function enqueue(blob, speechMs) {
+    // cutAt: where this phrase ends in the live preview — its grey text stays shown
+    // until the server's text replaces it.
+    function enqueue(blob, speechMs, cutAt = 0) {
       pending++;
       setIsTranscribing(true);
       queue = queue.then(async () => {
@@ -194,18 +250,36 @@ export default function useVoiceAnswer() {
           const res = await apiServiceHandler('POST', 'speech/transcribe', fd);
           if (!isCurrent()) return;
           const text = String(res?.data?.text ?? '').trim();
-          if (res?.data?.language) languageHint = res.data.language;
+          const language = res?.data?.language;
+          if (language === 'english' || language === 'hindi') {
+            setLanguage(language);
+            if (rememberLanguageKey) {
+              try { window.localStorage.setItem(rememberLanguageKey, language); } catch { /* storage blocked */ }
+            }
+          }
+          if (language && language !== languageHint) {
+            languageHint = language;
+            preview.relang(); // listen in the language the learner is speaking
+          }
           const isHallucination = speechMs < 1500 && HALLUCINATIONS.includes(text.toLowerCase());
           if (text && !isHallucination) {
             heardAnything = true;
             answer = joinSpeech(answer, text);
             setTranscript(answer);
           }
+          preview.confirm(cutAt);
         } catch {
           failures++;
+          // Keep what the browser heard for this phrase rather than lose it.
+          const heard = isCurrent() ? preview.take(cutAt) : '';
+          if (heard) {
+            heardAnything = true;
+            answer = joinSpeech(answer, heard);
+            setTranscript(answer);
+          }
           if (isCurrent()) setMicError(failures > 1
             ? 'Parts of your answer could not be transcribed. Check your connection — you can keep speaking.'
-            : 'A part of your answer could not be transcribed. Please repeat it if it is missing.');
+            : 'A part of your answer could not be transcribed. Please check it and repeat it if anything is missing.');
         } finally {
           pending--;
           settleIfDone();
@@ -214,7 +288,7 @@ export default function useVoiceAnswer() {
     }
 
     // Only the learner's phrases are transcribed; background ones are dropped.
-    const phrases = createPhraseFilter(tracker, p => enqueue(p.blob, p.speechMs));
+    const phrases = createPhraseFilter(tracker, p => enqueue(p.blob, p.speechMs, p.cutAt));
 
     function startSegment() {
       const rec = new MediaRecorder(mic.stream, mimeType ? { mimeType } : undefined);
@@ -230,15 +304,17 @@ export default function useVoiceAnswer() {
       seg = null;
       if (done && done.rec.state !== 'inactive') {
         const send = !aborted && (done.gated ? done.speechMs >= MIN_SPEECH_MS : true);
+        const cutAt = preview.cut(); // this phrase's preview stays until its text arrives
         done.rec.onstop = () => {
           if (send && done.chunks.length) {
             const phrase = {
               blob: new Blob(done.chunks, { type: done.rec.mimeType || 'audio/webm' }),
               speechMs: done.speechMs || MAX_SEGMENT_MS,
               peak: done.peak,
+              cutAt,
             };
             if (done.gated) phrases.add(phrase, Date.now());
-            else enqueue(phrase.blob, phrase.speechMs);
+            else enqueue(phrase.blob, phrase.speechMs, cutAt);
           }
           if (last) {
             if (!aborted) phrases.settle(Date.now(), { final: true });
@@ -247,7 +323,6 @@ export default function useVoiceAnswer() {
           }
         };
         done.rec.stop();
-        preview.cut();
       } else if (last) {
         mic.close();
         settleIfDone();
@@ -343,7 +418,8 @@ export default function useVoiceAnswer() {
     const mySession = sessionIdRef.current;
     const isCurrent = () => sessionIdRef.current === mySession;
     const base = String(transcriptRef.current || '').trim();
-    const preview = startLivePreview(isCurrent);
+    const startLang = savedLanguage(rememberLanguageKey);
+    const preview = startLivePreview(isCurrent, () => true, () => (startLang === 'english' ? 'en-IN' : 'hi-IN'));
     const limitTimer = setTimeout(() => controller.stop(), MAX_RECORDING_MS);
     const controller = {
       stop() {
@@ -399,7 +475,7 @@ export default function useVoiceAnswer() {
 
   return {
     transcript, setTranscript,
-    liveText,
+    liveText, language,
     isRecording, recordTime, micError, isTranscribing,
     startRecording, stopRecording, reset, clear,
     maxRecordingSeconds: MAX_RECORDING_MS / 1000,

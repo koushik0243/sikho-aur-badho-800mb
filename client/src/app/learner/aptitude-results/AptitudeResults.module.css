@@ -415,6 +415,13 @@
 
 .qFeedback svg { flex-shrink: 0; margin-top: 2px; opacity: 0.6; }
 
+/* Phones: the answer boxes sat 34px in under the question icon, leaving a ~190px text column */
+@media (max-width: 560px) {
+  .qCard { padding: 14px; }
+  .qAnswers { margin-left: 0; }
+  .qFeedback { margin-left: 0; }
+}
+
 @media (max-width: 720px) {
   .resultCard { flex-direction: column; align-items: flex-start; }
   .resultDivider { display: none; }

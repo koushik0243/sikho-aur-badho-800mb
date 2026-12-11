@@ -6,6 +6,10 @@ import OrganizationCourse from '../organization_course/organization_course.model
 import Organization from '../organizations/organization.model.js';
 import Invoice from '../invoices/invoice.model.js';
 import { ensureSeatRecord, addPurchasedSeats } from '../course_seats/course_seat.service.js';
+import { gstOnTopFields } from '../settings/setting.service.js';
+import { gstRatesForOrg, gstRatesForState } from '../settings/gst_place.js';
+import { parseBilling, parseDiscount, billingFromOrg, parseBenefitsNote } from './order.billing.js';
+import { notifyOrderPaid } from '../notifications/order_notifications.js';
 
 // Store owner cart checkout: courses × number of learners. Prices always come from the
 // course (course_price = Price Per Learner), never from the request. Payment is skipped
@@ -32,6 +36,17 @@ const toRupees = (decimal) => {
     return Number.isFinite(n) && n > 0 ? n : 0;
 };
 const round2 = (n) => Math.round(n * 100) / 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When learners bought at `purchasedAt` expire: exactly `days` days later, to the second
+ * (bought 8 Dec 10:15:30 with 60 days → usable until 6 Feb 10:15:30). Null = never.
+ */
+export function seatExpiry(purchasedAt, days) {
+    const n = Number(days);
+    if (!Number.isInteger(n) || n < 1) return null;
+    return new Date(new Date(purchasedAt).getTime() + n * DAY_MS);
+}
 
 /** [{ courseId, learners }] → validated, one entry per course (repeats are added up). */
 export function parseCartItems(rawItems) {
@@ -62,7 +77,7 @@ async function priceItems(items) {
         _id: { $in: items.map(i => new ObjectId(i.courseId)) },
         status: 'published',
         deletedAt: null,
-    }).select('_id title course_price').lean();
+    }).select('_id title course_price expiration_days').lean();
     const byId = new Map(courses.map(c => [String(c._id), c]));
 
     const missing = items.filter(i => !byId.has(i.courseId));
@@ -87,6 +102,8 @@ async function priceItems(items) {
             unit_price: unitPrice,
             learners,
             line_total: round2(unitPrice * learners),
+            // Snapshot: a later change to the course's expiration days never changes this order.
+            expiration_days: Number.isInteger(course.expiration_days) && course.expiration_days > 0 ? course.expiration_days : null,
         };
     });
 }
@@ -123,16 +140,24 @@ export function parsePayment({ paymentMode, paymentDetails } = {}) {
 /**
  * Saves a course order for a cart, priced from the courses (not yet carried out — see
  * fulfilCourseOrder). `status` is 'pending' while it waits for an online payment.
- * With a `gstRate`, GST on the course amount is added to the order total (credit_amount).
+ * With `gst` (gst_place.js gstRatesForOrg: CGST + SGST, or IGST for another state), the tax
+ * is charged on the course amount and added to the order total (credit_amount).
+ * With `discount` (super admin orders: order.billing.js parseDiscount input) the discount comes
+ * off the course amount first and GST is charged on the rest; `billing` and `shipping` (parsed
+ * details) are kept on the order for its invoice.
  * @param {{ orgId: string, items: Array<{ courseId: string, learners: number }>, gateway: string,
- *           payment?: { mode: string, details: string } | null, gstRate?: number }} input
+ *           payment?: { mode: string, details: string } | null, gst?: { type?: 'intra'|'inter', cgst: number, sgst: number, igst?: number } | null,
+ *           discount?: { type?: string, value?: number, promoCode?: string } | null, billing?: object | null, shipping?: object | null }} input
  */
-export async function createCourseOrder({ orgId, items: rawItems, gateway, payment = null, gstRate = 0 }) {
+export async function createCourseOrder({ orgId, items: rawItems, gateway, payment = null, gst = null, discount = null, billing = null, shipping = null, createdBy = null, benefitsNote = null }) {
     if (!orgId || !ObjectId.isValid(orgId)) throw badRequest('Your account is not linked to an organization.');
     const items = await priceItems(parseCartItems(rawItems));
     const subTotal = round2(items.reduce((sum, i) => sum + i.line_total, 0));
-    const gstAmount = round2(subTotal * gstRate);
-    const total = round2(subTotal + gstAmount);
+    const off = parseDiscount(discount || {}, subTotal);
+    // CGST + SGST, or IGST for a buyer in another state (gst.type — gst_place.js), on the
+    // course amount after any discount.
+    const tax = gstOnTopFields(round2(subTotal - off.amount), gst || { cgst: 0, sgst: 0 });
+    const total = tax.total;
 
     // Seat records first: one created later would count this order's learners from the
     // order AND from fulfilCourseOrder's increment.
@@ -143,19 +168,27 @@ export async function createCourseOrder({ orgId, items: rawItems, gateway, payme
         order_type: 'course',
         items,
         credit_amount: total,
-        gst_rate: gstAmount > 0 ? gstRate : 0,
-        gst_amount: gstAmount,
+        ...tax.order,
         purchase_date: new Date(),
         payment_gateway: gateway,
         payment_mode: payment?.mode || null,
         payment_details: payment?.details || null,
+        discount_amount: off.amount,
+        discount_type: off.type,
+        discount_value: off.value,
+        promo_code: off.promo_code,
+        billing: billing || null,
+        shipping: shipping || null,
+        created_by: createdBy || null,
+        benefits_note: benefitsNote || null,
         status: 'pending',
     }).save()).toObject();
 }
 
 /**
  * Carries out a paid course order: marks it successful, adds the learners and courses to the
- * organization, and creates the paid invoice. Runs at most once per order (fulfilled_at), so a
+ * organization, and creates the paid invoice. Each course's learners expire (if the course
+ * has expiration days) counted from this moment — the time the purchase went through. Runs at most once per order (fulfilled_at), so a
  * payment confirmed by both the browser and the webhook is never added twice.
  * @param {string} orderId
  * @param {object} [set] extra order fields to save (e.g. the Razorpay payment id)
@@ -171,49 +204,101 @@ export async function fulfilCourseOrder(orderId, set = {}) {
     if (!order) return Order.findById(orderId).lean(); // already carried out (or not found)
 
     const orgId = String(order.organizer_id);
-    await Promise.all(order.items.map(i => addPurchasedSeats(orgId, i.courseId, i.learners)));
-    await addCoursesToOrg({ orgId, courseIds: order.items.map(i => i.courseId) });
-    await createPaidInvoice(order);
-    return order;
+    const items = order.items.map(i => ({ ...i, expires_at: seatExpiry(now, i.expiration_days) }));
+    if (items.some(i => i.expires_at)) await Order.updateOne({ _id: order._id }, { $set: { items } });
+    const fulfilled = { ...order, items };
+    await Promise.all(items.map(i => addPurchasedSeats(orgId, i.courseId, i.learners, {
+        orderId: order._id, purchasedAt: now, expiresAt: i.expires_at,
+    })));
+    await addCoursesToOrg({ orgId, courseIds: items.map(i => i.courseId) });
+    await createPaidInvoice(fulfilled);
+    // Bell + email to super admins and the store owner; never delays or fails the payment.
+    void notifyOrderPaid(fulfilled);
+    return fulfilled;
 }
 
 /**
  * Checks out a cart of courses for an organization straight away (no online payment):
- * the super admin's purchase with the payment it recorded.
- * @param {{ orgId: string, items: Array<{ courseId: string, learners: number }>, payment?: { mode: string, details: string } }} input
+ * the super admin's purchase with the payment it recorded. CGST and SGST (the Setting
+ * rates) are added on top, the same as at the store owner's cart.
+ * With `billing`, GST follows the billing state (place of supply) instead of the organization's.
+ * @param {{ orgId: string, items: Array<{ courseId: string, learners: number }>, payment?: { mode: string, details: string },
+ *           discount?: object | null, billing?: object | null }} input
  */
-export async function purchaseCourses({ orgId, items, payment = null }) {
-    const order = await createCourseOrder({ orgId, items, gateway: payment ? payment.mode : PAYMENT_GATEWAY, payment });
+export async function purchaseCourses({ orgId, items, payment = null, discount = null, billing = null, createdBy = null, benefitsNote = null }) {
+    const gst = billing?.state ? await gstRatesForState(billing.state) : await gstRatesForOrg(orgId);
+    const order = await createCourseOrder({
+        orgId, items, gateway: payment ? payment.mode : PAYMENT_GATEWAY, payment, gst, discount, billing, createdBy, benefitsNote,
+    });
     return fulfilCourseOrder(order._id);
 }
 
-/** A paid invoice for a course order, billed to the organization (same as credit purchases). */
+/** The CGST / SGST (or IGST) lines an invoice keeps for a course order (none without GST). */
+function gstSplitForInvoice(order) {
+    if (!(order.gst_amount > 0)) return {};
+    if (order.igst_amount != null) {
+        return { igst_percent: round2((order.igst_rate || 0) * 100), igst_amount: order.igst_amount };
+    }
+    if (order.cgst_amount == null || order.sgst_amount == null) return {};
+    return {
+        cgst_percent: round2((order.cgst_rate || 0) * 100), cgst_amount: order.cgst_amount,
+        sgst_percent: round2((order.sgst_rate || 0) * 100), sgst_amount: order.sgst_amount,
+    };
+}
+
+/** The invoice's ship_* fields from the order's shipping address (none when it has none). */
+function shippingForInvoice(ship) {
+    if (!ship) return {};
+    return {
+        ship_name:    ship.name || null,
+        ship_email:   ship.email || null,
+        ship_phone:   ship.phone || null,
+        ship_addr:    [ship.address1, ship.address2].filter(Boolean).join(', ') || null,
+        ship_city:    ship.city || null,
+        ship_state:   ship.state || null,
+        ship_country: ship.country || null,
+        ship_pincode: ship.pincode || null,
+        ship_gst_no:  ship.gst_no || null,
+    };
+}
+
+/**
+ * A paid invoice for a course order: billed (and shipped) to the details entered with the
+ * order (super admin orders, store owner cart), otherwise to the organization's saved details.
+ */
 async function createPaidInvoice(order) {
     const org = await Organization.findById(order.organizer_id).lean();
-    const rand = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
+    const bill = order.billing || billingFromOrg(org || {});
     const gstAmount = order.gst_amount || 0;
+    // A super admin's discount, or (older orders) a coupon's.
+    const discount = order.discount_amount || 0;
     await new Invoice({
         org_id:         order.organizer_id,
         order_id:       order._id,
-        invoice_no:     `INV-${Date.now()}-${rand}`,
+        // invoice_no / order_no: the order's matching number (invoice.model.js).
         currency:       'INR',
-        sub_total:      round2(order.credit_amount - gstAmount),
-        discount:       0,
+        sub_total:      round2(order.credit_amount - gstAmount + discount), // before any discount
+        discount,
         tax:            gstAmount,
+        ...gstSplitForInvoice(order),
         total_amount:   order.credit_amount,
         payment_status: 'paid',
         payment_method: order.razorpay_payment_id ? 'razorpay' : (order.payment_mode || PAYMENT_GATEWAY),
         payment_details: order.payment_details || null,
         transaction_id: order.razorpay_payment_id || null,
         payment_date:   order.purchase_date,
-        bill_name:      org?.org_name     || null,
-        bill_email:     org?.org_email    || null,
-        bill_phone:     org?.org_phone    || null,
-        bill_addr:      org?.org_address1 || org?.org_address2 || null,
-        bill_city:      org?.org_city     || null,
-        bill_state:     org?.org_state    || null,
-        bill_country:   org?.org_country  || null,
-        bill_pincode:   org?.org_zipcode  || null,
+        bill_name:      bill.name || null,
+        bill_email:     bill.email || null,
+        bill_phone:     bill.phone || null,
+        bill_addr:      [bill.address1, bill.address2].filter(Boolean).join(', ') || null,
+        bill_city:      bill.city || null,
+        bill_state:     bill.state || null,
+        bill_country:   bill.country || null,
+        bill_pincode:   bill.pincode || null,
+        bill_gst_no:    bill.gst_no || null,
+        ...shippingForInvoice(order.shipping),
+        promo_code:     order.promo_code || null,
+        po_number:      bill.po_number || null,
         status:         'active',
     }).save();
 }
@@ -247,14 +332,31 @@ export async function updateCourseOrderPayment({ orderId, paymentMode, paymentDe
 /**
  * Super admin "Add / Edit Organization Course" → Payment page: buys the courses for `orgId`
  * exactly as if the organization had checked out its own cart — same order, seats and
- * invoice; nothing on them records the super admin. The payment mode and details are required.
- * @param {{ orgId: string, items: Array<{ courseId: string, learners: number }>, paymentMode: string, paymentDetails: string }} input
+ * invoice; nothing on them records the super admin. The payment mode and details and the
+ * billing details (order.billing.js) are required; a discount / promo code is optional.
+ * With saveToOrganization the billing contact, address and GSTIN are also saved on the
+ * organization (its name is left as it is), so its next orders start from them.
+ * @param {{ orgId: string, items: Array<{ courseId: string, learners: number }>, paymentMode: string, paymentDetails: string,
+ *           billing: object, discount?: { type?: string, value?: number, promoCode?: string }, saveToOrganization?: boolean }} input
  */
-export async function purchaseCoursesForOrganization({ orgId, items, paymentMode, paymentDetails }) {
+export async function purchaseCoursesForOrganization({ orgId, items, paymentMode, paymentDetails, billing, discount = null, saveToOrganization = false, createdBy = null, benefitsNote = null }) {
     if (!orgId || !ObjectId.isValid(orgId)) throw badRequest('Please select an organization.');
     const payment = parsePayment({ paymentMode, paymentDetails });
+    const bill = parseBilling(billing);
+    const benefits = parseBenefitsNote(benefitsNote);
     const org = await Organization.findOne({ _id: orgId, deletedAt: null, status: { $ne: 'deleted' } })
         .select('_id').lean();
     if (!org) throw badRequest('This organization was not found. Please select another one.');
-    return purchaseCourses({ orgId: String(org._id), items, payment });
+    const order = await purchaseCourses({ orgId: String(org._id), items, payment, discount, billing: bill, createdBy, benefitsNote: benefits });
+    if (saveToOrganization === true) {
+        await Organization.updateOne({ _id: org._id }, {
+            $set: {
+                org_email: bill.email, org_phone: bill.phone,
+                org_address1: bill.address1, org_address2: bill.address2 || null,
+                org_city: bill.city, org_state: bill.state, org_country: bill.country, org_zipcode: bill.pincode,
+                org_gst_no: bill.gst_no || null, updatedAt: new Date(),
+            },
+        });
+    }
+    return order;
 }

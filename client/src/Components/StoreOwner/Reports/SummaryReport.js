@@ -1,15 +1,15 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { LearnerName, useReport, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { dateLabel } from '../../SuperAdmin/Reports/reportFormat';
 import { percentText } from '../../SuperAdmin/Reports/traineeData';
 import { DONE_FILTERS, RULES_TEXT } from './summaryData';
-import { PagedTable, useTablePages, fetchFullReport } from './PagedTable';
+import { PagedTable, useTablePages, fetchFullReport, learnerHref } from './PagedTable';
 import s from '../../SuperAdmin/Reports/Report.module.css';
 
-const Person = ({ r }) => <><span className={s.nameCell}>{r.name}</span>{r.email && <span className={s.subText}>{r.email}</span>}</>;
+const Person = ({ r }) => <><LearnerName name={r.name} href={learnerHref(r.learnerId)} />{r.email && <span className={s.subText}>{r.email}</span>}</>;
 const ratio = (done, total) => (total ? `${done}/${total}` : '—');
 
 /** Who has not attended / done it. A page lists the first names only (the PDF lists all). */
@@ -26,7 +26,7 @@ function Performers({ rows, weak }) {
     <ol className={s.performerList}>
       {rows.map(e => (
         <li key={e.learnerId}>
-          <span className={s.nameCell}>#{e.rank} {e.name}</span>{' '}
+          <span className={s.nameCell}>#{e.rank}</span> <LearnerName name={e.name} href={learnerHref(e.learnerId)} />{' '}
           <Badge tone={weak ? 'critical' : 'ok'} label={`${e.performance}%`} />
           <span className={s.subText}>
             Progress {e.avgProgress}% · quiz {e.quizScore === null ? 'not taken' : `${e.quizScore}%`} · {e.completed}/{e.courses} courses completed
@@ -42,7 +42,6 @@ export default function SummaryReport() {
   const [courseId, setCourseId] = useState('');
   const [zoomFilter, setZoomFilter] = useState('all');
   const [hwFilter, setHwFilter] = useState('all');
-  const [exporting, setExporting] = useState(false);
   const { pageParams, setPage, resetPages } = useTablePages();
   const state = useReport('summary', { courseId, zoomRowsFilter: zoomFilter, homeworkRowsFilter: hwFilter, ...pageParams }, 'all', 'org-report');
   const { report, loading, error, startLoading } = state;
@@ -51,19 +50,12 @@ export default function SummaryReport() {
   const changeChip = (table, set) => (value) => { startLoading(); setPage(table, 1); set(value); };
   const courseName = courseId ? (report?.options.courses.find(c => c.id === courseId)?.title || 'Selected course') : 'All courses';
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateSummaryPDF } = await import('../../../lib/generateSummaryPDF');
-      // The page holds one page of each table; the PDF lists every row.
-      const full = await fetchFullReport('summary', { courseId });
-      await generateSummaryPDF(full, { course: courseName });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateSummaryPDF } = await import('../../../lib/generateSummaryPDF');
+    // The page holds one page of each table; the PDF lists every row.
+    const full = await fetchFullReport('summary', { courseId });
+    return generateSummaryPDF(full, { course: courseName, output });
   }
 
   const t = report?.totals;
@@ -96,9 +88,7 @@ export default function SummaryReport() {
           <h1 className={s.title}>Summary</h1>
           <p className={s.subtitle}>Store completion, performers, Zoom and homework · {courseName}</p>
         </div>
-        <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-          <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </button>
+        <PdfActions title="Store Summary" build={buildPdf} disabled={!report || loading} />
       </header>
 
       <div className={s.filters} role="group" aria-label="Report filters">

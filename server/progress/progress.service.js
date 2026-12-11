@@ -1,15 +1,13 @@
 import mongoose from 'mongoose';
 import Progress from './progress.model.js';
 
-// A lesson video counts as watched once the learner is within this many seconds
-// of the end (end credits / sign-off), not at a percentage of its length.
-const COMPLETE_BEFORE_END_SECS = 30;
-// For short videos the fixed window would be most of the video, so require at
-// least this share of it to have been watched.
-const MIN_COMPLETE_RATIO = 0.9;
+// A lesson video counts as watched only once it has been watched to the end (100%) —
+// the chapter's quiz can't be taken before that. The player reports whole seconds
+// (and the full duration when the video ends), so allow one second for rounding.
+const END_TOLERANCE_SECS = 1;
 
 function completionThreshold(durationSeconds) {
-  return Math.max(durationSeconds - COMPLETE_BEFORE_END_SECS, durationSeconds * MIN_COMPLETE_RATIO);
+  return Math.max(0, durationSeconds - END_TOLERANCE_SECS);
 }
 
 export const updateProgress = async ({ userId, courseId, topicId, watchedSeconds, durationSeconds, lastPosition }) => {
@@ -17,9 +15,12 @@ export const updateProgress = async ({ userId, courseId, topicId, watchedSeconds
   // re-watching a finished video from the start reports a low watchedSeconds.
   const existing = await Progress.findOne({ userId, topicId }).select('watchedSeconds completed').lean();
   const bestWatched = Math.max(Math.floor(watchedSeconds), existing?.watchedSeconds || 0);
-  const pct = durationSeconds > 0 ? Math.min(100, Math.round((bestWatched / durationSeconds) * 100)) : 0;
   const completed = existing?.completed === true
     || (durationSeconds > 0 && bestWatched >= completionThreshold(durationSeconds));
+  // 100% only once completed: rounded down and at most 99% before that, so the learner is
+  // never shown "100%" for a lesson that doesn't yet unlock the chapter's quiz.
+  const watchedPct = durationSeconds > 0 ? Math.floor((bestWatched / durationSeconds) * 100) : 0;
+  const pct = completed ? 100 : Math.min(99, watchedPct);
 
   return await Progress.findOneAndUpdate(
     { userId, topicId },

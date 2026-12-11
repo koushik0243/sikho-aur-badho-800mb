@@ -7,10 +7,6 @@ import {
 
 const { ObjectId } = mongoose.Types;
 
-function generateInvoiceNo() {
-    const rand = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
-    return `INV-${Date.now()}-${rand}`;
-}
 
 const buildQuery = (filters = {}) => {
     const query = { deletedAt: null };
@@ -72,20 +68,43 @@ const INVOICE_SORTS = {
 // Default: most recent payment first; an unpaid invoice counts from when it was created.
 const INVOICE_DEFAULT_SORT = { key: dateOrEpoch({ $ifNull: ['$payment_date', '$createdAt'] }), dir: 'desc' };
 
+// CGST / SGST (or IGST) on a manual invoice (super admin → Add Invoice): percents 0–100 and
+// amounts ≥ 0, or nothing. Anything else is refused rather than saved.
+const GST_SPLIT_FIELDS = ['cgst_percent', 'cgst_amount', 'sgst_percent', 'sgst_amount', 'igst_percent', 'igst_amount'];
+function gstSplitFields(data) {
+    const out = {};
+    for (const key of GST_SPLIT_FIELDS) {
+        const raw = data?.[key];
+        if (raw === undefined) continue;
+        if (raw === null || String(raw).trim() === '') { out[key] = null; continue; }
+        const n = Number(raw);
+        const max = key.endsWith('_percent') ? 100 : Number.MAX_SAFE_INTEGER;
+        if (!Number.isFinite(n) || n < 0 || n > max) {
+            const err = new Error(`${key.slice(0, 4).toUpperCase()} ${key.endsWith('_percent') ? 'rate must be from 0 to 100' : 'amount must be 0 or more'}.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        out[key] = Math.round(n * 100) / 100;
+    }
+    return out;
+}
+
 export const createInvoice = async (data) => {
     try {
         return await new Invoice({
             org_id:         data.org_id,
             order_id:       data.order_id,
-            invoice_no:     data.invoice_no || generateInvoiceNo(),
+            // invoice_no / order_no: the order's matching number (invoice.model.js), never from the request.
             currency:       data.currency       || 'INR',
             sub_total:      Number(data.sub_total   ?? 0),
             discount:       Number(data.discount     ?? 0),
             tax:            Number(data.tax           ?? 0),
+            ...gstSplitFields(data),
             total_amount:   Number(data.total_amount ?? 0),
             payment_status: data.payment_status  || 'pending',
             payment_method: data.payment_method  || null,
             transaction_id: data.transaction_id  || null,
+            payment_details: data.payment_details ? String(data.payment_details).trim().slice(0, 2000) : null,
             payment_date:   data.payment_date    || null,
             bill_name:      data.bill_name    || null,
             bill_email:     data.bill_email   || null,
@@ -96,6 +115,8 @@ export const createInvoice = async (data) => {
             bill_country:   data.bill_country || null,
             bill_pincode:   data.bill_pincode || null,
             bill_gst_no:    data.bill_gst_no  || null,
+            promo_code:     data.promo_code ? String(data.promo_code).trim().toUpperCase().slice(0, 30) : null,
+            po_number:      data.po_number  ? String(data.po_number).trim().slice(0, 50) : null,
             ship_name:      data.ship_name    || null,
             ship_email:     data.ship_email   || null,
             ship_phone:     data.ship_phone   || null,
@@ -123,14 +144,15 @@ export const editInvoice = async (id) => {
 export const updateInvoice = async (id, data) => {
     try {
         const FIELDS = [
-            'org_id', 'order_id', 'currency', 'sub_total', 'discount', 'tax',
-            'total_amount', 'payment_status', 'payment_method', 'transaction_id',
+            // org_id / order_id are fixed: the invoice number belongs to its order.
+            'currency', 'sub_total', 'discount', 'tax',
+            'total_amount', 'payment_status', 'payment_method', 'transaction_id', 'payment_details',
             'payment_date', 'bill_name', 'bill_email', 'bill_phone', 'bill_addr',
-            'bill_city', 'bill_state', 'bill_country', 'bill_pincode', 'bill_gst_no',
+            'bill_city', 'bill_state', 'bill_country', 'bill_pincode', 'bill_gst_no', 'promo_code', 'po_number',
             'ship_name', 'ship_email', 'ship_phone', 'ship_addr', 'ship_city',
             'ship_state', 'ship_country', 'ship_pincode', 'ship_gst_no', 'status',
         ];
-        const updateFields = {};
+        const updateFields = { ...gstSplitFields(data) };
         for (const f of FIELDS) {
             if (data[f] !== undefined) updateFields[f] = data[f];
         }

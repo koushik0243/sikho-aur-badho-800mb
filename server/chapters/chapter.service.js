@@ -3,6 +3,7 @@ import Chapter from './chapter.model.js';
 import { deleteLessonsWithVideos, deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
 import { isCourseDeleted } from '../_helpers/deletedCourse.js';
 import { unpublishIfIncomplete } from '../_helpers/coursePublishable.js';
+import { refreshCourseDurationQuietly } from '../courses/course_duration.js';
 
 // A deleted course's chapters are not shown to anyone (_helpers/deletedCourse.js).
 const ofDeletedCourse = (filters = {}) => isCourseDeleted(filters.courseId);
@@ -72,6 +73,8 @@ export const updateChapter = async (updateId, data) => {
         const statusChanged = status !== undefined && status !== before?.status;
         const courseChanged = courseId !== undefined && String(courseId) !== String(before?.courseId);
         if (before && (statusChanged || courseChanged)) await unpublishIfIncomplete(before.courseId);
+        // An inactive chapter's lessons don't count towards the course's stored length.
+        if (before && (statusChanged || courseChanged)) await refreshCourseDurationQuietly(before.courseId, courseChanged ? courseId : null);
         return before;
     } catch (error) {
         throw error;
@@ -127,6 +130,7 @@ export const deleteChapter = async (delId) => {
             await deleteVideoFiles(videoUrls);
             // It may have been the course's only chapter with a lesson and a quiz.
             await unpublishIfIncomplete(deleted.courseId);
+            await refreshCourseDurationQuietly(deleted.courseId);
         }
         return deleted;
     } catch (error) {

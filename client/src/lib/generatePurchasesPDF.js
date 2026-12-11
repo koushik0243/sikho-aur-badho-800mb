@@ -8,11 +8,11 @@ const STATUS_RGB = { Paid: [21, 128, 61], Pending: [180, 83, 9], Failed: [185, 2
 const dash = v => (v === '—' ? '-' : v);
 
 /**
- * Downloads the Purchases report (the same data as the page) as an A4 PDF.
+ * Builds the Purchases report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /org-report/purchases
  * @param {{ periodText: string }} opts
  */
-export async function generatePurchasesPDF(report, { periodText }) {
+export async function generatePurchasesPDF(report, { periodText, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Purchases',
     subtitle: `${report.organization}   |   ${periodText}`,
@@ -87,5 +87,5 @@ export async function generatePurchasesPDF(report, { periodText }) {
   pdf.section('How credits are counted', 24);
   pdf.note(RULES_TEXT.map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`purchases_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`purchases_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

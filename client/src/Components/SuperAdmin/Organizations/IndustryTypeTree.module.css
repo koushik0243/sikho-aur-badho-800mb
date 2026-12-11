@@ -280,3 +280,6 @@
     padding: 7px 8px;
   }
 }
+
+/* Small text-style arrow (the global 15px rule made it a large emoji box over the checkbox) */
+.treeArrow.treeArrow { font-size: 9px !important; width: 18px; }

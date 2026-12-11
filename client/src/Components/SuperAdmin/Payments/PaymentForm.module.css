@@ -1,0 +1,133 @@
+/* Add Order / Add Invoice: the same boxes as View Order / View Invoice (label on the left,
+   value on the right), with form controls in the value column. Buttons, back link, page
+   title and the base box look come from AdminKit (withAdminKit). globals.css forces 15px
+   on form text, so smaller sizes here carry !important. */
+
+.page { display: flex; flex-direction: column; min-width: 0; }
+
+.card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #edf0f3;
+}
+.headLeft { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.avatar {
+  width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: #fff4e0; color: #b45309; font-weight: 800;
+}
+.title.title { margin: 0; font-size: 18px !important; font-weight: 700; color: #111827; }
+.sub.sub { margin: 2px 0 0; font-size: 12.5px !important; color: #6b7280; }
+
+/* Boxes: two columns like View Invoice; .wide spans both. */
+.grid {
+  padding: 16px 20px 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.stack { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+.wide { grid-column: 1 / -1; }
+
+.sectionBlock { border: 1px solid #edf0f3; border-radius: 6px; overflow: hidden; background: #fff; }
+.sectionTitle.sectionTitle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 14px;
+  font-size: 10.5px !important; font-weight: 700; color: #6b7280;
+  text-transform: uppercase; letter-spacing: 0.07em;
+  background: #f8fafa; border-bottom: 1px solid #edf0f3;
+}
+.sectionRows { display: flex; flex-direction: column; padding: 0 14px; }
+.sectionRow {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 0; border-bottom: 1px solid #f3f4f6; min-width: 0;
+}
+.sectionRow:last-child { border-bottom: none; }
+.rowTop { align-items: flex-start; }
+.sectionLabel.sectionLabel {
+  flex: 0 0 var(--view-label-width, 180px); width: var(--view-label-width, 180px); min-width: 0;
+  font-size: 11.5px !important; font-weight: 600; color: #6b7280;
+  text-transform: uppercase; letter-spacing: 0.05em;
+}
+.sectionValue.sectionValue { flex: 1; min-width: 0; font-size: 13.5px !important; color: #111827; overflow-wrap: anywhere; }
+.sectionValueEmph.sectionValueEmph { font-size: 15px !important; font-weight: 700; }
+.muted { color: #9ca3af; }
+.req { color: #dc2626; margin-left: 2px; }
+
+/* Controls in the value column */
+.control { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.inline { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.inline > * { min-width: 0; }
+.field {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1.5px solid #e2e9ec;
+  border-radius: 8px;
+  background: #fff;
+  color: #12302f;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+select.field { padding-right: 32px; }
+textarea.field { height: auto; min-height: 84px; padding: 8px 10px; resize: vertical; line-height: 1.45; font-family: inherit; }
+.field:hover:not(:disabled) { border-color: #c5dcdc; }
+.field:focus { outline: none; border-color: #0b7b7b; box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.12); }
+.field:disabled, .field[readonly] { background: #f5f8f8; color: #6b7d7d; }
+.field[aria-invalid="true"] { border-color: #dc2626 !important; }
+.upper { text-transform: uppercase; }
+.upper::placeholder { text-transform: none; }
+.narrow { max-width: 140px; }
+.err.err { margin: 0; color: #b91c1c; font-size: 12px !important; }
+.hint.hint { margin: 0; color: #7a8c8c; font-size: 12px !important; line-height: 1.4; }
+.check { display: inline-flex; align-items: center; gap: 8px; color: #2f4a4a; cursor: pointer; font-size: 13px !important; }
+.check input { width: 15px; height: 15px; accent-color: #0b7b7b; }
+.linkBtn.linkBtn {
+  border: none; background: none; padding: 0; cursor: pointer;
+  color: #0b7b7b; font-weight: 600; font-size: 11px !important; text-transform: none; letter-spacing: 0;
+}
+/* "Same as billing address" checkbox in the Shipping Details title bar. */
+.sameCheck.sameCheck {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; user-select: none;
+  color: #0b5f5f; font-weight: 600; font-size: 12px !important; text-transform: none; letter-spacing: 0;
+}
+.sameCheck input { width: 14px; height: 14px; margin: 0; accent-color: #0b7b7b; cursor: pointer; }
+.sameCheck:has(input:focus-visible) { outline: 2px solid #0b7b7b; outline-offset: 2px; border-radius: 4px; }
+
+/* Course picker (CourseLearnersTable) inside a box: no extra frame. */
+.tableWrap { padding: 4px 0 8px; }
+
+.footer {
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  padding: 14px 20px; border-top: 1px solid #eef1f2; background: #fafcfc;
+}
+.total { display: flex; flex-direction: column; margin-right: auto; }
+.totalLabel.totalLabel { color: #6b7d7d; font-size: 11.5px !important; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+.totalValue.totalValue { color: #0b5f5f; font-size: 22px !important; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 900px) {
+  .grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .grid, .stack { padding: 12px; }
+  .sectionRow { flex-direction: column; align-items: stretch; gap: 4px; }
+  .sectionLabel.sectionLabel { flex: none; width: auto; }
+  .footer { flex-wrap: wrap; }
+}
+
+/* Page head: the same spacing as the other super admin add pages (title clear of the back
+   button, subtitle clear of the form card — it was touching the card). */
+.page > .backBtn.backBtn { align-self: flex-start; }
+.page > .pageTitle.pageTitle { margin-top: 16px; }
+.page > .pageSubtitle.pageSubtitle { margin-bottom: 20px; }

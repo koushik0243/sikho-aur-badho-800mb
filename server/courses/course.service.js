@@ -5,6 +5,8 @@ import Chapter from '../chapters/chapter.model.js';
 import Topic from '../topics/topic.model.js';
 import { CLEARED_INTRO_VIDEO, deleteLessonsWithVideos, deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
 import { allowedCourseStatus, PUBLISHED, DRAFT } from '../_helpers/coursePublishable.js';
+import { refreshCourseDurationQuietly } from './course_duration.js';
+import { deleteIntroPdfFiles } from './course_intro_pdfs.js';
 
 // Aptitude test settings (course builder → Aptitude Test → Settings). Only
 // these keys are kept; values are normalised to the builder's form types.
@@ -41,6 +43,20 @@ const toCoursePrice = (value) => {
         throw err;
     }
     return mongoose.Types.Decimal128.fromString(Number(text).toFixed(2));
+};
+
+// Course Expiration (course builder → Options): whole days, or blank for "never expires".
+export const MAX_EXPIRATION_DAYS = 3650;
+export const toExpirationDays = (value) => {
+    const text = String(value ?? '').trim();
+    if (text === '' || text === 'null') return null;
+    const n = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isInteger(n) || n < 1 || n > MAX_EXPIRATION_DAYS) {
+        const err = new Error(`Course expiration must be a whole number of days from 1 to ${MAX_EXPIRATION_DAYS}, or left empty for no expiry.`);
+        err.statusCode = 400;
+        throw err;
+    }
+    return n;
 };
 
 const generateSlug = (title) => slugify(title, { lower: true, strict: true, trim: true });
@@ -122,13 +138,16 @@ export const createCourse = async (data, userId) => {
             intro_video: data.intro_video || null,
             introVideoStatus: data.introVideoStatus || null, // set by the controller, never from the request
             intro_video_url: data.intro_video_url || null,
+            intro_pdfs: Array.isArray(data.intro_pdfs) ? data.intro_pdfs : [], // set by the controller
             course_price: toCoursePrice(data.course_price),
+            expiration_days: toExpirationDays(data.expiration_days),
             duration_hr: data.duration_hr || '0',
             duration_min: data.duration_min || '0',
             totalChapters: data.totalChapters || 0,
             max_students: data.max_students || 0,
             enable_review: data.enable_review !== undefined ? data.enable_review : true,
             qna_enabled: data.qna_enabled !== undefined ? data.qna_enabled : false,
+            autoplay_next: data.autoplay_next !== undefined ? data.autoplay_next : true,
             what_will_learn: data.what_will_learn || '',
             target_audience: data.target_audience || '',
             materials_included: data.materials_included || '',
@@ -165,8 +184,8 @@ export const updateCourse = async (updateId, data) => {
     try {
         const fields = [
             'desc', 'subCatIds', 'tagIds', 'level', 'course_image',
-            'intro_video', 'introVideoStatus', 'intro_video_url', 'duration_hr', 'duration_min',
-            'totalChapters', 'status', 'max_students', 'enable_review', 'qna_enabled',
+            'intro_video', 'introVideoStatus', 'intro_video_url', 'intro_pdfs', 'duration_hr', 'duration_min',
+            'totalChapters', 'status', 'max_students', 'enable_review', 'qna_enabled', 'autoplay_next',
             'what_will_learn', 'target_audience', 'materials_included', 'requirements',
             'aptitudeEnabled', 'aptitudeContext', 'aptitudeSelectedQuestionIds',
             'certificate_template_id'
@@ -176,6 +195,9 @@ export const updateCourse = async (updateId, data) => {
 
         if (data.course_price !== undefined) {
             updateFields.course_price = toCoursePrice(data.course_price);
+        }
+        if (data.expiration_days !== undefined) {
+            updateFields.expiration_days = toExpirationDays(data.expiration_days);
         }
 
         if (data.title !== undefined) {
@@ -201,6 +223,8 @@ export const updateCourse = async (updateId, data) => {
             { $set: updateFields },
             { returnDocument: 'before', runValidators: true }
         ).lean();
+        // Every course save re-checks the stored length of its lesson videos.
+        if (before) await refreshCourseDurationQuietly(before._id);
         // savedStatus: the status now stored, e.g. 'draft' when 'published' was asked for
         // but the course isn't complete yet (the course builder tells the admin so).
         return before && updateFields.status !== undefined ? { ...before, savedStatus: updateFields.status } : before;
@@ -227,6 +251,8 @@ export const listCourse = async (filters = {}) => {
 export const listCoursePagination = async (page, limit, filters = {}) => {
     try {
         const query = buildQuery(filters);
+        // Each course carries lessonDurationSec (its lesson videos added up), stored and kept
+        // current by course_duration.js — nothing is calculated here.
         return await Course.find(query)
             .populate('catId', '_id title slug')
             .populate('catIds', '_id title slug')
@@ -257,7 +283,7 @@ export const deleteCourse = async (delId) => {
         const deletedAt = new Date();
         const deleted = await Course.findOneAndUpdate(
             { _id: delId, deletedAt: null },
-            { $set: { deletedAt, status: 'deleted', ...CLEARED_INTRO_VIDEO } },
+            { $set: { deletedAt, status: 'deleted', ...CLEARED_INTRO_VIDEO, intro_pdfs: [] } },
             { returnDocument: 'before' }
         ).lean();
         if (deleted) {
@@ -267,6 +293,7 @@ export const deleteCourse = async (delId) => {
             );
             const lessonVideos = await deleteLessonsWithVideos({ courseId: deleted._id }, deletedAt);
             await deleteVideoFiles([deleted.intro_video, ...lessonVideos]);
+            await deleteIntroPdfFiles((deleted.intro_pdfs || []).map(p => p.url));
         }
         return deleted;
     } catch (error) {

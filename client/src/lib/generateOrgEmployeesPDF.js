@@ -10,11 +10,11 @@ const statusLabel = st => (st === 'dropout' ? 'Stopped' : TRAINEE_STATUS[st]?.la
 const dateTime = v => (v ? new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : 'Not recorded');
 
 /**
- * Downloads the My Organization Employees report (the same data as the page) as an A4 PDF.
+ * Builds the My Organization Employees report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /org-report/employees
  * @param {{ periodText: string }} opts
  */
-export async function generateOrgEmployeesPDF(report, { periodText }) {
+export async function generateOrgEmployeesPDF(report, { periodText, output } = {}) {
   const pdf = await createReportPdf({
     title: 'My Organization Employees',
     subtitle: `${report.organization}   |   courses enrolled ${periodText}`,
@@ -77,5 +77,5 @@ export async function generateOrgEmployeesPDF(report, { periodText }) {
   pdf.section('How status and alerts are decided', 24);
   pdf.note(rulesText(report.rules).map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`my-organization-employees_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`my-organization-employees_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

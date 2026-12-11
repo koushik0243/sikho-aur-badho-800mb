@@ -15,6 +15,12 @@ body {
   overflow-x: hidden;
 }
 
+/* With overflow-x: hidden the body becomes a scroll box and position: sticky inside it never
+   sticks. Pages with the learner voice bar (Components/Learner/VoiceBar.js) clip instead. */
+html:has([data-voice-bar]) body {
+  overflow-x: clip;
+}
+
 body {
   min-height: 100%;
   display: flex;
@@ -303,9 +309,10 @@ select:not(#_)::-ms-expand { display: none; }
    buttons (Clear, tabs, segmented choices), bulk delete, pagination, modal buttons.
    Left alone: icon-only buttons (row actions, eye / toggle / expand icons — they carry
    data-action, aria-label, or a title with only an icon), buttons inside tables (sort headers, tree rows), the sidebar
-   and top bar, switches, and the date picker. */
+   and top bar, switches, the date picker, and clickable tiles / cards (data-tile — e.g. the
+   number tiles that filter a list). */
 html.protected-area :is(button, a[role="button"], input[type="submit"], input[type="button"], input[type="reset"]):not(:where(
-  table *, header *, aside *, .react-datepicker *, [data-action], [aria-label]:not([aria-label$=" page"]), [title]:has(> svg:only-child), [role="switch"], [role="menuitem"], [role="option"], :empty
+  table *, header *, aside *, .react-datepicker *, [data-action], [data-tile], [aria-label]:not([aria-label$=" page"]), [title]:has(> svg:only-child), [role="switch"], [role="menuitem"], [role="option"], :empty
 )):not(#_) {
   height: 40px !important;
   min-height: 40px !important;

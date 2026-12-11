@@ -10,6 +10,7 @@ import { API_URL } from '../../../lib/constant';
 import { useMediaToken, secureMediaUrl } from '../../../lib/mediaToken';
 import pageStyles from "./CourseDetail.module.css";
 import { withDetailKit } from '../PageKit/PageKit';
+import { seatStatus, batchLines } from '../../../lib/seatExpiry';
 
 // Page styles + the shared store owner detail-page look.
 const vp = withDetailKit(pageStyles);
@@ -81,6 +82,7 @@ export default function CourseDetail() {
   const [course,       setCourse]       = useState(null);
   const [orgCourse,    setOrgCourse]    = useState(null);
   const [learnerCount, setLearnerCount] = useState(0);
+  const [seat,         setSeat]         = useState(null); // learners bought for this course (course-seat/list)
   const [chapters,     setChapters]     = useState([]);
   const [topicMap,     setTopicMap]     = useState({}); // { chapterId: Topic[] }
   const [openChapters, setOpenChapters] = useState({});
@@ -161,11 +163,15 @@ export default function CourseDetail() {
         }
 
         if (orgId) {
-          const [ocRes, caRes] = await Promise.all([
+          const [ocRes, caRes, seatRes] = await Promise.all([
             apiServiceHandler('GET', `organization-course/list?orgId=${orgId}`).catch(() => null),
             // This course's learner count only, counted by the server (fresh after an assignment).
             apiServiceHandler('GET', `course-assignment/learner-counts?orgId=${orgId}&courseId=${id}&t=${Date.now()}`).catch(() => null),
+            // Learners bought per course and when they expire (the signed-in store owner's organization).
+            apiServiceHandler('GET', `course-seat/list?t=${Date.now()}`).catch(() => null),
           ]);
+          const seatList = Array.isArray(seatRes?.data) ? seatRes.data : [];
+          setSeat(seatList.find(st => String(st.courseId) === id) || null);
 
           const orgCourses = Array.isArray(ocRes?.data) ? ocRes.data : (Array.isArray(ocRes) ? ocRes : []);
           const oc = orgCourses.find(item => {
@@ -213,6 +219,7 @@ export default function CourseDetail() {
   const duration     = fmtDuration(course.duration_hr, course.duration_min);
   const courseStatus = (course.status || 'published').toLowerCase();
   const orgStatus    = (orgCourse?.status || 'active').toLowerCase();
+  const seatInfo     = seatStatus(seat); // when the learners bought for this course expire
   const totalTopics  = Object.values(topicMap).reduce((s, arr) => s + arr.length, 0);
 
   const statusCls = vp[STATUS_CLS[courseStatus] || 'badgeNeutral'];
@@ -316,6 +323,16 @@ export default function CourseDetail() {
                 <span className={vp.sectionLabel}>Learners</span>
                 <span className={vp.sectionValueEmph}>{learnerCount}</span>
               </div>
+              {seatInfo.state !== 'none' && (
+                <div className={vp.sectionRow}>
+                  <span className={vp.sectionLabel}>Learner Expiry</span>
+                  <span className={vp.sectionValue}
+                    style={seatInfo.state === 'expired' ? { color: '#b91c1c' } : undefined}
+                    title={batchLines(seat).join('\n') || undefined}>
+                    {seatInfo.label}
+                  </span>
+                </div>
+              )}
               <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Org Status</span>
                 <span className={vp.sectionValue} style={{ textTransform: 'capitalize' }}>{orgStatus}</span>
@@ -540,7 +557,7 @@ export default function CourseDetail() {
                                       <span className={s.contentValue}>{tp.desc}</span>
                                     </div>
                                   )}
-                                  <div className={s.contentRow}>
+                                  <div className={`${s.contentRow} ${s.contentRowQuiz}`}>
                                     <span className={s.contentLabel}>Questions</span>
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                       {(() => {

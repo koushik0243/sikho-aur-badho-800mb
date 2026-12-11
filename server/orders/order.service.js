@@ -44,7 +44,7 @@ const ORDER_SORTS = {
 // Default: most recent purchase first.
 const ORDER_DEFAULT_SORT = { sort: { purchase_date: -1 } };
 
-export const createOrder = async (data) => {
+export const createOrder = async (data, createdBy = null) => {
     try {
         return await new Order({
             organizer_id:    data.organizer_id,
@@ -53,6 +53,7 @@ export const createOrder = async (data) => {
             purchase_date:   data.purchase_date || new Date(),
             payment_gateway: data.payment_gateway || 'manual',
             status:          data.status || 'active',
+            created_by:      createdBy,
         }).save();
     } catch (error) {
         throw error;
@@ -119,6 +120,32 @@ export const getOrderCount = async (filters = {}) => {
     } catch (error) {
         throw error;
     }
+};
+
+// Statuses the Orders list summary counts one by one (anything else only adds to the total).
+export const SUMMARY_STATUSES = ['success', 'pending', 'failed', 'canceled', 'refunded'];
+
+/**
+ * Order count and amount (sum of credit_amount) per status for the list's filters, ignoring
+ * the status filter: { total: { count, amount }, success: {…}, pending: {…}, … }.
+ */
+export const getOrderStatusSummary = async (filters = {}) => {
+    const groups = await Order.aggregate([
+        { $match: buildQuery({ ...filters, status: undefined }) },
+        { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: { $ifNull: ['$credit_amount', 0] } } } },
+    ]);
+    const round2 = (n) => Math.round(n * 100) / 100;   // sums of rupee floats drift
+    const byStatus = Object.fromEntries(groups.map(g => [g._id, g]));
+    const summary = {
+        total: {
+            count: groups.reduce((n, g) => n + g.count, 0),
+            amount: round2(groups.reduce((n, g) => n + g.amount, 0)),
+        },
+    };
+    for (const st of SUMMARY_STATUSES) {
+        summary[st] = { count: byStatus[st]?.count ?? 0, amount: round2(byStatus[st]?.amount ?? 0) };
+    }
+    return summary;
 };
 
 export const deleteOrder = async (id) => {

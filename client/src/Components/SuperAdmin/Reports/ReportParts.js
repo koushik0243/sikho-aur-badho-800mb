@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
+import Link from 'next/link';
 import apiServiceHandler from '../../../service/apiService';
 import { PERIODS, periodRange, todayYMD } from './reportFormat';
 import s from './Report.module.css';
@@ -10,6 +11,13 @@ export const DownloadIcon = () => (
     <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
   </svg>
 );
+
+/** A learner's name in a report table; a link to their detail page when `href` is given. */
+export function LearnerName({ name, href }) {
+  return href
+    ? <Link href={href} className={`${s.nameCell} ${s.nameLink}`}>{name}</Link>
+    : <span className={s.nameCell}>{name}</span>;
+}
 
 /** Width of an element, kept up to date (for charts). A callback ref, so it
  *  works when the element appears later (after loading, or when a table view closes). */

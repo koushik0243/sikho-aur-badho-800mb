@@ -154,7 +154,7 @@ export async function getOrgEmployeesReport({ orgId, from, to }) {
     alerts: alertList,
     certificates: certificates.map(c => {
       const p = people.find(x => x.learnerId === oid(c.userId));
-      return { name: p?.name || 'Employee', email: p?.email || null, course: courseTitle.get(oid(c.courseId)) || 'Deleted course', issuedAt: c.completedAt };
+      return { learnerId: oid(c.userId), name: p?.name || 'Employee', email: p?.email || null, course: courseTitle.get(oid(c.courseId)) || 'Deleted course', issuedAt: c.completedAt };
     }),
     generatedAt: new Date(),
   };

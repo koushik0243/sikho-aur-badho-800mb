@@ -476,3 +476,10 @@ select.select.select {
 
 /* ── Dropdown text fully visible: fixed-height dropdowns have no top/bottom padding, so the 15px text isn't cut off ── */
 select.select.select { padding-top: 0; padding-bottom: 0; }
+
+/* "Your Response" heading spans the whole form row instead of sitting in one column next to Status */
+.formGrid > .sectionTitle { grid-column: 1 / -1; margin: 0 0 4px; }
+
+/* Response history: date, admin and status badge wrap on narrow screens instead of the badge running off the card */
+.logEntryHeader { flex-wrap: wrap; row-gap: 4px; }
+.logAdmin { min-width: 0; overflow-wrap: anywhere; }

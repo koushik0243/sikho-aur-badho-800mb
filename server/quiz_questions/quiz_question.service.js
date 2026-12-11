@@ -59,12 +59,20 @@ async function findSourceLesson({ chapterId, lessonId }) {
   return { lessonWithVideo, anyLesson };
 }
 
+export const NO_LESSON_VIDEO_MESSAGE = 'The lesson video for this chapter does not exist. Add the lesson video first, then generate questions.';
+
 export const generateAndSaveQuestions = async ({ courseId, chapterId, quizId, lessonId, courseTitle, chapterTitle }) => {
+  const { lessonWithVideo, anyLesson } = await findSourceLesson({ chapterId, lessonId });
+  // Quiz questions come from the chapter's lesson video: no video, nothing to generate from.
+  if (!lessonWithVideo) {
+    const err = new Error(NO_LESSON_VIDEO_MESSAGE);
+    err.statusCode = 400;
+    throw err;
+  }
+
   if (!process.env.OPENAI_API_KEY) {
     throw new Error('OpenAI API key is not configured. Set OPENAI_API_KEY in .env');
   }
-
-  const { lessonWithVideo, anyLesson } = await findSourceLesson({ chapterId, lessonId });
 
   // Lesson video → compressed ≤ 24 MB copy → sent to OpenAI → transcript (cached on the
   // lesson; usually already made right after upload). A 409 while the copy is still being
@@ -333,7 +341,7 @@ export const deleteQuestion = async (delId) => {
   }
 };
 
-// Bulk permanent delete (Generated QA: tick questions → "Delete"): removes the question
+// Bulk permanent delete (Generated QA or Selected Questions: tick questions → "Delete"): removes the question
 // documents and drops their ids from any quiz topic's saved selection.
 export const permanentDeleteQuestions = async (ids) => {
   const oids = [...new Set((ids || []).map(String))]

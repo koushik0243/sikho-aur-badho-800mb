@@ -1,23 +1,22 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, ReportTable, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { LearnerName, useReport, ReportTable, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { dateLabel } from '../../SuperAdmin/Reports/reportFormat';
 import { percentText } from '../../SuperAdmin/Reports/traineeData';
 import { PHASE_SHORT, QUIZ_RESULT, quizSummary, RULES_TEXT } from './employeeProgressData';
 import { PhaseCell, StatusText } from './ProgressCells';
-import { PagedTable, useTablePages, fetchFullReport } from './PagedTable';
+import { PagedTable, useTablePages, fetchFullReport, learnerHref } from './PagedTable';
 import s from '../../SuperAdmin/Reports/Report.module.css';
 
 const Person = ({ r }) => (
-  <><span className={s.nameCell}>{r.name}</span>{r.email && <span className={s.subText}>{r.email}</span>}</>
+  <><LearnerName name={r.name} href={learnerHref(r.learnerId)} />{r.email && <span className={s.subText}>{r.email}</span>}</>
 );
 
 export default function EmployeeProgressReport() {
   const [learnerId, setLearnerId] = useState('');
   const [courseId, setCourseId] = useState('');
-  const [exporting, setExporting] = useState(false);
   const { pageParams, setPage, resetPages } = useTablePages();
   const state = useReport('progress', { learnerId, courseId, ...pageParams }, 'all', 'org-report');
   const { report, loading, error, startLoading } = state;
@@ -28,19 +27,12 @@ export default function EmployeeProgressReport() {
   const employeeName = learnerId ? (report?.options.employees.find(e => e.id === learnerId)?.name || 'Selected employee') : 'All employees';
   const courseName = courseId ? (report?.options.courses.find(c => c.id === courseId)?.title || 'Selected course') : 'All courses';
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateEmployeeProgressPDF } = await import('../../../lib/generateEmployeeProgressPDF');
-      // The page holds one page of each table; the PDF lists every row.
-      const full = await fetchFullReport('progress', { learnerId, courseId });
-      await generateEmployeeProgressPDF(full, { employee: employeeName, course: courseName });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateEmployeeProgressPDF } = await import('../../../lib/generateEmployeeProgressPDF');
+    // The page holds one page of each table; the PDF lists every row.
+    const full = await fetchFullReport('progress', { learnerId, courseId });
+    return generateEmployeeProgressPDF(full, { employee: employeeName, course: courseName, output });
   }
 
   const t = report?.totals;
@@ -55,9 +47,7 @@ export default function EmployeeProgressReport() {
           <h1 className={s.title}>Employee Progress</h1>
           <p className={s.subtitle}>Chapter-wise and phase-wise progress · {employeeName} · {courseName}</p>
         </div>
-        <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-          <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </button>
+        <PdfActions title="Employee Progress" build={buildPdf} disabled={!report || loading} />
       </header>
 
       <div className={s.filters} role="group" aria-label="Report filters">

@@ -8,6 +8,7 @@ import useDepartments from '../../../hooks/useDepartments';
 import useDesignations from '../../../hooks/useDesignations';
 import apiServiceHandler, { clearGetCache } from '../../../service/apiService';
 import { toast } from 'sonner';
+import { SEATS_EXPIRED_MESSAGE, isSeatExpired, seatStatus } from '../../../lib/seatExpiry';
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import pageStyles from "./AddLearner.module.css";
 import { withFormKit } from '../PageKit/PageKit';
@@ -35,16 +36,34 @@ const STEPS = [
 const LANGUAGES   = ['English', 'Hindi'];
 
 /**
- * Learners still available per course: { [courseId]: number } (purchased − used, from the
- * organization's course seats). A course can only be assigned while this is at least 1.
+ * Learners per course: { [courseId]: { available, expired, nextExpiry } }, from the
+ * organization's course seats. `available` counts unused learners in purchases that haven't
+ * expired (a course can only be assigned while it is at least 1); `expired` unused ones that
+ * lapsed with their purchase.
  */
 async function loadAvailableLearners() {
   const res = await apiServiceHandler('GET', `course-seat/list?t=${Date.now()}`);
   const seats = Array.isArray(res?.data) ? res.data : [];
-  return Object.fromEntries(seats.map(st => [String(st.courseId), Number(st.available) || 0]));
+  return Object.fromEntries(seats.map(st => [String(st.courseId), {
+    available:  Number(st.available) || 0,
+    expired:    Number(st.expired) || 0,
+    nextExpiry: st.nextExpiry || null,
+  }]));
 }
 
-const learnersAvailableText = (n) => (n > 0 ? `${n} learner${n !== 1 ? 's' : ''} available` : 'No learners available');
+const learnersAvailableText = (seat) => {
+  const n = seat?.available || 0;
+  if (n > 0) return `${n} learner${n !== 1 ? 's' : ''} available`;
+  return isSeatExpired(seat) ? 'Learners expired' : 'No learners available';
+};
+
+/** Tooltip for a course: why it can't be picked, or until when its learners last. */
+function learnersTitle(seat) {
+  if (isSeatExpired(seat)) return SEATS_EXPIRED_MESSAGE;
+  if (!(seat?.available > 0)) return 'No learners available for this course. Buy more learners to assign it.';
+  const st = seatStatus(seat);
+  return st.state === 'expires' ? `The next of these learners expire on ${st.expiresAt}` : undefined;
+}
 
 const EMPTY_FORM = {
   firstName: '', lastName: '',
@@ -204,11 +223,19 @@ export default function AddLearnerPage() {
       // with courses that can no longer be assigned.
       const latest = await loadAvailableLearners();
       setAvailable(latest);
-      const soldOut = selectedCourses.filter(c => !(latest[String(c.id)] > 0));
+      const soldOut = selectedCourses.filter(c => !(latest[String(c.id)]?.available > 0));
       if (soldOut.length) {
         setSelectedCourseIds(prev => prev.filter(id => !soldOut.some(c => c.id === id)));
         setActiveStep(1);
-        toast.warning(`No learners are available any more for: ${soldOut.map(c => c.name).join(', ')}. Buy more learners for ${soldOut.length > 1 ? 'these courses' : 'this course'} or choose another.`);
+        const expired = soldOut.filter(c => isSeatExpired(latest[String(c.id)]));
+        const usedUp = soldOut.filter(c => !expired.includes(c));
+        const names = list => list.map(c => c.name).join(', ');
+        if (expired.length) {
+          toast.warning(`The learners bought for ${names(expired)} have expired. Buy ${expired.length > 1 ? 'these courses' : 'the course'} again to assign ${expired.length > 1 ? 'them' : 'it'}, or choose another.`);
+        }
+        if (usedUp.length) {
+          toast.warning(`No learners are available any more for: ${names(usedUp)}. Buy more learners for ${usedUp.length > 1 ? 'these courses' : 'this course'} or choose another.`);
+        }
         return;
       }
       // Step 1 — create user (employee)
@@ -269,7 +296,8 @@ export default function AddLearnerPage() {
     }
   }
 
-  const availableFor = (id) => (available ? available[String(id)] || 0 : 0);
+  const seatFor = (id) => (available ? available[String(id)] : undefined);
+  const availableFor = (id) => seatFor(id)?.available || 0;
   // A course with no learner left can't be assigned (or selected).
   const canAssign = (id) => availableFor(id) >= 1;
 
@@ -336,7 +364,7 @@ export default function AddLearnerPage() {
                 {totalAvailable === null
                   ? 'Loading learners available…'
                   : `${totalAvailable} learner${totalAvailable !== 1 ? 's' : ''} available across your courses.`}{' '}
-                Each course you assign uses one of the learners you bought for that course. The next step shows how many are left per course; a course with none can&apos;t be assigned until you buy more learners for it.
+                Each course you assign uses one of the learners you bought for that course. The next step shows how many are left per course; a course with none can&apos;t be assigned until you buy more learners for it, and learners whose purchase has expired must be bought again.
               </p>
             </div>
 
@@ -428,7 +456,7 @@ export default function AddLearnerPage() {
           <>
             <div className={s.selectCoursesCard}>
               <strong>Select Courses To Assign</strong>
-              <p>Courses follow sequential access — learner must complete each video before unlocking the quiz and the next chapter. Only published courses are listed below — draft courses aren&apos;t ready for a learner yet. Each course shows how many learners are still available for it; a course with no learner available can&apos;t be selected until you buy more learners for it. You can assign more than one at a time.</p>
+              <p>Courses follow sequential access — learner must complete each video before unlocking the quiz and the next chapter. Only published courses are listed below — draft courses aren&apos;t ready for a learner yet. Each course shows how many learners are still available for it; a course with no learner available (all used, or their purchase expired) can&apos;t be selected until you buy more learners for it. You can assign more than one at a time.</p>
             </div>
             <div className={s.courseListCard}>
               <div className={s.courseListTitle}>Available Courses</div>
@@ -437,14 +465,14 @@ export default function AddLearnerPage() {
               ) : courses.length === 0 ? (
                 <div style={{ padding: '16px', color: '#888' }}>No courses found.</div>
               ) : courses.map(course => {
-                const learnersLeft = availableFor(course.id);
-                const enabled = learnersLeft >= 1;
+                const seat = seatFor(course.id);
+                const enabled = availableFor(course.id) >= 1;
                 const isSelected = enabled && selectedCourseIds.includes(course.id);
                 return (
                   <div key={course.id}
                     className={`${s.courseItem} ${isSelected ? s.courseItemSelected : ''} ${enabled ? '' : s.courseItemDisabled}`}
                     onClick={() => toggleCourse(course.id)}
-                    title={enabled ? undefined : 'No learners available for this course. Buy more learners to assign it.'}>
+                    title={learnersTitle(seat)}>
                     <div className={s.courseItemTop}>
                       <button
                         type="button"
@@ -452,7 +480,7 @@ export default function AddLearnerPage() {
                         onClick={(e) => { e.stopPropagation(); toggleCourse(course.id); }}
                         disabled={!enabled}
                         aria-pressed={isSelected}
-                        aria-label={`${isSelected ? 'Deselect' : 'Select'} ${course.name} (${learnersAvailableText(learnersLeft)})`}
+                        aria-label={`${isSelected ? 'Deselect' : 'Select'} ${course.name} (${learnersAvailableText(seat)})`}
                       >
                         {isSelected && <span className={s.courseCircleCheck}>{Icon.check}</span>}
                       </button>
@@ -460,7 +488,7 @@ export default function AddLearnerPage() {
                         <div className={s.courseName}>{course.name}</div>
                         {course.meta && <div className={s.courseMeta}>{course.meta}</div>}
                       </div>
-                      <span className={`${s.seatBadge} ${enabled ? '' : s.seatBadgeNone}`}>{learnersAvailableText(learnersLeft)}</span>
+                      <span className={`${s.seatBadge} ${enabled ? '' : s.seatBadgeNone}`}>{learnersAvailableText(seat)}</span>
                     </div>
                   </div>
                 );

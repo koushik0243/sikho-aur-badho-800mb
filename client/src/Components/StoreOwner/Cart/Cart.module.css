@@ -7,6 +7,20 @@
   align-items: start;
 }
 
+/* Left column: the courses, then the billing & shipping address. */
+.mainCol {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* A text value in the summary (place of supply), wrapping instead of overflowing. */
+.summaryText {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 /* ── Cart table ── */
 .cartTable td { vertical-align: middle; }
 

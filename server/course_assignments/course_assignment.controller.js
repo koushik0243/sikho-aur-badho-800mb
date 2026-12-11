@@ -1,6 +1,7 @@
 import express from 'express';
 import * as CourseAssignmentHelper from './course_assignment.service.js';
 import { listAssignmentsByLearner } from './course_assignment.grouped.js';
+import { learnerAssignmentStats } from './assignment_stats.js';
 import { sendEmail } from '../_helpers/sendEmail.js';
 import { requester, SUPERADMIN, STORE_OWNER, LEARNER } from '../middleware/accountAccess.js';
 import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
@@ -61,6 +62,26 @@ const listGroupedByLearner = async (req, res, next) => {
     }
 };
 
+// GET /stats?orgId= — total learners and course assignments (assignment_stats.js) for the
+// learner management pages. A store owner always gets their own organization; the super
+// admin gets one organization, or the whole platform without orgId.
+const assignmentStats = async (req, res, next) => {
+    try {
+        const me = await requester(req);
+        if (![SUPERADMIN, STORE_OWNER].includes(me?.user_type)) {
+            return res.status(403).json({ status: 403, message: "Your account does not have access to this." });
+        }
+        if (me.user_type === STORE_OWNER && !me.orgId) {
+            return res.status(403).json({ status: 403, message: "Your account is not linked to an organization." });
+        }
+        const orgId = me.user_type === STORE_OWNER ? me.orgId : (req.query.orgId || null);
+        const data = await learnerAssignmentStats({ orgId });
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // GET /learner-counts?orgId=&courseId= — { counts: { courseId: learners } } for one
 // organization (store owner My Courses + course detail). A store owner always gets their
 // own organization's counts, whatever orgId is asked for; courseId narrows to one course.
@@ -106,7 +127,8 @@ const createCourseAssignment = async (req, res, next) => {
         // that the learner belongs to the organization given).
         const me = await requester(req);
         const body = me?.user_type === STORE_OWNER ? { ...req.body, organizationId: me.orgId || NO_MATCH } : req.body;
-        const data = await CourseAssignmentHelper.createCourseAssignment(body);
+        // Course expiration only limits store owners; a super admin's assignments ignore it.
+        const data = await CourseAssignmentHelper.createCourseAssignment(body, { ignoreExpiry: me?.user_type === SUPERADMIN });
         res.status(200).json({ status: 200, message: "Successfully added.", data });
 
         // Send email notification (non-blocking — response already sent)
@@ -274,6 +296,7 @@ const deleteCourseAssignment = async (req, res, next) => {
 Router.post('/create', createCourseAssignment);
 Router.get('/count', countCourseLearners);
 Router.get('/grouped', listGroupedByLearner);
+Router.get('/stats', assignmentStats);
 Router.get('/check', checkAssigned);
 Router.get('/learner-counts', learnerCountsPerCourse);
 Router.get('/list', listCourseAssignment);

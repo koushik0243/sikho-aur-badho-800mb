@@ -9,11 +9,11 @@ const RESULT_RGB = new Map(Object.values(QUIZ_RESULT).map(v => [v.label, v.rgb])
 const LEVEL = { beginner: 'Beginner', intermediate: 'Intermediate', expert: 'Expert' };
 
 /**
- * Downloads the learner's My Progress report (the same data as the page) as an A4 PDF.
+ * Builds the learner's My Progress report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /my-report/progress
  * @param {{ course: string }} opts
  */
-export async function generateMyProgressPDF(report, { course }) {
+export async function generateMyProgressPDF(report, { course, output } = {}) {
   const name = report.me?.name || 'Me';
   const pdf = await createReportPdf({
     title: 'My Progress',
@@ -74,5 +74,5 @@ export async function generateMyProgressPDF(report, { course }) {
   pdf.section('How your progress is worked out', 24);
   pdf.note(RULES_TEXT.map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`my-progress_${todayYMD()}.pdf`);
+  return pdf.save(`my-progress_${todayYMD()}.pdf`, output);
 }

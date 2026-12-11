@@ -11,11 +11,11 @@ const pr = v => percentText(v).replace('—', '-');
 const VERDICT_RGB = new Map(Object.values(VERDICT).map(v => [v.label, v.rgb]));
 
 /**
- * Downloads the learner's Achievements report (the same data as the page) as an A4 PDF.
+ * Builds the learner's Achievements report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /my-report/achievements
  * @param {{ course: string }} opts
  */
-export async function generateMyAchievementsPDF(report, { course }) {
+export async function generateMyAchievementsPDF(report, { course, output } = {}) {
   const pdf = await createReportPdf({
     title: 'My Achievements',
     subtitle: `${report.me?.name || 'Me'}   |   ${course}`,
@@ -87,5 +87,5 @@ export async function generateMyAchievementsPDF(report, { course }) {
   pdf.section('How achievements are worked out', 24);
   pdf.note(rulesText(report.rules, report.grades).map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`my-achievements_${todayYMD()}.pdf`);
+  return pdf.save(`my-achievements_${todayYMD()}.pdf`, output);
 }

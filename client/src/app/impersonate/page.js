@@ -16,7 +16,7 @@ const ROLES = {
  *   /impersonate?orgId=…  (Organizations)              → that organization's store owner
  *   /impersonate?userId=… (Organization User Assignment) → that learner
  * Gets the login using the super admin's own, keeps it for THIS tab only
- * (public/tab-session.js), then opens that portal's dashboard.
+ * (src/lib/tabSession.js), then opens that portal's dashboard.
  */
 // Starts this tab's login and resolves to the dashboard to open, or null if
 // cancelled first. Kept outside the component (no try/catch around throws):

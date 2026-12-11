@@ -48,6 +48,7 @@ export const createOrganization = async (data = {}) => {
             org_state: data.org_state || null,
             org_country: data.org_country || null,
             org_zipcode: data.org_zipcode || null,
+            org_gst_no: data.org_gst_no ? String(data.org_gst_no).trim().toUpperCase() : null,
             org_website: data.org_website || null,
             hr_manager_email: data.hr_manager_email || null,
             hr_manager_no: data.hr_manager_no || null,
@@ -80,7 +81,7 @@ export const updateOrganization = async (updateId, data) => {
     try {
         const fields = [
             'ownerId', 'org_name', 'org_desc', 'org_logo', 'org_email', 'org_phone',
-            'org_address1', 'org_address2', 'org_city', 'org_state', 'org_country', 'org_zipcode',
+            'org_address1', 'org_address2', 'org_city', 'org_state', 'org_country', 'org_zipcode', 'org_gst_no',
             'org_website', 'hr_manager_email', 'hr_manager_no',
             'industry', 'industryTypeIds', 'course_ids', 'emp_count',
             'email_digest', 'credit_alert', 'zoom_reminder', 'cert_issue_alert',

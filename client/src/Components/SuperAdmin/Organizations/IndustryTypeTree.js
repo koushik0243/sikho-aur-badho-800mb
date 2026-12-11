@@ -45,7 +45,7 @@ function TreeNode({ node, selectedIds, onToggle, expanded, onExpand }) {
             aria-label={isOpen ? 'Collapse' : 'Expand'}
             onClick={() => onExpand(tid)}
           >
-            ▶
+            {'\u25B6\uFE0E'}
           </button>
         ) : (
           <span className={s.treeArrowGap} />

@@ -276,7 +276,7 @@ export default function EditOrganization() {
             <div className={s.sectionHeaderLeft}>{OwnerIcon} Owner Account</div>
           </div>
           <div className={s.sectionBody}>
-            <p style={{ fontSize: 12, color: '#6b7280', margin: 0 }}>
+            <p style={{ fontSize: 12, color: '#6b7280', margin: '0 0 14px' }}>
               Email and password are optional — leave blank to keep existing values unchanged. WhatsApp No is required.
             </p>
             <div className={s.formRow}>

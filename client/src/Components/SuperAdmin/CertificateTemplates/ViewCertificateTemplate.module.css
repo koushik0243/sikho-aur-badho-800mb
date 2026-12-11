@@ -174,3 +174,11 @@
     padding: 18px 16px;
   }
 }
+
+/* Template preview: the iframe is sized/scaled inline by useScaledIframePreview */
+.previewPane {
+  width: 100%; margin-top: 12px; box-sizing: border-box;
+  display: flex; justify-content: center;
+  border: 1px solid #e5e7eb; border-radius: 8px; background: #f3f4f6;
+}
+.previewPaneFrame { display: block; flex-shrink: 0; border: 0; background: #fff; }

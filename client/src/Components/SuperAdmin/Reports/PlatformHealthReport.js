@@ -1,10 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
 import SuperAdminShell from '../SuperAdminShell';
 import ColumnChart from './ColumnChart';
-import { DownloadIcon, useWidth, useReport, PeriodFields, ReportTable } from './ReportParts';
+import { useWidth, useReport, PeriodFields, ReportTable } from './ReportParts';
+import { PdfActions } from './ReportPdf';
 import { money, monthLabel, dayLabel, dateLabel, ymdLabel, periodText } from './reportFormat';
 import { percentText } from './traineeData';
 import { COURSE_RANKINGS, ORG_RANKINGS, ranked, changeText } from './platformHealthData';
@@ -35,7 +35,6 @@ const Stat = ({ label, value }) => (
 );
 
 export default function PlatformHealthReport() {
-  const [exporting, setExporting] = useState(false);
   const [courseRank, setCourseRank] = useState('enrollments');
   const [orgRank, setOrgRank] = useState('revenue');
   const [showDauTable, setShowDauTable] = useState(false);
@@ -48,17 +47,10 @@ export default function PlatformHealthReport() {
   const courses = report ? ranked(report.courseRanking, courseRank, 'title') : [];
   const orgs = report ? ranked(report.orgRanking, orgRank, 'name') : [];
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generatePlatformHealthPDF } = await import('../../../lib/generatePlatformHealthPDF');
-      await generatePlatformHealthPDF(report, { periodText: periodDesc, courseRank, orgRank });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generatePlatformHealthPDF } = await import('../../../lib/generatePlatformHealthPDF');
+    return generatePlatformHealthPDF(report, { periodText: periodDesc, courseRank, orgRank, output });
   }
 
   const dau = report?.dau, rev = report?.revenue, cert = report?.certificates;
@@ -76,9 +68,7 @@ export default function PlatformHealthReport() {
             <h1 className={s.title}>Platform Health</h1>
             <p className={s.subtitle}>As of {ymdLabel(report?.today || range.to || '') || 'today'} · rankings and certificates for {periodDesc}</p>
           </div>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="Platform Health" build={buildPdf} disabled={!report || loading} />
         </header>
 
         <div className={s.filters} role="group" aria-label="Report filters">

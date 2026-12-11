@@ -219,3 +219,7 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Learner course validity under the progress bar ("Valid till …" / "Expires in N days") */
+.accessLine.accessLine { margin: 8px 0 0; color: #4a6060; font-weight: 600; font-size: 13px !important; line-height: 1.4; }
+.accessSoon.accessSoon { color: #b45309; }

@@ -1,10 +1,10 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
-import { DownloadIcon, useReport, PeriodFields, ReportTable, ShareCell } from './ReportParts';
+import { useReport, PeriodFields, ReportTable, ShareCell } from './ReportParts';
+import { PdfActions } from './ReportPdf';
 import { dateLabel, periodText } from './reportFormat';
 import { percentText } from './traineeData';
 import { SEVERITY, ISSUE_SEVERITIES, FLAG_KIND, rulesText } from './chapterQualityData';
@@ -35,7 +35,6 @@ const QuestionCell = ({ q }) => (
 export default function ChapterQualityReport() {
   const [courseId, setCourseId] = useState('');
   const [courses, setCourses] = useState([]);
-  const [exporting, setExporting] = useState(false);
   const [showAllChapters, setShowAllChapters] = useState(false);
   const [issueFilter, setIssueFilter] = useState('all');
   const state = useReport('chapter-quality', { courseId }, 'all');
@@ -50,17 +49,10 @@ export default function ChapterQualityReport() {
   const periodDesc = periodText(range.from, range.to);
   const oneCourse = Boolean(courseId);
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateChapterQualityPDF } = await import('../../../lib/generateChapterQualityPDF');
-      await generateChapterQualityPDF(report, { periodText: periodDesc, course: courseName, oneCourse });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateChapterQualityPDF } = await import('../../../lib/generateChapterQualityPDF');
+    return generateChapterQualityPDF(report, { periodText: periodDesc, course: courseName, oneCourse, output });
   }
 
   const sm = report?.summary;
@@ -93,9 +85,7 @@ export default function ChapterQualityReport() {
             <h1 className={s.title}>Chapter Quality Alert</h1>
             <p className={s.subtitle}>Quizzes taken {periodDesc} · {courseName}</p>
           </div>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="Chapter Quality Alert" build={buildPdf} disabled={!report || loading} />
         </header>
 
         <div className={s.filters} role="group" aria-label="Report filters">

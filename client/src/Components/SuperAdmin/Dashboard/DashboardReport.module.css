@@ -1,0 +1,135 @@
+/* Super admin dashboard → Business Report. globals.css forces every element to 15px, so
+   other sizes use doubled classes with !important. */
+
+.wrap { display: flex; flex-direction: column; gap: 14px; }
+.head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.title.title { margin: 0; font-size: 18px !important; font-weight: 800; color: #111827; letter-spacing: -0.2px; }
+.sub.sub { margin: 0; font-size: 13px !important; color: #6b7280; }
+
+/* ── KPI tiles ── */
+.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 16px 16px 14px;
+  border: 1px solid #eef0f3;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.05);
+  overflow: hidden;
+}
+.tile::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--tone); }
+.tileIcon {
+  display: grid; place-items: center;
+  width: 34px; height: 34px; margin-bottom: 8px;
+  border-radius: 10px; background: var(--tone-soft); color: var(--tone);
+}
+.tileIcon svg { width: 18px; height: 18px; }
+.tileLabel.tileLabel { font-size: 11px !important; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: #6b7280; }
+.tileValue.tileValue { font-size: 24px !important; font-weight: 800; color: #111827; letter-spacing: -0.6px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tileSub.tileSub { font-size: 12px !important; color: #6b7280; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; }
+.tone_indigo { --tone: #4f46e5; --tone-soft: #eef2ff; }
+.tone_amber  { --tone: #d97706; --tone-soft: #fef3c7; }
+.tone_blue   { --tone: #2563eb; --tone-soft: #dbeafe; }
+.tone_green  { --tone: #059669; --tone-soft: #d1fae5; }
+.tone_slate  { --tone: #475569; --tone-soft: #f1f5f9; }
+.tone_red    { --tone: #dc2626; --tone-soft: #fee2e2; }
+.skel { display: inline-block; width: 70px; height: 22px; border-radius: 6px; background: linear-gradient(90deg, #f1f5f9, #e2e8f0, #f1f5f9); }
+
+/* ── Panels ── */
+.grid { --panel-h: 300px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.spanAll { grid-column: 1 / -1; }
+
+/* Fixed-height panels (Learners Who Completed, Cancelled Orders, Unassigned Learners,
+   Audit Log): all the same height; the title stays put and the content scrolls. */
+.fixed { display: flex; flex-direction: column; height: var(--panel-h); }
+.fixed .panelHead { flex: 0 0 auto; }
+.panelBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+.panelBody:focus-visible { outline: 2px solid #0b7b7b; outline-offset: -2px; }
+.panelBody::-webkit-scrollbar { width: 8px; }
+.panelBody::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; border: 2px solid #fff; }
+/* Inside a scrolling panel the table scrolls with it and keeps its column titles visible. */
+.panelBody .tableWrap { overflow: visible; padding-top: 0; }
+.panelBody .table thead th { position: sticky; top: 0; z-index: 1; background: #fff; }
+.panel {
+  min-width: 0;
+  border: 1px solid #eef0f3;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.05);
+  overflow: hidden;
+}
+.panelHead {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 14px 18px 12px; border-bottom: 1px solid #f1f3f5;
+}
+.panelTitle.panelTitle { margin: 0; font-size: 15px !important; font-weight: 700; color: #111827; }
+.panelMeta.panelMeta { margin: 2px 0 0; font-size: 12.5px !important; color: #6b7280; }
+.viewAll.viewAll {
+  flex: 0 0 auto; padding: 5px 10px; border-radius: 8px;
+  color: #0b6767; font-size: 13px !important; font-weight: 700; text-decoration: none; white-space: nowrap;
+}
+.viewAll.viewAll:hover { background: #eef8f7; }
+.viewAll.viewAll:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+.empty.empty { margin: 0; padding: 22px 18px; color: #6b7280; font-size: 13.5px !important; line-height: 1.5; }
+
+.miniStats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 14px 18px 4px; }
+.miniStat { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: #f8fafc; }
+.miniValue.miniValue { font-size: 18px !important; font-weight: 800; color: #111827; font-variant-numeric: tabular-nums; }
+.miniLabel.miniLabel { font-size: 11.5px !important; color: #64748b; line-height: 1.3; }
+.mini_warn { background: #fffbeb; }
+.mini_warn .miniValue { color: #b45309; }
+.mini_bad { background: #fef2f2; }
+.mini_bad .miniValue { color: #b91c1c; }
+
+.tableWrap { overflow-x: auto; padding: 4px 6px 8px; }
+.table { width: 100%; border-collapse: collapse; }
+.table th {
+  padding: 10px 12px; text-align: left; white-space: nowrap;
+  font-size: 11.5px !important; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: #6b7280;
+  border-bottom: 1px solid #f1f3f5;
+}
+.table td { padding: 10px 12px; font-size: 13.5px !important; color: #1f2937; border-bottom: 1px solid #f5f6f8; vertical-align: middle; }
+.table tbody tr:last-child td { border-bottom: none; }
+.num { text-align: right !important; font-variant-numeric: tabular-nums; }
+.nowrap { white-space: nowrap; }
+.who.who { display: block; font-weight: 600; color: #111827; font-size: 13.5px !important; }
+.whoType.whoType { display: block; color: #6b7280; font-size: 12px !important; }
+.pill.pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px !important; font-weight: 700; white-space: nowrap; }
+.pillOk { background: #dcfce7; color: #15803d; }
+.pillWarn { background: #fef3c7; color: #b45309; }
+.pillBad { background: #fee2e2; color: #b91c1c; }
+
+.list { list-style: none; margin: 0; padding: 4px 0; }
+.listRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px; }
+.listRow + .listRow { border-top: 1px solid #f5f6f8; }
+.listMain { display: flex; flex-direction: column; min-width: 0; }
+.listTitle.listTitle { font-weight: 600; color: #111827; font-size: 13.5px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listSub.listSub { color: #6b7280; font-size: 12.5px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listSide.listSide { flex: 0 0 auto; color: #6b7280; font-size: 12.5px !important; white-space: nowrap; }
+.listRight { display: flex; flex-direction: column; align-items: flex-end; }
+.amount.amount { font-weight: 700; color: #111827; font-size: 13.5px !important; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1400px) {
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  /* One column: no row to line up with, so short panels shrink to their content (still scroll past --panel-h). */
+  .fixed { height: auto; max-height: var(--panel-h); }
+  .miniStats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .miniStats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

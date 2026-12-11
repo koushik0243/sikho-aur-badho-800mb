@@ -1,23 +1,22 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, PeriodFields, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { LearnerName, useReport, PeriodFields, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { dateLabel, periodText } from '../../SuperAdmin/Reports/reportFormat';
 import { percentText } from '../../SuperAdmin/Reports/traineeData';
 import { GRADE_STYLE, LEVEL, duration, gradeScaleText, rulesText } from './testResultsData';
-import { PagedTable, useTablePages, fetchFullReport } from './PagedTable';
+import { PagedTable, useTablePages, fetchFullReport, learnerHref } from './PagedTable';
 import s from '../../SuperAdmin/Reports/Report.module.css';
 
 const Grade = ({ grade }) => (grade ? <span className={`${s.gradePill} ${s[GRADE_STYLE[grade].cls]}`} aria-label={`Grade ${grade}`}>{grade}</span> : '—');
 const Result = ({ passed }) => <Badge tone={passed ? 'ok' : 'critical'} label={passed ? 'Pass' : 'Fail'} />;
-const Person = ({ r }) => <><span className={s.nameCell}>{r.name}</span>{r.email && <span className={s.subText}>{r.email}</span>}</>;
+const Person = ({ r }) => <><LearnerName name={r.name} href={learnerHref(r.learnerId)} />{r.email && <span className={s.subText}>{r.email}</span>}</>;
 const ChapterCell = ({ c }) => (c ? <>{c.chapter} <strong>{c.score}%</strong><span className={s.subText}>{c.course}</span></> : '—');
 
 export default function TestResultsReport() {
   const [learnerId, setLearnerId] = useState('');
   const [courseId, setCourseId] = useState('');
-  const [exporting, setExporting] = useState(false);
   const { pageParams, setPage, resetPages } = useTablePages();
   const state = useReport('test-results', { learnerId, courseId, ...pageParams }, 'all', 'org-report');
   const { range, customInvalid, report, loading, error, startLoading } = state;
@@ -33,19 +32,12 @@ export default function TestResultsReport() {
   const employeeName = learnerId ? (report?.options.employees.find(e => e.id === learnerId)?.name || 'Selected employee') : 'All employees';
   const courseName = courseId ? (report?.options.courses.find(c => c.id === courseId)?.title || 'Selected course') : 'All courses';
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateTestResultsPDF } = await import('../../../lib/generateTestResultsPDF');
-      // The page holds one page of each table; the PDF lists every row.
-      const full = await fetchFullReport('test-results', { from: range.from, to: range.to, learnerId, courseId });
-      await generateTestResultsPDF(full, { periodText: periodDesc, employee: employeeName, course: courseName });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateTestResultsPDF } = await import('../../../lib/generateTestResultsPDF');
+    // The page holds one page of each table; the PDF lists every row.
+    const full = await fetchFullReport('test-results', { from: range.from, to: range.to, learnerId, courseId });
+    return generateTestResultsPDF(full, { periodText: periodDesc, employee: employeeName, course: courseName, output });
   }
 
   const t = report?.totals;
@@ -60,9 +52,7 @@ export default function TestResultsReport() {
           <h1 className={s.title}>Test Results</h1>
           <p className={s.subtitle}>Taken {periodDesc} · {employeeName} · {courseName}</p>
         </div>
-        <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-          <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </button>
+        <PdfActions title="Test Results" build={buildPdf} disabled={!report || loading} />
       </header>
 
       <div className={s.filters} role="group" aria-label="Report filters">

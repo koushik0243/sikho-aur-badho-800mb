@@ -4,11 +4,11 @@ import { createReportPdf } from './reportPdf';
 const rs = v => money(v, 'Rs.');
 
 /**
- * Downloads the Revenue report (revenue, AOV, course-wise revenue) as an A4 PDF.
+ * Builds the Revenue report (revenue, AOV, course-wise revenue) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /report/revenue
  * @param {{ periodText: string, view: 'monthly'|'daily' }} opts the period text and the view shown on the page
  */
-export async function generateRevenuePDF(report, { periodText, view = 'monthly' }) {
+export async function generateRevenuePDF(report, { periodText, view = 'monthly', output } = {}) {
   const daily = view === 'daily' && report.daily;
   const mode = daily ? 'Daily' : 'Monthly';
   const points = revenueSeries(report, daily ? 'daily' : 'monthly');
@@ -63,5 +63,5 @@ export async function generateRevenuePDF(report, { periodText, view = 'monthly' 
   );
   pdf.note('Organizations buy credits, not courses - each credit assigns one course to one learner. An organization\'s revenue is shared across the courses it used credits on in the period; revenue from organizations that have not used credits yet is "Not yet used on a course".');
 
-  pdf.save(`revenue-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}_${daily ? 'daily' : 'monthly'}.pdf`);
+  return pdf.save(`revenue-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}_${daily ? 'daily' : 'monthly'}.pdf`, output);
 }

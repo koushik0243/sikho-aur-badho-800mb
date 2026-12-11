@@ -6,6 +6,7 @@ import { getTestPerformanceReport as getTestPerformanceReportUncached } from './
 import { getChapterQualityReport as getChapterQualityReportUncached } from './chapter_quality_report.service.js';
 import { getTopOrganizationsReport as getTopOrganizationsReportUncached } from './top_organizations_report.service.js';
 import { getPlatformHealthReport as getPlatformHealthReportUncached } from './platform_health_report.service.js';
+import { getTraineeDetailReport as getTraineeDetailReportUncached } from './trainee_detail_report.service.js';
 import mongoose from 'mongoose';
 import { cachedReport } from '../_helpers/reportCache.js';
 
@@ -17,6 +18,7 @@ const getTestPerformanceReport = cachedReport('sa:getTestPerformanceReport', 60 
 const getChapterQualityReport = cachedReport('sa:getChapterQualityReport', 60 * 1000, getChapterQualityReportUncached);
 const getTopOrganizationsReport = cachedReport('sa:getTopOrganizationsReport', 60 * 1000, getTopOrganizationsReportUncached);
 const getPlatformHealthReport = cachedReport('sa:getPlatformHealthReport', 60 * 1000, getPlatformHealthReportUncached);
+const getTraineeDetailReport = cachedReport('sa:getTraineeDetailReport', 30 * 1000, getTraineeDetailReportUncached);
 
 // Super admin reports (mounted behind protect + requireSuperAdmin in app.js).
 const Router = express.Router();
@@ -84,8 +86,21 @@ const topOrganizationsReport = orgCourseReport(getTopOrganizationsReport);
 // GET /report/platform-health — DAU, MTD / YTD revenue, certificates, course + organization ranking
 const platformHealthReport = orgCourseReport(getPlatformHealthReport);
 
+// GET /report/trainees/:learnerId — one learner: profile, every enrolled course, chapters, quiz results
+const OBJECT_ID = /^[a-f\d]{24}$/i;
+const traineeDetailReport = async (req, res, next) => {
+  try {
+    const { learnerId } = req.params;
+    if (!OBJECT_ID.test(learnerId)) return badRequest(res, 'Invalid learner.');
+    const data = await getTraineeDetailReport({ learnerId });
+    if (!data) return res.status(404).json({ status: 404, message: 'Learner not found.' });
+    res.status(200).json({ status: 200, message: 'Successfully fetched.', data });
+  } catch (error) { next(error); }
+};
+
 Router.get('/revenue', revenueReport);
 Router.get('/trainees', traineeReport);
+Router.get('/trainees/:learnerId', traineeDetailReport);
 Router.get('/test-performance', testPerformanceReport);
 Router.get('/chapter-quality', chapterQualityReport);
 Router.get('/top-organizations', topOrganizationsReport);

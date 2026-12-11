@@ -15,6 +15,11 @@ export const MAX_LESSON_VIDEO_BYTES = 800 * 1024 * 1024;
 export const MAX_LESSON_VIDEO_LABEL = '800 MB';
 export const COMPRESSED_LESSON_VIDEO_LABEL = '24 MB';
 export const LESSON_VIDEO_LIMIT = Object.freeze({ maxBytes: MAX_LESSON_VIDEO_BYTES, maxLabel: MAX_LESSON_VIDEO_LABEL });
+/** The course intro video (one per course) has the same 800 MB = 838,860,800-byte cap.
+    Must match MAX_INTRO_VIDEO_BYTES in server/courses/course.controller.js. */
+export const MAX_INTRO_VIDEO_BYTES = 800 * 1024 * 1024;
+export const MAX_INTRO_VIDEO_LABEL = '800 MB';
+export const INTRO_VIDEO_LIMIT = Object.freeze({ maxBytes: MAX_INTRO_VIDEO_BYTES, maxLabel: MAX_INTRO_VIDEO_LABEL });
 /** For <input type="file" accept>. By extension: browsers report no type for some .mkv/.avi. */
 export const VIDEO_ACCEPT = VIDEO_EXTENSIONS.join(',');
 /** "MP4, WebM, MOV, AVI, and MKV formats" — the note under every video picker. The size

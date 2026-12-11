@@ -7,7 +7,7 @@ import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js
 const Router = express.Router();
 const MAX_BULK_DELETE = 1000; // one course's Generated QA never comes close
 
-// POST /permanent-bulk { ids: [...] } — Generated QA: delete the ticked questions for good.
+// POST /permanent-bulk { ids: [...] } — Generated QA / Selected Questions: delete the ticked questions for good.
 const permanentDeleteAptitudeQuestions = async (req, res, next) => {
     try {
         const ids = req.body?.ids;

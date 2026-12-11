@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
@@ -9,8 +9,14 @@ import sPage from './AddOrgCourseAssignment.module.css';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { FormCard, OrgField, OrgName, SectionHead, TableMessage } from './CourseLearnersTable';
 import OrderCourseItems from '../../OrderCourseItems/OrderCourseItems';
-import { lineTotal } from '../../StoreOwner/Cart/cartFormat';
+import { formatPrice } from '../../StoreOwner/Cart/cartFormat';
 import { readPurchaseDraft, clearPurchaseDraft } from './purchaseDraft';
+import { gstLineLabel } from '../../../lib/gstLines';
+import { gstStateCode } from '../../../lib/invoiceWords';
+import {
+  EMPTY_BILLING, billingFromOrg, billingErrors, previewOrder, PROMO_CODE_RE,
+} from '../../../lib/orderBilling';
+import { BillingFields, DiscountFields } from './OrderBillingFields';
 import p from './OrgCoursePayment.module.css';
 
 // Page styles + the shared super admin look.
@@ -22,6 +28,7 @@ const PAYMENT_MODES = [
   { value: 'offline', label: 'Offline' },
 ];
 const MAX_DETAILS = 2000;
+const NO_DISCOUNT = { type: 'none', value: '', promoCode: '' };
 
 const BackIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -33,9 +40,13 @@ const BackIcon = () => (
 const noSubscribe = () => () => {};
 const draftSnapshot = () => JSON.stringify(readPurchaseDraft());
 
-// Payment step of Add / Edit Organization Course: shows what is being bought, takes the
-// payment mode and details (both required), then places the order — the courses are added
-// to the organization with their learners, and the order + invoice are created.
+const stateWithCode = (state, code) => [state, code && `(${code})`].filter(Boolean).join(' ');
+
+// Payment step of Add / Edit Organization Course: what is being bought (courses and their
+// learners), who it is billed to (GSTIN, contact, address, PO no.), any discount / promo code,
+// the GST that applies (by the billing state), and how it was paid. Submitting places the
+// order — the courses are added to the organization with their learners, and the order and
+// invoice are created with these details (server: orders/order.course_purchase.js).
 export default function OrgCoursePayment() {
   const router = useRouter();
   const draftJson = useSyncExternalStore(noSubscribe, draftSnapshot, () => null);
@@ -43,24 +54,70 @@ export default function OrgCoursePayment() {
 
   const [mode, setMode]           = useState('');
   const [details, setDetails]     = useState('');
+  const [billing, setBilling]     = useState(EMPTY_BILLING);
+  const [billingLoaded, setBillingLoaded] = useState(false);
+  const [saveToOrg, setSaveToOrg] = useState(true);
+  const [discount, setDiscount]   = useState(NO_DISCOUNT);
+  const [benefits, setBenefits]   = useState(''); // anything given besides the discount
   const [errors, setErrors]       = useState({});
+  const [showBillingErrors, setShowBillingErrors] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // GST rates and the company's state from Setting (null while loading).
+  const [gstRates, setGstRates]   = useState(null);
+  const [gstFailed, setGstFailed] = useState(false);
 
-  // Summary in the shape OrderCourseItems shows (the server prices the real order).
-  const summary = useMemo(() => {
-    if (!draft) return null;
-    const items = draft.items.map(i => ({
-      courseId: i.courseId, title: i.title, unit_price: i.unitPrice, learners: i.learners,
-      line_total: lineTotal(i.unitPrice, i.learners),
-    }));
-    const total = Math.round(items.reduce((sum, i) => sum + i.line_total, 0) * 100) / 100;
-    return { items, credit_amount: total, learners: items.reduce((n, i) => n + i.learners, 0) };
-  }, [draft]);
+  const draftOrgId = draft?.orgId || '';
+  useEffect(() => {
+    if (!draftOrgId) return undefined;
+    let cancelled = false;
+    apiServiceHandler('GET', `setting/gst?orgId=${encodeURIComponent(draftOrgId)}`)
+      .then(res => {
+        const cgst = Number(res?.data?.cgst_percent);
+        const sgst = Number(res?.data?.sgst_percent);
+        const igst = Number(res?.data?.igst_percent ?? cgst + sgst);
+        const applies = res?.data?.applies || {};
+        if (cancelled) return;
+        if ([cgst, sgst, igst].every(n => Number.isFinite(n) && n >= 0)) {
+          setGstRates({ cgst, sgst, igst, companyState: applies.company_state || '', companyStateCode: applies.company_state_code || '' });
+        } else setGstFailed(true);
+      })
+      .catch(() => { if (!cancelled) setGstFailed(true); });
+    // The organization's saved details start the billing form.
+    apiServiceHandler('GET', `organization/edit/${encodeURIComponent(draftOrgId)}`)
+      .then(res => { if (!cancelled && res?.data) setBilling(billingFromOrg(res.data)); })
+      .catch(() => { if (!cancelled) toast.warning("Could not load the organization's details. Please enter the billing details."); })
+      .finally(() => { if (!cancelled) setBillingLoaded(true); });
+    return () => { cancelled = true; };
+  }, [draftOrgId]);
+
+  const billErrs = useMemo(() => billingErrors(billing), [billing]);
+  const promo = discount.promoCode.trim().toUpperCase();
+  const promoError = promo && !PROMO_CODE_RE.test(promo) ? 'Letters, numbers, - and _ only (up to 30).' : '';
+  // What the order will cost, as the server will price it (lib/orderBilling.js previewOrder):
+  // courses × learners, less the discount, plus GST by the billing state (place of supply).
+  const summary = useMemo(() => (draft ? previewOrder({
+    lines: draft.items.map(i => ({ courseId: i.courseId, title: i.title, unitPrice: i.unitPrice, learners: i.learners })),
+    gstRates, billingState: billing.state, discount, promoCode: promo,
+  }) : null), [draft, gstRates, billing.state, discount, promo]);
+  const courseAmount = summary?.courseAmount || 0;
+  const off = { amount: summary?.discount_amount || 0, error: summary?.discountError || '' };
+  const supplyType = summary?.supplyType || 'intra';
 
   const goBack = () => router.push(draft?.returnPath || LIST_PATH);
 
+  function setBillingField(key, value) {
+    setBilling(prev => ({ ...prev, [key]: value }));
+  }
+  function setDiscountField(key, value) {
+    setDiscount(prev => ({ ...prev, [key]: value }));
+    setErrors(prev => ({ ...prev, discount: undefined }));
+  }
+
   function validate() {
     const e = {};
+    if (Object.keys(billErrs).length) e.billing = true;
+    if (off.error) e.discount = off.error;
+    if (promoError) e.promo = promoError;
     if (!mode) e.mode = 'Please select a payment mode.';
     if (!details.trim()) e.details = 'Please enter the payment details.';
     else if (details.trim().length > MAX_DETAILS) e.details = `Payment details can be at most ${MAX_DETAILS} characters.`;
@@ -69,10 +126,16 @@ export default function OrgCoursePayment() {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (!draft || submitting) return;
+    if (!draft || submitting || !gstRates) return;
     const errs = validate();
     setErrors(errs);
-    if (Object.keys(errs).length) return;
+    setShowBillingErrors(true);
+    if (Object.keys(errs).length) {
+      const first = errs.billing ? `bill-${Object.keys(billErrs)[0]}` : errs.discount ? 'disc-value' : errs.promo ? 'disc-promo' : errs.mode ? 'payment-mode' : 'payment-details';
+      document.getElementById(first)?.focus();
+      toast.warning('Please check the highlighted fields.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -81,6 +144,10 @@ export default function OrgCoursePayment() {
         items: draft.items.map(i => ({ courseId: i.courseId, learners: i.learners })),
         paymentMode: mode,
         paymentDetails: details.trim(),
+        billing: { ...billing, gst_no: billing.gst_no.replace(/\s/g, '').toUpperCase() },
+        discount: { type: discount.type, value: Number(discount.value) || 0, promoCode: promo },
+        saveToOrganization: saveToOrg,
+        benefitsNote: benefits.trim(),
       });
     } catch (err) {
       toast.warning(err?.message || 'Could not assign the courses. Please try again.');
@@ -100,19 +167,26 @@ export default function OrgCoursePayment() {
     router.refresh();
   }
 
+  const shownBillErrs = showBillingErrors ? billErrs : {};
+  const gstin = billing.gst_no.replace(/\s/g, '').toUpperCase();
+  const billCode = gstStateCode(billing.state);
+  const companyCode = gstRates?.companyStateCode || gstStateCode(gstRates?.companyState);
+
   return (
     <SuperAdminShell activeSection="assign-course">
       <button className={s.backBtn} onClick={goBack} disabled={submitting}>
         <BackIcon /> Back
       </button>
-      <h1 className={s.pageTitle}>Payment</h1>
-      <p className={s.pageSubtitle}>Record how the organization paid, then assign the courses</p>
+      <h1 className={s.pageTitle}>Payment &amp; Billing</h1>
+      <p className={s.pageSubtitle}>Who the order is billed to, any discount, and how the organization paid. Then assign the courses.</p>
 
       {draftJson === null ? (
-        <FormCard><TableMessage>Loading…</TableMessage></FormCard>
+        <FormCard><div className={p.emptyBody}><TableMessage>Loading…</TableMessage></div></FormCard>
       ) : !draft ? (
         <FormCard>
-          <TableMessage>Nothing to pay for. Select the courses on Add Organization Course first.</TableMessage>
+          <div className={p.emptyBody}>
+            <TableMessage>Nothing to pay for. Select the courses on Add Organization Course first.</TableMessage>
+          </div>
           <div className={p.emptyActions}>
             <button type="button" className={s.btnPublish} onClick={() => router.push(`${LIST_PATH}/add`)}>
               Add Organization Course
@@ -126,12 +200,19 @@ export default function OrgCoursePayment() {
               <OrgName>{draft.orgName || '—'}</OrgName>
             </OrgField>
 
+            {/* 1. What is bought: courses × learners, discount, GST, total */}
             <SectionHead
               title="Order summary"
               meta={`${summary.items.length} course${summary.items.length !== 1 ? 's' : ''} · ${summary.learners} learner${summary.learners !== 1 ? 's' : ''}`}
+              hint="Number of learners per course comes from the previous step. Go Back to change it."
             />
             <div className={p.summary}>
               <OrderCourseItems order={summary} title="Courses to assign" />
+              {gstFailed && (
+                <p className={p.removeNote} role="alert">
+                  Could not load the GST rates. Please refresh the page before submitting.
+                </p>
+              )}
               {draft.removeIds?.length > 0 && (
                 <p className={p.removeNote}>
                   After payment, {draft.removeIds.length} unticked course{draft.removeIds.length !== 1 ? 's' : ''} will also be removed from the organization.
@@ -139,6 +220,60 @@ export default function OrgCoursePayment() {
               )}
             </div>
 
+            {/* 2. Billed to */}
+            <SectionHead title="Organization & billing details" meta={billingLoaded ? 'From the organization’s profile — edit for this order' : 'Loading…'} />
+            <div className={p.block}>
+              <BillingFields
+                value={billing}
+                onChange={setBillingField}
+                errors={shownBillErrs}
+                disabled={submitting || !billingLoaded}
+                saveToOrg={saveToOrg}
+                onSaveToOrgChange={setSaveToOrg}
+              />
+            </div>
+
+            {/* 3. Discount */}
+            <SectionHead title="Discount & promo code" />
+            <div className={p.block}>
+              <DiscountFields
+                value={discount}
+                onChange={setDiscountField}
+                errors={{ value: errors.discount, promoCode: errors.promo || promoError }}
+                disabled={submitting}
+                amountText={off.amount > 0 ? `${formatPrice(off.amount)} off the course amount of ${formatPrice(courseAmount)}.` : ''}
+              />
+              <div className={`${p.field} ${p.benefitsField}`}>
+                <label className={p.label} htmlFor="order-benefits">Other benefits</label>
+                <textarea id="order-benefits" className={p.textarea} rows={2} maxLength={500} disabled={submitting}
+                  placeholder="Optional: anything given besides the discount, e.g. 2 extra learners free"
+                  value={benefits} onChange={e => setBenefits(e.target.value)} />
+                <p className={p.hint}>Recorded on the order and its invoice.</p>
+              </div>
+            </div>
+
+            {/* 4. Tax */}
+            <SectionHead title="Tax details" />
+            <div className={p.block}>
+              <dl className={p.taxGrid}>
+                <div><dt>Place of supply</dt><dd>{billing.state ? stateWithCode(billing.state, billCode) : 'Enter the billing state'}</dd></div>
+                <div><dt>Your company’s state</dt><dd>{gstRates ? (stateWithCode(gstRates.companyState, companyCode) || 'Not set (Settings → Invoice Details)') : '…'}</dd></div>
+                <div>
+                  <dt>GST that applies</dt>
+                  <dd>{!gstRates ? '…' : supplyType === 'inter'
+                    ? `IGST ${gstRates.igst}% (other state)`
+                    : `CGST ${gstRates.cgst}% + SGST ${gstRates.sgst}% (same state)`}</dd>
+                </div>
+                <div><dt>Buyer</dt><dd>{gstin ? `GST registered · ${gstin}` : 'Unregistered (no GSTIN)'}</dd></div>
+                <div><dt>Taxable amount</dt><dd>{formatPrice(summary.taxable)}{off.amount > 0 ? ` (after ${formatPrice(off.amount)} discount)` : ''}</dd></div>
+                <div>
+                  <dt>Tax</dt>
+                  <dd>{summary.lines.length ? summary.lines.map(l => `${gstLineLabel(l)} ${formatPrice(l.amount)}`).join(' · ') : formatPrice(0)}</dd>
+                </div>
+              </dl>
+            </div>
+
+            {/* 5. Payment */}
             <SectionHead title="Payment" />
             <div className={p.fields}>
               <div className={p.field}>
@@ -176,8 +311,12 @@ export default function OrgCoursePayment() {
             </div>
 
             <div className={p.footer}>
+              <div className={p.payable}>
+                <span className={p.payableLabel}>Total payable</span>
+                <span className={p.payableValue}>{gstRates ? formatPrice(summary.credit_amount) : '…'}</span>
+              </div>
               <button type="button" className={s.btnCancel} onClick={goBack} disabled={submitting}>Back</button>
-              <button type="submit" className={s.btnPublish} disabled={submitting}>
+              <button type="submit" className={s.btnPublish} disabled={submitting || !gstRates}>
                 {submitting ? 'Assigning…' : 'Submit & Assign Courses'}
               </button>
             </div>

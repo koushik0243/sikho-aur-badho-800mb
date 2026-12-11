@@ -1,0 +1,42 @@
+/* Number tiles for super admin list pages (components/SuperAdmin/AdminKit/KpiRow.js). */
+.kpis {
+  display: grid;
+  /* As many tiles per row as fit (all of them on a wide screen), each at least 230px. */
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.kpi {
+  display: flex; align-items: flex-start; gap: 12px; min-width: 0;
+  padding: 16px 18px; background: #fff;
+  border: 1px solid #e6eded; border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 60, 60, 0.04);
+}
+.kpiIcon {
+  width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+  display: grid; place-items: center; background: #f4f9f9; color: #0b7b7b;
+}
+.kpiIcon svg { width: 18px; height: 18px; }
+.kpi_good .kpiIcon { background: #e7f7ee; color: #15803d; }
+.kpi_warn .kpiIcon { background: #fff4e0; color: #b45309; }
+.kpi_bad  .kpiIcon { background: #fdecec; color: #b91c1c; }
+.kpi_info .kpiIcon { background: #eaf1fe; color: #1d4ed8; }
+.kpiText { min-width: 0; }
+.kpiValue.kpiValue { color: #12302f; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; font-size: 26px !important; }
+.kpiLabel.kpiLabel { margin-top: 2px; color: #4d6464; font-weight: 600; font-size: 13px !important; }
+.kpiHint.kpiHint { color: #6b7d7d; font-size: 12.5px !important; }
+
+/* Rows of five or more tiles. */
+.kpisDense { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+
+/* Clickable tiles (filter toggles). */
+.kpiBtn {
+  width: 100%; margin: 0; font: inherit; text-align: left; cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+.kpiBtn:hover { border-color: #b9dcd9; box-shadow: 0 4px 14px -8px rgba(11, 123, 123, 0.45); }
+.kpiBtn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+.kpiActive.kpiActive { border-color: #0b7b7b; background: #f2fafa; box-shadow: inset 0 0 0 1px #0b7b7b; }
+
+
+@media (max-width: 600px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }

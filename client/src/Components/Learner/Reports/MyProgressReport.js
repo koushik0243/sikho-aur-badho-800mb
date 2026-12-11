@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, ReportTable, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { useReport, ReportTable, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { dateLabel } from '../../SuperAdmin/Reports/reportFormat';
 import { PHASE_SHORT, QUIZ_RESULT } from '../../StoreOwner/Reports/employeeProgressData';
 import { PhaseCell, StatusText } from '../../StoreOwner/Reports/ProgressCells';
@@ -15,22 +15,14 @@ const LEVEL = { beginner: 'Beginner', intermediate: 'Intermediate', expert: 'Exp
 
 export default function MyProgressReport() {
   const [courseId, setCourseId] = useState('');
-  const [exporting, setExporting] = useState(false);
   const state = useReport('progress', { courseId }, 'all', 'my-report');
   const { report, loading, error, startLoading } = state;
   const courseName = courseId ? (report?.options.courses.find(c => c.id === courseId)?.title || 'Selected course') : 'All my courses';
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateMyProgressPDF } = await import('../../../lib/generateMyProgressPDF');
-      await generateMyProgressPDF(report, { course: courseName });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateMyProgressPDF } = await import('../../../lib/generateMyProgressPDF');
+    return generateMyProgressPDF(report, { course: courseName, output });
   }
 
   const t = report?.totals;
@@ -45,9 +37,7 @@ export default function MyProgressReport() {
           <h1 className={s.title}>My Progress</h1>
           <p className={s.subtitle}>{report?.me?.name || 'Me'} · {courseName}</p>
         </div>
-        <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-          <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </button>
+        <PdfActions title="My Progress" build={buildPdf} disabled={!report || loading} />
       </header>
 
       <div className={s.filters} role="group" aria-label="Report filters">

@@ -18,6 +18,7 @@ export const PROTECTED_UPLOAD_PREFIXES = [
   '/lesson-images/',
   '/assignments/',
   '/courses/videos/',
+  '/courses/documents/', // intro video supporting PDFs (courses/course_intro_pdfs.js)
 ];
 
 // Lower-cased: on Windows (and other case-insensitive disks) /Lesson-Videos/ is the same folder.

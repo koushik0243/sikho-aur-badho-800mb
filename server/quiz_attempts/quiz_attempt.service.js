@@ -3,6 +3,8 @@ import QuizAttempt from './quiz_attempt.model.js';
 import QuizLock, { VideoLock } from './quiz_lock.model.js';
 import Topic from '../topics/topic.model.js';
 import { normalizeQuizSettings } from './quiz_settings.js';
+import { assertChapterLessonsWatched, assertCanAttemptQuiz } from './quiz_rules.js';
+import { assertPreviousChaptersComplete } from '../chapters/chapter_gate.js';
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -37,21 +39,18 @@ async function evaluateAnswer(questionText, userAnswer, maxScore) {
   }
 }
 
-const httpError = (status, message) => Object.assign(new Error(message), { status });
-
 export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answers, timeTakenSec = null }) => {
   const n = answers.length;
   if (n === 0) throw new Error('No answers submitted.');
 
-  // The quiz's own settings (course builder → Settings tab) decide the rules.
-  const topic = await Topic.findById(topicId).select('quizSettings').lean();
+  // The quiz's own settings (course builder → Settings tab) decide the pass mark and the
+  // attempts before a pass; quiz_rules.js adds: lessons watched first, and one extra
+  // attempt after passing (see there).
+  const topic = await Topic.findById(topicId).select('quizSettings chapterId courseId').lean();
   const settings = normalizeQuizSettings(topic?.quizSettings);
-  if (settings.attemptsAllowed > 0) {
-    const used = await QuizAttempt.countDocuments({ userId, topicId });
-    if (used >= settings.attemptsAllowed) {
-      throw httpError(403, `No attempts left — this quiz allows ${settings.attemptsAllowed} attempt${settings.attemptsAllowed === 1 ? '' : 's'}.`);
-    }
-  }
+  await assertPreviousChaptersComplete({ userId, topic });
+  await assertChapterLessonsWatched({ userId, topic });
+  await assertCanAttemptQuiz({ userId, topicId, settings });
 
   const base = Math.floor(100 / n);
   const remainder = 100 - base * n;

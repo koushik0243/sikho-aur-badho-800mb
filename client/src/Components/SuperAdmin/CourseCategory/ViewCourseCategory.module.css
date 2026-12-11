@@ -386,3 +386,6 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Status pill sizes to its text instead of stretching across the column (the field is a column flexbox) */
+.field > .badgeActive, .field > .badgeInactive { align-self: flex-start; }

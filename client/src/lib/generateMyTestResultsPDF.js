@@ -9,11 +9,11 @@ const time = v => (v === null || v === undefined ? '-' : duration(v));
 const RESULT_RGB = { Passed: [21, 128, 61], 'Not passed': [185, 28, 28] };
 
 /**
- * Downloads the learner's Test Results report (the same data as the page) as an A4 PDF.
+ * Builds the learner's Test Results report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /my-report/test-results
  * @param {{ periodText: string, course: string }} opts
  */
-export async function generateMyTestResultsPDF(report, { periodText, course }) {
+export async function generateMyTestResultsPDF(report, { periodText, course, output } = {}) {
   const pdf = await createReportPdf({
     title: 'My Test Results',
     subtitle: `${report.me?.name || 'Me'}   |   taken ${periodText}   |   ${course}`,
@@ -86,5 +86,5 @@ export async function generateMyTestResultsPDF(report, { periodText, course }) {
   pdf.section('How your results are worked out', 24);
   pdf.note(RULES_TEXT.map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`my-test-results_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`my-test-results_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

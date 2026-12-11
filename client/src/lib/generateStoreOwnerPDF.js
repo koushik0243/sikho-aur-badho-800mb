@@ -5,11 +5,11 @@ import { createReportPdf } from './reportPdf';
 const rs = v => money(v, 'Rs.');
 
 /**
- * Downloads the Store Owner report (the same data as the page) as an A4 PDF.
+ * Builds the Store Owner report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /report/store-owners
  * @param {{ periodText: string, rankBy: string }} opts registration period text + Top 10 ranking
  */
-export async function generateStoreOwnerPDF(report, { periodText, rankBy }) {
+export async function generateStoreOwnerPDF(report, { periodText, rankBy, output } = {}) {
   const rankLabel = RANKINGS.find(r => r.value === rankBy)?.label || 'Revenue';
   const pdf = await createReportPdf({
     title: 'Store Owner Report',
@@ -63,5 +63,5 @@ export async function generateStoreOwnerPDF(report, { periodText, rankBy }) {
     'No organizations registered in this period.',
   );
 
-  pdf.save(`store-owner-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`store-owner-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

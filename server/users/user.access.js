@@ -12,6 +12,15 @@ import { requester, SUPERADMIN, STORE_OWNER, LEARNER } from '../middleware/accou
 // Fields only a super admin may set on someone's account.
 const PRIVILEGED_FIELDS = ['user_type', 'user_role', 'orgId', 'orgRole', 'deletedAt', 'createdBy', 'managerId'];
 
+// Sign-in and security fields a learner may not change on their own account through the
+// general update: email and phone only through the checked flow (account_identity.js:
+// password re-check, code to the new email), the password only through change-password,
+// and never their own status / verification / reset codes.
+const SELF_LOCKED_FIELDS = [
+  'email', 'phone', 'password', 'status', 'isVerified',
+  'otp', 'otpExpires', 'resetPasswordToken', 'resetPasswordExpires',
+];
+
 const forbidden = res => res.status(403).json({ status: 403, message: 'Your account does not have access to this user.' });
 
 async function targetUser(id) {
@@ -56,6 +65,7 @@ export const canUpdateUser = run(async (req, res, next) => {
   const isSelf = me._id === String(req.params.id);
   if (!isSelf && !isOwnLearner(me, await targetUser(req.params.id))) return forbidden(res);
   for (const field of PRIVILEGED_FIELDS) delete req.body?.[field];
+  if (isSelf && me.user_type === LEARNER) for (const field of SELF_LOCKED_FIELDS) delete req.body?.[field];
   return next();
 });
 

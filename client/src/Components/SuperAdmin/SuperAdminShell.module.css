@@ -1,5 +1,5 @@
 
-﻿/* ─── Checkbox override (white bg, black border) ───────────────── */
+/* ─── Checkbox override (white bg, black border) ───────────────── */
 :global(.shell) input[type='checkbox'],
 .shell input[type='checkbox'] {
   appearance: none;
@@ -350,6 +350,20 @@
   font-weight: 600;
 }
 
+/* With a page crumb ("Super Admin / Course Builder / My Course"): the section links back
+   to its list, and a long last crumb is cut with "…" so the top bar never overflows. */
+.breadcrumbLink { color: inherit; text-decoration: none; }
+.breadcrumbLink:hover { color: #0b6767; text-decoration: underline; }
+.breadcrumbLink:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; border-radius: 3px; }
+.breadcrumb .breadcrumbCurrent {
+  display: inline-block;
+  max-width: 36vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 
 
 .topbarActions {
@@ -667,7 +681,7 @@
 
 .userMenuLogout:hover { background: #fff1f1; color: #dc2626; }
 
-/* "Edit Profile": same row as Logout, neutral (teal) hover instead of red. */
+/* "Setting": same row as Logout, neutral (teal) hover instead of red. */
 .userMenuItem {
   display: flex;
   align-items: center;
@@ -775,13 +789,17 @@
 
   .sidebar {
     transform: translateX(-100%);
-    transition: transform 0.22s ease;
+    /* Hidden while closed so its links can't be reached with Tab */
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
     /* No shadow while closed — it would show as a strip down the left edge */
     box-shadow: none;
   }
 
   .sidebarMobileOpen {
     transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.22s ease, visibility 0s;
     box-shadow: 6px 0 24px rgba(0, 0, 0, 0.18);
   }
 
@@ -832,10 +850,14 @@
     height: 30px;
   }
 
+  /* Pinned to the screen so neither edge is cut off */
   .notifDropdown,
   .userMenuDropdown {
-    width: calc(100vw - 24px);
-    right: -12px;
+    position: fixed;
+    top: 64px;
+    left: 12px;
+    right: 12px;
+    width: auto;
   }
 
   .content {

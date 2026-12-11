@@ -520,6 +520,8 @@
 
 .courseInfo .statBar { margin-top: 6px; height: 4px; }
 .statusBadge.statusBadge { border-radius: 999px; font-weight: 700; font-size: 11.5px !important; }
+/* Same badge width on every My Courses row so the progress bars beside it line up */
+.courseRow .statusBadge.statusBadge { min-width: 88px; text-align: center; box-sizing: border-box; }
 .statusComplete.statusComplete { background: #e7f7ee; color: #15803d; }
 .statusInProgress.statusInProgress { background: #eaf6f5; color: #0b6767; }
 .statusStopped { background: #fdecec; color: #b91c1c; }
@@ -538,4 +540,39 @@
   place-items: start center !important;
   padding-top: 30px !important;
   overflow-y: auto;
+}
+
+
+/* ── Sign-in email / mobile: "Change" next to the value, and its dialog (ChangeSignInModal.js) ── */
+.detailValRow { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.detailValRow .detailVal { overflow-wrap: anywhere; }
+.changeLink.changeLink {
+  background: none; border: none; padding: 0 2px; cursor: pointer;
+  color: #0b7b7b; font-weight: 600; font-size: 12.5px !important;
+  text-decoration: underline; text-underline-offset: 2px; border-radius: 4px;
+}
+.changeLink.changeLink:hover { color: #075e5e; }
+.changeLink.changeLink:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+
+.signInModal.signInModal { max-width: 440px; }
+.signInNote.signInNote {
+  margin: -8px 0 16px; padding: 8px 12px; border-radius: 8px;
+  background: #f0f7f7; color: #375252; font-size: 12.5px !important; line-height: 1.45;
+}
+.signInForm.signInForm { display: flex; flex-direction: column; gap: 14px; }
+.signInCurrent.signInCurrent { display: flex; flex-direction: column; gap: 2px; }
+.signInHint.signInHint { color: #7a8c8c; font-size: 12px !important; }
+.signInCode.signInCode {
+  font-size: 22px !important; letter-spacing: 8px; text-align: center;
+  font-variant-numeric: tabular-nums; padding: 10px 12px;
+}
+.signInLinks.signInLinks { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
+.signInLink.signInLink {
+  background: none; border: none; padding: 0; cursor: pointer;
+  color: #0b7b7b; font-weight: 600; font-size: 12.5px !important;
+}
+.signInLink.signInLink:disabled { color: #9aa5b4; cursor: default; }
+.signInError.signInError {
+  margin: 0; padding: 8px 12px; border-radius: 8px;
+  background: #fef3f2; color: #b42318; font-size: 12.5px !important;
 }

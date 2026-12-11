@@ -1,11 +1,11 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import ColumnChart from './ColumnChart';
-import { DownloadIcon, useWidth, useReport, PeriodFields, ReportTable, SplitBar } from './ReportParts';
+import { LearnerName, useWidth, useReport, PeriodFields, ReportTable, SplitBar } from './ReportParts';
+import { PdfActions } from './ReportPdf';
 import { monthLabel, dateLabel, periodText } from './reportFormat';
 import { TRAINEE_STATUS, STATUS_KEYS, statusCount, percentText } from './traineeData';
 import s from './Report.module.css';
@@ -17,7 +17,6 @@ export default function TraineeReport() {
   const [courseId, setCourseId] = useState('');
   const [orgs, setOrgs] = useState([]);
   const [courses, setCourses] = useState([]);
-  const [exporting, setExporting] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [chartRef, chartWidth] = useWidth();
   const state = useReport('trainees', { orgId, courseId }, 'all');
@@ -34,17 +33,10 @@ export default function TraineeReport() {
   const courseName = courseId ? (courses.find(c => String(c._id) === courseId)?.title || 'Selected course') : 'All courses';
   const periodDesc = periodText(range.from, range.to);
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateTraineePDF } = await import('../../../lib/generateTraineePDF');
-      await generateTraineePDF(report, { periodText: periodDesc, organization: orgName, course: courseName, oneCourse: Boolean(courseId) });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateTraineePDF } = await import('../../../lib/generateTraineePDF');
+    return generateTraineePDF(report, { periodText: periodDesc, organization: orgName, course: courseName, oneCourse: Boolean(courseId), output });
   }
 
   const t = report?.totals;
@@ -60,9 +52,7 @@ export default function TraineeReport() {
             <h1 className={s.title}>Trainees</h1>
             <p className={s.subtitle}>Course enrollments · {periodDesc} · {orgName} · {courseName}</p>
           </div>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="Trainee Report" build={buildPdf} disabled={!report || loading} />
         </header>
 
         <div className={s.filters} role="group" aria-label="Report filters">
@@ -189,7 +179,7 @@ export default function TraineeReport() {
             <ReportTable id="tr-h" title="Trainees" rows={report.trainees} rowKey={r => `${r.learnerId}-${r.courseId}`}
               empty="No enrollments in this view."
               columns={[
-                { label: 'Learner', render: r => <><span className={s.nameCell}>{r.name}</span>{r.email && <span className={s.subText}>{r.email}</span>}</> },
+                { label: 'Learner', render: r => <><LearnerName name={r.name} href={`/superadmin/reports/trainees/${r.learnerId}`} />{r.email && <span className={s.subText}>{r.email}</span>}</> },
                 { label: 'Organization', render: r => r.organization },
                 { label: 'Course', render: r => r.course },
                 { label: 'Enrolled on', className: s.nowrap, render: r => dateLabel(r.enrolledAt) },
@@ -197,8 +187,11 @@ export default function TraineeReport() {
                 { label: 'Status', render: r => <span className={`${s.status} ${s[`tstatus_${r.status}`] || ''}`}>{TRAINEE_STATUS[r.status]?.label || r.status}</span> },
                 { label: 'Last activity', className: s.nowrap, render: r => (r.lastActivity ? dateLabel(r.lastActivity) : 'Never') },
               ]}
-              footer={report.traineeCount > report.trainees.length && (
-                <p className={s.note}>Showing {report.trainees.length} of {report.traineeCount} enrollments (dropouts first).</p>
+              footer={(
+                <p className={s.note}>
+                  {report.traineeCount > report.trainees.length && `Showing ${report.trainees.length} of ${report.traineeCount} enrollments (dropouts first). `}
+                  Select a learner&apos;s name for their full report: every course, chapter and quiz result.
+                </p>
               )} />
           </div>
         )}

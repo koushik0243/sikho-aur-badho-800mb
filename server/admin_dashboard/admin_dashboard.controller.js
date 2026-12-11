@@ -7,7 +7,7 @@ const Router = express.Router();
 
 const getSummary = cachedReport('admin-dashboard:summary', 30 * 1000, () => getAdminDashboardSummary());
 
-// GET /admin-dashboard/summary — KPI counts, revenue, recent orders, organization overview
+// GET /admin-dashboard/summary — { report }: the dashboard's Business Report (cached 30 s)
 Router.get('/summary', async (req, res, next) => {
   try {
     const data = await getSummary({});

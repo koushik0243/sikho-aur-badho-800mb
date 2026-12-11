@@ -1741,7 +1741,9 @@
 .breadcrumb {
   display: flex;
   align-items: center;
-  gap: 8px;
+  /* Long titles wrap to the next line instead of squeezing every crumb into a narrow column */
+  flex-wrap: wrap;
+  gap: 2px 8px;
   font-size: 13px;
   color: #6b7a7a;
 }
@@ -1888,6 +1890,7 @@
   border-radius: 14px;
   border: 1px solid #e8edf0;
   overflow: hidden;
+  overflow: clip; /* rounded corners without a scroll box, so the voice bar can stick */
   display: flex;
   flex-direction: column;
 }
@@ -1911,7 +1914,8 @@
   transition: color 0.15s;
   margin-bottom: -1px;
   white-space: nowrap;
-  width: 30%;
+  /* Share the bar evenly — a fixed 30% each left a gap after the last tab. */
+  flex: 1 1 0;
 }
 
 
@@ -2436,9 +2440,11 @@
     width: auto;
     min-width: 0;
     padding: 10px 12px;
+    align-content: flex-start;
   }
 
-  .statLbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Wrap instead of cutting "Students Enrolled" / "Total Duration" to "Students En…" */
+  .statLbl.statLbl { white-space: normal; overflow: visible; line-height: 1.3; font-size: 13px !important; }
 }
 
 
@@ -2665,3 +2671,132 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Spoken quiz answers can be in Hindi (Devanagari) as well as English: list fonts that have
+   Devanagari so Hindi shows as proper Hindi text next to English, on every system. */
+.quizTranscriptArea {
+  font-family: var(--font-geist-sans), 'Nirmala UI', 'Noto Sans Devanagari', Mangal, 'Segoe UI', Arial, sans-serif;
+}
+
+/* ─── Overview: course introduction (intro video + supporting PDFs) ─── */
+.introSection.introSection { margin: 0 0 20px; padding-bottom: 18px; border-bottom: 1px solid #e3ecec; }
+.introVideo.introVideo {
+  display: block; width: 100%; max-width: 720px; aspect-ratio: 16 / 9;
+  background: #0f1d1d; border-radius: 10px; margin: 0 0 14px;
+}
+.introVideoLoading.introVideoLoading {
+  width: 100%; max-width: 720px; aspect-ratio: 16 / 9; border-radius: 10px; margin: 0 0 14px;
+  display: flex; align-items: center; justify-content: center;
+  background: #f1f6f6; color: #5a6a6a; font-size: 13px !important;
+}
+.introDocs.introDocs { display: flex; flex-direction: column; gap: 8px; }
+.introDocsTitle.introDocsTitle { font-size: 13px !important; font-weight: 600; color: #1a2b2b; }
+.introDocList.introDocList { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-width: 720px; }
+.introDoc.introDoc {
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border: 1px solid #dbe7e7; border-radius: 8px;
+  background: #fff; cursor: pointer; text-align: left;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.introDoc.introDoc:hover { border-color: #0b7b7b; background: #f4fbfb; }
+.introDoc.introDoc:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+.introDocBadge.introDocBadge {
+  flex-shrink: 0; font-size: 10px !important; font-weight: 700; letter-spacing: 0.04em;
+  color: #b42318; background: #fef3f2; border: 1px solid #fecdca; border-radius: 4px; padding: 2px 5px;
+}
+.introDocName.introDocName {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13.5px !important; color: #1a2b2b;
+}
+.introDocOpen.introDocOpen { flex-shrink: 0; font-size: 12px !important; font-weight: 600; color: #0b7b7b; }
+
+/* Note item: read-aloud + delete, side by side (Components/Learner/VoiceBar.js) */
+.noteItemActions { display: inline-flex; align-items: center; gap: 2px; }
+
+/* "Up next" card at the end of a lesson, in a course set to "normal" (no autoplay). */
+.upNext {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px 20px;
+  background: rgba(8, 20, 22, 0.78);
+  color: #fff;
+  text-align: center;
+  animation: upNextIn 0.2s ease-out;
+}
+.upNextKicker.upNextKicker {
+  font-size: 11.5px !important;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9fe0d8;
+}
+.upNextTitle.upNextTitle {
+  max-width: 520px;
+  font-size: 17px !important;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.upNextActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+.upNextBtn.upNextBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
+  color: #fff;
+  font-size: 14px !important;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(4, 114, 121, 0.35);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.upNextBtn svg { width: 14px; height: 14px; }
+.upNextBtn:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(4, 114, 121, 0.45); }
+.upNextGhost.upNextGhost {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  font-size: 13.5px !important;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.upNextGhost:hover { background: rgba(255, 255, 255, 0.12); }
+.upNextBtn:focus-visible, .upNextGhost:focus-visible { outline: 2px solid #9fe0d8; outline-offset: 2px; }
+@keyframes upNextIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .upNext { animation: none; } .upNextBtn:hover { transform: none; } }
+@media (max-width: 560px) {
+  .upNextTitle.upNextTitle { font-size: 14.5px !important; }
+  .upNextActions { margin-top: 4px; }
+  .upNextBtn.upNextBtn, .upNextGhost.upNextGhost { min-height: 36px; font-size: 13px !important; }
+}
+
+/* Course access validity (learner's access ends with the purchase): header badge + ended page */
+.accessBadge.accessBadge {
+  align-self: flex-start; margin-top: 6px; padding: 3px 10px; border-radius: 999px;
+  font-weight: 600; font-size: 12.5px !important; line-height: 1.5;
+  background: #e8f5f5; color: #0b6767; border: 1px solid #cfe9e9;
+}
+.access_soon.access_soon { background: #fff7e6; color: #b45309; border-color: #fde3b3; }
+.access_expired.access_expired { background: #fdecec; color: #b91c1c; border-color: #f8cccc; }
+.accessEndedHint.accessEndedHint { margin: 4px 0 0; color: #4a6060; font-size: 13.5px !important; }

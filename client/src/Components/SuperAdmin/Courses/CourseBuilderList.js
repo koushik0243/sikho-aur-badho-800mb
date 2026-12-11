@@ -50,11 +50,15 @@ function fmtDate(val) {
   return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
 }
 
-function fmtDuration(hr, min) {
-  const h = parseInt(hr) || 0;
-  const m = parseInt(min) || 0;
-  if (!h && !m) return '—';
-  return `${h}h ${m}m`;
+// A course's length: its lesson videos added up on the server (lessonDurationSec).
+// "1h 25m", "12m 34s", "45s"; '—' when no lesson has a video yet.
+function fmtDuration(totalSec) {
+  const t = Math.max(0, Math.round(Number(totalSec) || 0));
+  if (!t) return '—';
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  if (h) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m) return `${m}m ${String(sec).padStart(2, '0')}s`;
+  return `${sec}s`;
 }
 
 function StatusLabel({ status }) {
@@ -222,8 +226,8 @@ export default function CourseBuilderList() {
           return sortDir === 'asc' ? av - bv : bv - av;
         }
         if (sortKey === 'duration') {
-          const av = (a.duration_hr || 0) * 60 + (a.duration_min || 0);
-          const bv = (b.duration_hr || 0) * 60 + (b.duration_min || 0);
+          const av = Number(a.lessonDurationSec) || 0;
+          const bv = Number(b.lessonDurationSec) || 0;
           return sortDir === 'asc' ? av - bv : bv - av;
         }
         const isDate = ['createdAt', 'updatedAt', 'purchase_date', 'payment_date'].includes(sortKey);
@@ -448,7 +452,7 @@ export default function CourseBuilderList() {
                       </div>
                     ) : '—'}
                   </td>
-                  <td>{fmtDuration(row.duration_hr, row.duration_min)}</td>
+                  <td title="Total length of the course's lesson videos">{fmtDuration(row.lessonDurationSec)}</td>
                   <td>{row.totalChapters ?? 0}</td>
                   <td>{fmtLevel(row.level)}</td>
                   <td><StatusLabel status={row.status} /></td>

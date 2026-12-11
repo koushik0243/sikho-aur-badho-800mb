@@ -567,13 +567,17 @@
 
   .sidebar {
     transform: translateX(-100%);
-    transition: transform 0.22s ease;
+    /* Hidden while closed so its links can't be reached with Tab */
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
     /* No shadow while closed — it would show as a strip down the left edge */
     box-shadow: none;
   }
 
   .sidebarMobileOpen {
     transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.22s ease, visibility 0s;
     box-shadow: 6px 0 24px rgba(0, 0, 0, 0.18);
   }
 
@@ -634,10 +638,14 @@
     font-size: 16px;
   }
 
+  /* Pinned to the screen so neither edge is cut off */
   .notifDropdown,
   .userMenuDropdown {
-    width: calc(100vw - 24px);
-    right: -12px;
+    position: fixed;
+    top: 64px;
+    left: 12px;
+    right: 12px;
+    width: auto;
   }
 
   .content {

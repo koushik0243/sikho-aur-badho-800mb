@@ -141,7 +141,7 @@ const permanentDeleteQuizQuestion = async (req, res, next) => {
     }
 };
 
-// POST /permanent-bulk { ids: [...] } — Generated QA: delete the ticked questions for good.
+// POST /permanent-bulk { ids: [...] } — Generated QA / Selected Questions: delete the ticked questions for good.
 const permanentDeleteQuizQuestions = async (req, res, next) => {
     try {
         const ids = req.body?.ids;

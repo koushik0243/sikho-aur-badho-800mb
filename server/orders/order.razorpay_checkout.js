@@ -1,9 +1,10 @@
 import mongoose from 'mongoose';
 import Order from './order.model.js';
-import Organization from '../organizations/organization.model.js';
 import { createCourseOrder, fulfilCourseOrder } from './order.course_purchase.js';
-import { getGstPercent } from '../settings/setting.service.js';
+import { gstRatesForState } from '../settings/gst_place.js';
+import { parseBilling, parseShipping } from './order.billing.js';
 import { createRazorpayOrder, isValidPaymentSignature, razorpayPublicConfig } from './razorpay.js';
+import { notifyOrderPlaced, notifyOrderFailed, notifyOrderCanceled } from '../notifications/order_notifications.js';
 
 // Store owner cart → Razorpay Checkout.
 //  1. start:   the cart is priced here and saved as a 'pending' order; a Razorpay order is
@@ -46,38 +47,35 @@ export async function expireStaleCheckouts(orgId = null) {
         if (!ObjectId.isValid(String(orgId))) return;
         filter.organizer_id = new ObjectId(String(orgId));
     }
-    await Order.updateMany(filter, { $set: { status: 'canceled', updatedAt: new Date() } });
+    // One by one, so only the orders this call actually canceled are notified.
+    const stale = await Order.find(filter).lean();
+    for (const order of stale) {
+        const res = await Order.updateOne({ _id: order._id, status: 'pending', fulfilled_at: null }, { $set: { status: 'canceled', updatedAt: new Date() } });
+        if (res.modifiedCount) void notifyOrderCanceled(order);
+    }
 }
 
 /**
  * Name, email and mobile shown pre-filled in Razorpay Checkout (so the payer doesn't have to
- * type them): the organization's own details, else its owner's account details.
+ * type them): the billing details entered at the cart.
  */
-async function checkoutPrefill(orgId) {
-    const org = await Organization.findById(orgId).select('org_name org_email org_phone ownerId').lean();
-    const needOwner = !org?.org_email || !org?.org_phone;
-    const owner = needOwner && org?.ownerId
-        ? await mongoose.connection.db.collection('users').findOne(
-            { _id: new ObjectId(String(org.ownerId)) }, { projection: { email: 1, phone: 1, whatsapp_no: 1 } })
-        : null;
-    return {
-        name: org?.org_name || '',
-        email: org?.org_email || owner?.email || '',
-        contact: org?.org_phone || owner?.whatsapp_no || owner?.phone || '',
-    };
-}
+const checkoutPrefill = (billing) => ({ name: billing.name, email: billing.email, contact: billing.phone });
 
 /**
- * Starts the payment for the store owner's cart.
+ * Starts the payment for the store owner's cart. `billing` (order.billing.js) is required;
+ * `shipping` too, except that without it the order ships to the billing address.
  * @returns {Promise<{ paid: true, order: object } | { paid: false, orderId: string, razorpayOrderId: string,
  *   amount: number, currency: string, keyId: string, mode: string, prefill: object }>}
  */
-export async function startRazorpayCheckout({ orgId, items }) {
+export async function startRazorpayCheckout({ orgId, items, billing: rawBilling, shipping: rawShipping = null, createdBy = null }) {
+    const billing = parseBilling(rawBilling);
+    const shipping = rawShipping ? parseShipping(rawShipping) : parseShipping(billing);
     const config = razorpayPublicConfig();
     await expireStaleCheckouts(orgId);
-    // The amount charged is the course amount plus GST (the super admin's GST %, default 18).
-    const gstRate = (await getGstPercent()) / 100;
-    const order = await createCourseOrder({ orgId, items, gateway: GATEWAY, gstRate });
+    // The amount charged is the course amount plus GST: CGST + SGST, or IGST when the billing
+    // state (place of supply) is another state than the company's (the Setting rates).
+    const gst = await gstRatesForState(billing.state);
+    const order = await createCourseOrder({ orgId, items, gateway: GATEWAY, gst, billing, shipping, createdBy });
 
     // Nothing to charge (every course free): Razorpay can't take Rs. 0 — complete it now.
     const amountPaise = Math.round(order.credit_amount * 100);
@@ -87,6 +85,7 @@ export async function startRazorpayCheckout({ orgId, items }) {
     }
     if (!config.configured) {
         await Order.updateOne({ _id: order._id }, { $set: { status: 'failed', updatedAt: new Date() } });
+        void notifyOrderFailed(order, { email: false }); // the store owner already sees the error
         throw httpError(503, 'Online payment is not set up yet. Please contact support.');
     }
 
@@ -99,11 +98,13 @@ export async function startRazorpayCheckout({ orgId, items }) {
         });
     } catch (err) {
         await Order.updateOne({ _id: order._id }, { $set: { status: 'failed', updatedAt: new Date() } });
+        void notifyOrderFailed(order, { email: false });
         throw err;
     }
     await Order.updateOne({ _id: order._id }, { $set: { razorpay_order_id: rzpOrder.id, updatedAt: new Date() } });
+    void notifyOrderPlaced(order); // super admins: new order waiting for payment
 
-    const prefill = await checkoutPrefill(orgId);
+    const prefill = checkoutPrefill(billing);
     return {
         paid: false,
         orderId: String(order._id),
@@ -136,7 +137,8 @@ export async function confirmRazorpayPayment({ orgId, orderId, razorpayOrderId, 
 export async function cancelRazorpayCheckout({ orgId, orderId }) {
     const order = await findOwnOrder(orgId, orderId);
     if (order.status === 'pending' && !order.fulfilled_at) {
-        await Order.updateOne({ _id: order._id, status: 'pending', fulfilled_at: null }, { $set: { status: 'canceled', updatedAt: new Date() } });
+        const res = await Order.updateOne({ _id: order._id, status: 'pending', fulfilled_at: null }, { $set: { status: 'canceled', updatedAt: new Date() } });
+        if (res.modifiedCount) void notifyOrderCanceled(order);
     }
     return { canceled: true };
 }
@@ -165,7 +167,8 @@ export async function handleRazorpayWebhook(event) {
         return { fulfilled: true };
     }
     if (event.event === 'payment.failed' && order.status === 'pending' && !order.fulfilled_at) {
-        await Order.updateOne({ _id: order._id, status: 'pending', fulfilled_at: null }, { $set: { status: 'failed', updatedAt: new Date() } });
+        const res = await Order.updateOne({ _id: order._id, status: 'pending', fulfilled_at: null }, { $set: { status: 'failed', updatedAt: new Date() } });
+        if (res.modifiedCount) void notifyOrderFailed(order, { email: true });
     }
     return { handled: true };
 }

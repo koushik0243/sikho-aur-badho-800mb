@@ -8,11 +8,11 @@ const RESULT_RGB = new Map(Object.values(QUIZ_RESULT).map(v => [v.label, v.rgb])
 const phaseCell = (key, p) => (p.status === 'none' ? '-' : phaseText(key, p));
 
 /**
- * Downloads the Employee Progress report (the same data as the page) as an A4 PDF.
+ * Builds the Employee Progress report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /org-report/progress
  * @param {{ employee: string, course: string }} opts the filters shown on the page
  */
-export async function generateEmployeeProgressPDF(report, { employee, course }) {
+export async function generateEmployeeProgressPDF(report, { employee, course, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Employee Progress',
     subtitle: `${employee}   |   ${course}`,
@@ -85,5 +85,5 @@ export async function generateEmployeeProgressPDF(report, { employee, course }) 
   pdf.note(RULES_TEXT.map(x => `- ${x}`).join('\n'));
 
   const slug = v => String(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  pdf.save(`employee-progress_${slug(employee)}_${slug(course)}_${todayYMD()}.pdf`);
+  return pdf.save(`employee-progress_${slug(employee)}_${slug(course)}_${todayYMD()}.pdf`, output);
 }

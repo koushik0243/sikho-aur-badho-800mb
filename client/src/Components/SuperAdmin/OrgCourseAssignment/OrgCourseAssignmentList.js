@@ -12,6 +12,22 @@ import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pa
 import useBulkDelete from '../AdminKit/useBulkDelete';
 import { orDash } from '../../../lib/displayValue';
 import { formatPrice } from '../../StoreOwner/Cart/cartFormat';
+import { seatStatus } from '../../../lib/seatExpiry';
+
+// Course expiration limits only the store owner: for the super admin, unused learners of
+// expired purchases are still available (the server lets a super admin assign them).
+const superAdminAvailable = seat => (Number(seat?.available) || 0) + (Number(seat?.expired) || 0);
+
+/** Tooltip for the Learner Available cell: the count, and the store owner's expiry. */
+function availableTitle(seat) {
+  if (!seat) return undefined;
+  const st = seatStatus(seat);
+  const parts = [`${superAdminAvailable(seat)} of ${seat.purchased} purchased learners available (all purchases of this course)`];
+  if (st.state === 'expires') parts.push(`store owner’s next expiry ${st.expiresAt}`);
+  if (st.state === 'noExpiry') parts.push('no expiry');
+  if (st.expired > 0) parts.push(`${st.expired} expired for the store owner (course expiration doesn’t limit the super admin)`);
+  return parts.join(' · ');
+}
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -79,7 +95,7 @@ function buildGroups(orgCourses, orders) {
     groups.push({
       key: String(o._id),
       orderId: String(o._id),
-      orderNo: String(o._id).slice(-8).toUpperCase(),
+      orderNo: o.order_no || String(o._id).slice(-8).toUpperCase(),
       orgId,
       orgName: o.organizer_id?.org_name || '—',
       total: o.credit_amount,
@@ -130,7 +146,8 @@ export default function OrgCourseAssignmentList() {
     Promise.all([
       apiServiceHandler('GET', `organization-course/list?t=${reloadKey}`).then(listOf).catch(() => []),
       apiServiceHandler('GET', `order/list?t=${reloadKey}`).then(listOf).catch(() => []),
-      // Learner seats per organization + course: "orgId|courseId" → { purchased, used, available }.
+      // Learner seats per organization + course: "orgId|courseId" →
+      // { purchased, used, available, expired, nextExpiry }.
       apiServiceHandler('GET', `course-seat/list-all?t=${reloadKey}`).then(listOf).catch(() => []),
     ]).then(([orgCourses, orders, seatList]) => {
       if (cancelled) return;
@@ -237,7 +254,7 @@ export default function OrgCourseAssignmentList() {
               </td>
             </>
           )}
-          <td>
+          <td className={s.courseCell}>
             {c.title}
             {!c.recordId && <div className={s.cellNote}>Removed from organization</div>}
             {c.status === 'inactive' && <div className={s.cellNote}>Inactive</div>}
@@ -245,9 +262,9 @@ export default function OrgCourseAssignmentList() {
           <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{c.unitPrice != null ? formatPrice(c.unitPrice) : '—'}</td>
           <td style={{ textAlign: 'center' }}>{c.learners ?? '—'}</td>
           <td style={{ textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 }}>{c.cost != null ? formatPrice(c.cost) : '—'}</td>
-          <td style={{ textAlign: 'center', fontWeight: 600, color: seat && seat.available === 0 ? '#b91c1c' : '#047857' }}
-            title={seat ? `${seat.available} of ${seat.purchased} purchased learners available (all purchases of this course)` : undefined}>
-            {seat ? seat.available : '—'}
+          <td style={{ textAlign: 'center', fontWeight: 600, whiteSpace: 'nowrap', color: seat && superAdminAvailable(seat) === 0 ? '#b91c1c' : '#047857' }}
+            title={availableTitle(seat)}>
+            {seat ? superAdminAvailable(seat) : '—'}
           </td>
           <td style={{ textAlign: 'center' }}>{seat ? seat.used : '—'}</td>
           {ci === 0 && (
@@ -350,7 +367,7 @@ export default function OrgCourseAssignmentList() {
                 <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Price / Learner</th>
                 <th style={{ textAlign: 'center' }}>Learners</th>
                 <th style={{ textAlign: 'right' }}>Cost</th>
-                <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }} title="Purchased learners of this course not yet used (all purchases)">Learner Available</th>
+                <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }} title="Purchased learners of this course not yet used (all purchases). Course expiration limits only the store owner, so expired ones still count here.">Learner Available</th>
                 <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }} title="Learners this course was assigned to (a removed learner's seat is not returned)">Learner Assigned</th>
                 <th>Payment</th>
                 <th style={sortable} onClick={() => toggleSort('date')}>Purchased On{sortArrow('date')}</th>

@@ -8,6 +8,7 @@ import { useMediaToken, secureMediaUrl, downloadMedia } from '../../../lib/media
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./ViewCourseBuilder.module.css";
 import ViewQASection, { pickSelected } from './ViewQASection';
+import { formatVideoMinutes } from '../../../lib/videoDuration';
 import { withAdminKit } from '../AdminKit/AdminKit';
 
 // Page styles + the shared super admin look.
@@ -327,6 +328,10 @@ export default function ViewCourseBuilder() {
                       <div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Q&amp;A Enabled</div>
                       <div style={{ fontSize: 14, fontWeight: 500, color: course.qna_enabled ? '#16a34a' : '#6b7280' }}>{course.qna_enabled ? 'Yes' : 'No'}</div>
                     </div>
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Next Lesson</div>
+                      <div style={{ fontSize: 14, fontWeight: 500, color: course.autoplay_next !== false ? '#16a34a' : '#6b7280' }}>{course.autoplay_next !== false ? 'Autoplay' : 'Normal'}</div>
+                    </div>
                   </div>
                 )}
                 {optionTab === 'content-drip' && (
@@ -343,6 +348,13 @@ export default function ViewCourseBuilder() {
                     <div>
                       <div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Max Students (0 = unlimited)</div>
                       <div style={{ fontSize: 14, color: '#111827' }}>{course.max_students || '0'}</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Course Expiration</div>
+                      <div style={{ fontSize: 14, color: '#111827' }}>
+                        {Number(course.expiration_days) > 0 ? `${course.expiration_days} day(s)` : 'Never expires'}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>For store owners only: counted from the time each purchase is made. Never expires for the super admin.</div>
                     </div>
                   </div>
                 )}
@@ -486,7 +498,7 @@ export default function ViewCourseBuilder() {
                                 {/* Video Playback Time */}
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                                   <span style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, width: 112, flexShrink: 0 }}>Playback Time</span>
-                                  <span style={{ fontSize: 12, color: '#374151' }}>{t.duration_hr || 0}h &nbsp;{t.duration_min || 0}m &nbsp;{t.duration_sec || 0}s</span>
+                                  <span style={{ fontSize: 12, color: '#374151' }}>{formatVideoMinutes(t.duration_hr, t.duration_min, t.duration_sec) || '—'}</span>
                                 </div>
                               </div>
                             )}
@@ -586,7 +598,7 @@ export default function ViewCourseBuilder() {
       <button className={s.backBtn} onClick={() => router.push('/superadmin/course-builder')}>
         {BackArrow} Back to Course Builder
       </button>
-      <div style={{ background: '#fff', margin: '-24px -28px', minHeight: 'calc(100vh - 58px)' }}>
+      <div className={s.viewWrap}>
       {/* Top bar — same structure as CourseBuilder */}
       <div className={s.topBar}>
         <div className={s.topBarLeft}>

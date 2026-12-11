@@ -141,7 +141,7 @@ function AssignUsersForm() {
       <div className={s.formCard}>
         {/* Organization dropdown */}
         <div className={s.formGroup}>
-          <label>Organization *</label>
+          <label>Organization <span className={s.required}>*</span></label>
           <select value={orgId} onChange={e => setOrgId(e.target.value)} disabled={Boolean(preOrgId)}>
             <option value="">— Select organization —</option>
             {orgs.map(org => (

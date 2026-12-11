@@ -1,10 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
 import SuperAdminShell from '../SuperAdminShell';
 import ColumnChart from './ColumnChart';
-import { DownloadIcon, useSize, useReport, PeriodFields, ShareCell } from './ReportParts';
+import { useSize, useReport, PeriodFields, ShareCell } from './ReportParts';
+import { PdfActions } from './ReportPdf';
 import { money, moneyShort, periodText, revenueSeries } from './reportFormat';
 import s from './Report.module.css';
 
@@ -60,7 +60,6 @@ export default function RevenueReport() {
   const [view, setView] = useState('monthly');
   const [revenueTable, setRevenueTable] = useState(false);
   const [aovTable, setAovTable] = useState(false);
-  const [exporting, setExporting] = useState(false);
   // The two cards sit side by side; each chart fills its card so both match in height.
   const [revenueRef, revenueWidth, revenueHeight] = useSize();
   const [aovRef, aovWidth, aovHeight] = useSize();
@@ -73,17 +72,10 @@ export default function RevenueReport() {
   const points = report ? revenueSeries(report, activeView) : [];
   const unit = activeView === 'daily' ? 'day' : 'month';
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateRevenuePDF } = await import('../../../lib/generateRevenuePDF');
-      await generateRevenuePDF(report, { periodText: periodDesc, view: activeView });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateRevenuePDF } = await import('../../../lib/generateRevenuePDF');
+    return generateRevenuePDF(report, { periodText: periodDesc, view: activeView, output });
   }
 
   const t = report?.totals;
@@ -98,9 +90,7 @@ export default function RevenueReport() {
             <h1 className={s.title}>Revenue</h1>
             <p className={s.subtitle}>Revenue from successful credit-package orders · {periodDesc}</p>
           </div>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="Revenue Report" build={buildPdf} disabled={!report || loading} />
         </header>
 
         <div className={s.filters} role="group" aria-label="Report filters">

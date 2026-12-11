@@ -34,7 +34,8 @@ const courseProgress = async (req, res, next) => {
   try {
     const { courseId } = req.query;
     if (!courseId) return res.status(400).json({ status: 400, message: 'courseId is required.' });
-    await assertLearnerCanAccessCourse(req, courseId);
+    // The learner's own record: still readable after access ended (certificate page).
+    await assertLearnerCanAccessCourse(req, courseId, { allowExpired: true });
     const data = await Service.getCourseProgress({ userId: req.user._id, courseId });
     res.status(200).json({ status: 200, message: 'Success.', data });
   } catch (error) {

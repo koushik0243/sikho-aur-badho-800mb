@@ -7,6 +7,7 @@ import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import { kit as k, PageHeader, KpiTiles, Card, Pill, Pager, SkeletonRows, KitIcon } from '../PageKit/PageKit';
 import { usePaymentMethods } from '../../../lib/paymentMethods';
+import { orderNumber } from '../../../lib/orderDisplay';
 
 const LIMIT = 10;
 
@@ -107,7 +108,7 @@ export default function InvoicesPage() {
             <thead>
               <tr>
                 <th>#</th>
-                <th>Invoice no</th>
+                <th>Invoice / Order no</th>
                 <th>Date</th>
                 <th className={k.num}>Sub total</th>
                 <th className={k.num}>Discount</th>
@@ -127,8 +128,11 @@ export default function InvoicesPage() {
                 return (
                   <tr key={inv._id ?? i}>
                     <td className={k.idx}>{(page - 1) * LIMIT + i + 1}</td>
-                    <td><span className={`${k.mono} ${k.strong}`}>{inv.invoice_no || '—'}</span></td>
-                    <td>{fmtDate(inv.payment_date || inv.createdAt)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <span className={`${k.mono} ${k.strong}`}>{inv.invoice_no || '—'}</span>
+                      <div className={`${k.mono} ${k.muted}`}>{inv.order_no || (inv.order_id ? orderNumber(typeof inv.order_id === 'object' ? inv.order_id : { _id: inv.order_id }) : '—')}</div>
+                    </td>
+                    <td className={k.nowrap}>{fmtDate(inv.payment_date || inv.createdAt)}</td>
                     <td className={k.num}>{fmtAmount(inv.sub_total)}</td>
                     <td className={`${k.num} ${k.muted}`}>{fmtAmount(inv.discount)}</td>
                     <td className={`${k.num} ${k.muted}`}>{fmtAmount(inv.tax)}</td>

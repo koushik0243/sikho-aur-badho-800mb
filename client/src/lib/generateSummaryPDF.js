@@ -9,11 +9,11 @@ const YES_NO_RGB = { Attended: GREEN, 'Not attended': RED, Done: GREEN, 'Not don
 const ratio = (d, t) => (t ? `${d}/${t}` : '-');
 
 /**
- * Downloads the Summary report (the same data as the page) as an A4 PDF.
+ * Builds the Summary report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /org-report/summary
  * @param {{ course: string }} opts
  */
-export async function generateSummaryPDF(report, { course }) {
+export async function generateSummaryPDF(report, { course, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Store Summary',
     subtitle: `${course}   |   as of ${dateLabel(report.generatedAt || new Date())}`,
@@ -84,5 +84,5 @@ export async function generateSummaryPDF(report, { course }) {
   pdf.section('How the summary is worked out', 24);
   pdf.note(RULES_TEXT.map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`store-summary_${oneCourse ? 'course' : 'all-courses'}_${todayYMD()}.pdf`);
+  return pdf.save(`store-summary_${oneCourse ? 'course' : 'all-courses'}_${todayYMD()}.pdf`, output);
 }

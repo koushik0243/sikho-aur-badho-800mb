@@ -32,7 +32,7 @@ export default function OrderPaymentEditor({ order, onSaved, showSummary = true 
   const [saving, setSaving] = useState(false);
 
   const id = String(order._id);
-  const shortId = id.slice(-8).toUpperCase();
+  const shortId = order.order_no || `#${id.slice(-8).toUpperCase()}`;
   const items = Array.isArray(order.items) ? order.items : [];
   const changed = mode !== savedMode || details.trim() !== savedDetails;
 
@@ -46,7 +46,7 @@ export default function OrderPaymentEditor({ order, onSaved, showSummary = true 
     setSaving(true);
     try {
       const res = await apiServiceHandler('PUT', `order/payment/${id}`, { paymentMode: mode, paymentDetails: details.trim() });
-      toast.success(`Payment details updated for order #${shortId}.`);
+      toast.success(`Payment details updated for order ${shortId}.`);
       onSaved?.(res?.data || { ...order, payment_mode: mode, payment_details: details.trim() });
     } catch (err) {
       toast.warning(err?.message || 'Could not update the payment details. Please try again.');
@@ -57,13 +57,13 @@ export default function OrderPaymentEditor({ order, onSaved, showSummary = true 
 
   return (
     <form className={showSummary ? p.card : p.plain} onSubmit={save} noValidate
-      aria-label={showSummary ? undefined : `Payment for order #${shortId}`}
+      aria-label={showSummary ? undefined : `Payment for order ${shortId}`}
       aria-labelledby={showSummary ? `order-${id}-title` : undefined}>
       {showSummary && (
         <>
           <div className={p.head}>
             <div className={p.headLeft}>
-              <span id={`order-${id}-title`} className={p.orderNo}>Order #{shortId}</span>
+              <span id={`order-${id}-title`} className={p.orderNo}>Order {shortId}</span>
               <span className={p.orderMeta}>{fmtDate(order.purchase_date || order.createdAt)}</span>
             </div>
             <span className={p.total}>{formatPrice(order.credit_amount)}</span>

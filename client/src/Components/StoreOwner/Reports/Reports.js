@@ -5,7 +5,12 @@ import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
+import { ReportDialog, EyeIcon } from '../../SuperAdmin/Reports/ReportPdf';
+import rs from '../../SuperAdmin/Reports/Report.module.css';
+import p from '../../SuperAdmin/Reports/ReportPdf.module.css';
 import s from "./Reports.module.css";
+
+const PREVIEW_ROWS = 200; // the View dialog lists this many; the downloads have every row
 
 const DownloadIcon = () => (
   <svg viewBox="0 0 20 20" fill="currentColor">
@@ -128,6 +133,7 @@ export default function ReportsPage() {
   const [loading,   setLoading]   = useState(true);
   const [counts,    setCounts]    = useState(null);
   const [exporting, setExporting] = useState(null);
+  const [viewing,   setViewing]   = useState(null); // { key, rows: null while loading }
 
   useEffect(() => {
     let cancelled = false;
@@ -147,11 +153,12 @@ export default function ReportsPage() {
     return () => { cancelled = true; };
   }, [userId]);
 
-  async function download(key, format) {
+  // `loaded`: rows already fetched for the View dialog (no second request).
+  async function download(key, format, loaded) {
     setExporting(format === 'pdf' ? `${key}_pdf` : key);
     try {
       const { file, title, columns } = EXPORTS[key];
-      const rows = await loadExport(key);
+      const rows = loaded || await loadExport(key);
       if (format === 'pdf') await downloadPdf(`${file}.pdf`, title, columns, rows);
       else downloadCsv(`${file}.csv`, [columns.map(c => c.label), ...rows]);
     } catch (err) {
@@ -162,6 +169,17 @@ export default function ReportsPage() {
   }
   const handleCsv = (key) => download(key, 'csv');
   const handlePdf = (key) => download(key, 'pdf');
+
+  async function view(key) {
+    setViewing({ key, rows: null });
+    try {
+      const rows = await loadExport(key);
+      setViewing(v => (v?.key === key ? { key, rows } : v));
+    } catch (err) {
+      setViewing(v => (v?.key === key ? null : v));
+      toast.warning(err?.message || 'Could not load the report. Please try again.');
+    }
+  }
 
   const courseCount  = counts?.courses ?? 0;
   const learnerCount = counts?.learners ?? 0;
@@ -213,7 +231,7 @@ export default function ReportsPage() {
       <header className={s.pageHead}>
         <div>
           <h1 className={s.pageTitle}>Reports</h1>
-          <p className={s.pageSub}>Export your organisation’s learning data as CSV (for spreadsheets) or PDF (for sharing).</p>
+          <p className={s.pageSub}>View your organisation’s learning data, or export it as CSV (for spreadsheets) or PDF (for sharing).</p>
         </div>
         {loading && <span className={s.loadingNote} role="status">Loading data…</span>}
       </header>
@@ -247,6 +265,15 @@ export default function ReportsPage() {
                 <p className={s.reportDesc}>{r.desc}</p>
                 <div className={s.reportActions}>
                   <button
+                    type="button"
+                    className={s.btnCsv}
+                    disabled={loading || busy}
+                    onClick={() => view(r.key)}
+                    aria-label={`View ${r.title}`}
+                  >
+                    <EyeIcon /> View
+                  </button>
+                  <button
                     suppressHydrationWarning
                     className={s.btnCsv}
                     disabled={loading || busy}
@@ -270,6 +297,59 @@ export default function ReportsPage() {
           })}
         </div>
       </section>
+
+      {viewing && (
+        <RowsDialog
+          key={viewing.key}
+          spec={EXPORTS[viewing.key]}
+          rows={viewing.rows}
+          exporting={exporting}
+          onDownload={(format) => download(viewing.key, format, viewing.rows)}
+          onClose={() => setViewing(null)}
+          viewKey={viewing.key}
+        />
+      )}
     </div>
+  );
+}
+
+/** One export's rows in a table (the first PREVIEW_ROWS), with its CSV / PDF downloads. */
+function RowsDialog({ spec, rows, exporting, onDownload, onClose, viewKey }) {
+  const busy = exporting === viewKey || exporting === `${viewKey}_pdf`;
+  const shown = rows ? rows.slice(0, PREVIEW_ROWS) : [];
+  const count = rows ? `${rows.length} row${rows.length === 1 ? '' : 's'}` : 'Loading…';
+  return (
+    <ReportDialog
+      title={spec.title}
+      subtitle={count}
+      size="fit"
+      onClose={onClose}
+      actions={(
+        <>
+          <button type="button" className={s.btnCsv} disabled={!rows || busy} onClick={() => onDownload('csv')}>
+            <DownloadIcon /> {exporting === viewKey ? 'Preparing…' : 'CSV'}
+          </button>
+          <button type="button" className={s.btnPdf} disabled={!rows || busy} onClick={() => onDownload('pdf')}>
+            <DownloadIcon /> {exporting === `${viewKey}_pdf` ? 'Preparing…' : 'PDF'}
+          </button>
+        </>
+      )}
+    >
+      {!rows ? <p className={p.rowsLoading} role="status">Loading rows…</p> : rows.length === 0 ? <p className={p.rowsEmpty}>No data available.</p> : (
+        <>
+          <table className={`${rs.table} ${p.rowsTable}`}>
+            <thead><tr>{spec.columns.map(c => <th key={c.key} scope="col">{c.label}</th>)}</tr></thead>
+            <tbody>
+              {shown.map((row, i) => (
+                <tr key={i /* export rows have no id */}>{row.map((cell, ci) => <td key={spec.columns[ci].key}>{cell === '' || cell === null || cell === undefined ? '—' : cell}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+          {rows.length > PREVIEW_ROWS && (
+            <p className={p.rowsNote}>Showing the first {PREVIEW_ROWS} of {rows.length} rows. Download the CSV or PDF for all of them.</p>
+          )}
+        </>
+      )}
+    </ReportDialog>
   );
 }

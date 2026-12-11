@@ -4,6 +4,7 @@ import CourseAssignment from '../course_assignments/course_assignment.model.js';
 import Chapter from '../chapters/chapter.model.js';
 import Topic from '../topics/topic.model.js';
 import Course from '../courses/course.model.js';
+import { accessEndedMessage } from './accessExpiry.js';
 
 /**
  * A learner may only read (or record progress / attempts / notes / reviews in) the courses
@@ -12,6 +13,11 @@ import Course from '../courses/course.model.js';
  *
  * A refused learner gets 404 "Course not found." (not 403), so a course id that exists
  * can't be told apart from one that doesn't.
+ *
+ * Access ends at the assignment's expiresAt (null = never). A learner whose access has ended
+ * gets 403 "Your access to this course ended on <date>." instead. Read-only records of their
+ * own (certificate, progress, quiz results, course details) pass { allowExpired: true }, so
+ * earned certificates stay viewable.
  *
  * Usage in a handler (errors reach the app error handler through next(err)):
  *   await assertLearnerCanAccessCourse(req, req.query.courseId);
@@ -30,15 +36,39 @@ export function courseNotFoundError() {
   return err;
 }
 
+/** Assignments whose access hasn't ended (no expiresAt, or one still ahead). */
+export const liveAssignmentFilter = (now = new Date()) => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
+
+/** 403 for a learner whose access to the course has ended. */
+export function accessEndedError(expiresAt) {
+  const err = new Error(accessEndedMessage(expiresAt));
+  err.statusCode = 403;
+  return err;
+}
+
 /**
- * Ids (strings) of every course assigned to this user. One query on the
- * { userId, courseId } index of course_assignments.
+ * Ids (strings) of every course this user may open now: assigned, and the access not ended.
+ * One query on the { userId, courseId } index of course_assignments.
  * @returns {Promise<Set<string>>}
  */
 export async function assignedCourseIdsForUser(userId) {
   if (!userId || !ObjectId.isValid(String(userId))) return new Set();
-  const ids = await CourseAssignment.distinct('courseId', { userId: new ObjectId(String(userId)) });
+  const ids = await CourseAssignment.distinct('courseId', { userId: new ObjectId(String(userId)), ...liveAssignmentFilter() });
   return new Set(ids.map(String));
+}
+
+/**
+ * Why a learner can't use a course that isn't in their live set: their access ended (403 —
+ * or nothing with allowExpired), else it was never assigned (404). Runs only on refusals.
+ * @returns {Promise<Error|null>} the error to throw, or null to allow
+ */
+async function refusalFor(req, courseId, { allowExpired = false } = {}) {
+  const me = await requester(req);
+  if (!me || !courseId || !ObjectId.isValid(String(courseId))) return courseNotFoundError();
+  const ended = await CourseAssignment.findOne({ userId: new ObjectId(String(me._id)), courseId: new ObjectId(String(courseId)) })
+    .sort({ expiresAt: -1 }).select('expiresAt').lean();
+  if (!ended?.expiresAt) return courseNotFoundError();
+  return allowExpired ? null : accessEndedError(ended.expiresAt);
 }
 
 /**
@@ -64,12 +94,18 @@ export async function isLearnerRequest(req) {
   return me?.user_type === LEARNER;
 }
 
-/** No-op for super admins / store owners; throws 404 for a learner not assigned this course. */
-export async function assertLearnerCanAccessCourse(req, courseId) {
+/**
+ * No-op for super admins / store owners. For a learner: 404 when the course isn't assigned,
+ * 403 when the access has ended (unless allowExpired — read-only records such as certificates).
+ * @param {{ allowExpired?: boolean }} [options]
+ */
+export async function assertLearnerCanAccessCourse(req, courseId, { allowExpired = false } = {}) {
   const assigned = await learnerAssignedCourseIds(req);
   if (!assigned) return;
   // String() of an array (?courseId=a&courseId=b) never matches a single id, so it is refused.
-  if (!courseId || !assigned.has(String(courseId))) throw courseNotFoundError();
+  if (courseId && assigned.has(String(courseId))) return;
+  const refusal = await refusalFor(req, courseId, { allowExpired });
+  if (refusal) throw refusal;
 }
 
 /** Resolves the chapter's course, then as assertLearnerCanAccessCourse. Unknown chapter → 404. */
@@ -78,7 +114,8 @@ export async function assertLearnerCanAccessChapter(req, chapterId) {
   if (!assigned) return;
   if (!chapterId || !ObjectId.isValid(String(chapterId))) throw courseNotFoundError();
   const chapter = await Chapter.findById(String(chapterId)).select('courseId').lean();
-  if (!chapter || !assigned.has(String(chapter.courseId))) throw courseNotFoundError();
+  if (!chapter) throw courseNotFoundError();
+  if (!assigned.has(String(chapter.courseId))) throw (await refusalFor(req, chapter.courseId)) || courseNotFoundError();
 }
 
 /** Resolves the topic's (lesson / quiz / assignment) course, then as assertLearnerCanAccessCourse. */
@@ -87,7 +124,8 @@ export async function assertLearnerCanAccessTopic(req, topicId) {
   if (!assigned) return;
   if (!topicId || !ObjectId.isValid(String(topicId))) throw courseNotFoundError();
   const topic = await Topic.findById(String(topicId)).select('courseId').lean();
-  if (!topic || !assigned.has(String(topic.courseId))) throw courseNotFoundError();
+  if (!topic) throw courseNotFoundError();
+  if (!assigned.has(String(topic.courseId))) throw (await refusalFor(req, topic.courseId)) || courseNotFoundError();
 }
 
 /**
@@ -104,8 +142,8 @@ export async function assertLearnerCanAccessScope(req, { courseId, chapterId, to
 }
 
 /**
- * Assigned course ids as ObjectIds for a learner (to limit a course list to them), or
- * undefined for other accounts (no limit).
+ * Course ids a learner may open now (access not ended) as ObjectIds, to limit a course list to
+ * them, or undefined for other accounts (no limit).
  * @returns {Promise<mongoose.Types.ObjectId[]|undefined>}
  */
 export async function learnerCourseIdFilter(req) {
@@ -140,7 +178,7 @@ function cacheSet(cache, key, value) {
 
 /**
  * Course ids whose records point at this upload for learners: a lesson's video / image /
- * attachment, or a course intro video. A lesson's compressed copy for QA generation
+ * attachment, or a course intro video / supporting PDF. A lesson's compressed copy for QA generation
  * (compressedVideoUrl, which transcriptVideoUrl also points at) is deliberately not listed:
  * learners watch videoUrl and are refused the copy. Empty when nothing references the file.
  */
@@ -153,7 +191,7 @@ async function courseIdsOwningUpload(uploadUrl) {
         { videoUrl: uploadUrl }, { imageUrl: uploadUrl }, { 'attachments.url': uploadUrl },
       ],
     }).select('courseId').lean(),
-    Course.find({ intro_video: uploadUrl }).select('_id').lean(),
+    Course.find({ $or: [{ intro_video: uploadUrl }, { 'intro_pdfs.url': uploadUrl }] }).select('_id').lean(),
   ]);
   const owners = [...new Set([...topics.map(t => String(t.courseId)), ...courses.map(c => String(c._id))])];
   if (owners.length) cacheSet(uploadOwnersCache, uploadUrl, owners);

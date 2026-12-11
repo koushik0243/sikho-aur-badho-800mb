@@ -1,10 +1,12 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import { toast } from 'sonner';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
-import { selectUser, selectAuthReady } from '../../../redux/slices/authSlice';
+import { selectUser, selectAuthReady, updateSession } from '../../../redux/slices/authSlice';
+import ChangeSignInModal from './ChangeSignInModal';
+import { renewStoredToken } from '../../../utils/authSession';
 import apiServiceHandler from '../../../service/apiService';
 import { API_URL } from '../../../lib/constant';
 import s from "./Profile.module.css";
@@ -23,6 +25,12 @@ function formatLocalDate(date) {
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
+
+// The "Open my profile" button in the change-email code email opens this page with
+// ?verify=email: the change-email box then opens on its code step by itself.
+const VERIFY_EMAIL_LINK = /[?&]verify=email(&|$)/;
+const noSubscribe = () => () => {};
+const pageSearch = () => window.location.search;
 
 // UI toggle key -> server field name (server/users/user.model.js "Notification Preferences")
 const NOTIF_FIELD_MAP = {
@@ -133,6 +141,20 @@ export default function ProfilePage() {
   // response returns (_id, name, email, user_type, orgId, orgRole, status), so anything
   // else must come from here, not from `user`.
   const [profile, setProfile] = useState(null);
+  const dispatch = useDispatch();
+  // 'email' | 'phone' while the change-sign-in dialog is open.
+  const [signInModal, setSignInModal] = useState(null);
+  // Opened from the email link (?verify=email) until the learner closes the box.
+  const fromEmailLink = VERIFY_EMAIL_LINK.test(useSyncExternalStore(noSubscribe, pageSearch, () => ''));
+  const [linkHandled, setLinkHandled] = useState(false);
+  const openModal = signInModal || (fromEmailLink && !linkHandled ? 'email' : null);
+  function closeSignInModal() {
+    setSignInModal(null);
+    if (fromEmailLink && !linkHandled) {
+      setLinkHandled(true);
+      window.history.replaceState(window.history.state, '', window.location.pathname); // a refresh won't reopen it
+    }
+  }
   const [editOpen,   setEditOpen]   = useState(false);
   const [editForm,   setEditForm]   = useState({ name: '', dob: '', zipcode: '', address1: '' });
   const [editSaving, setEditSaving] = useState(false);
@@ -261,7 +283,7 @@ export default function ProfilePage() {
           <div className={s.avatarWrap}>
             {imgSrc
               ? <img src={imgSrc} alt={userName} className={s.avatarImg}/>
-              : <div className={s.avatarPlaceholder}>{userName.slice(0,2).toUpperCase()}</div>
+              : <div className={s.avatarPlaceholder}>{userName.split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase()}</div>
             }
             <button className={s.editAvatarBtn} title="Edit photo">{Icon.edit}</button>
           </div>
@@ -317,12 +339,20 @@ export default function ProfilePage() {
                 <span className={s.detailVal}>{fmtDate(birthDate)}</span>
               </div>
               <div className={s.detailItem}>
-                <span className={s.detailLabel}>Email</span>
-                <span className={s.detailVal}>{userEmail}</span>
+                <span className={s.detailLabel}>Email · sign-in</span>
+                <span className={s.detailValRow}>
+                  <span className={s.detailVal}>{userEmail}</span>
+                  <button type="button" className={s.changeLink} onClick={() => setSignInModal('email')}
+                    aria-label="Change your sign-in email">Change</button>
+                </span>
               </div>
               <div className={s.detailItem}>
-                <span className={s.detailLabel}>Mobile Number</span>
-                <span className={s.detailVal}>{userMobile}</span>
+                <span className={s.detailLabel}>Mobile Number · sign-in</span>
+                <span className={s.detailValRow}>
+                  <span className={s.detailVal}>{userMobile}</span>
+                  <button type="button" className={s.changeLink} onClick={() => setSignInModal('phone')}
+                    aria-label="Change your sign-in mobile number">{profile?.phone ? 'Change' : 'Add'}</button>
+                </span>
               </div>
               <div className={s.detailItem}>
                 <span className={s.detailLabel}>Zip code</span>
@@ -424,6 +454,22 @@ export default function ProfilePage() {
           </div>
         </div>
       </div>
+
+      {openModal && (
+        <ChangeSignInModal
+          mode={openModal}
+          fromEmailLink={!signInModal}
+          currentValue={openModal === 'email' ? profile?.email || user?.email || '' : profile?.phone || ''}
+          onClose={closeSignInModal}
+          onChanged={({ user: changed, token }) => {
+            if (!changed) return;
+            setProfile(prev => ({ ...(prev || {}), email: changed.email, phone: changed.phone }));
+            // The server's fresh token carries the new email; keep this tab signed in with it.
+            const renewed = renewStoredToken(token);
+            dispatch(updateSession({ user: { email: changed.email, phone: changed.phone }, token: renewed ? token : undefined }));
+          }}
+        />
+      )}
 
       {editOpen && (
         <div className={s.modalOverlay} onClick={() => !editSaving && setEditOpen(false)}>

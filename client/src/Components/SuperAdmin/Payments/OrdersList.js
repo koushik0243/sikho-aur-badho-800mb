@@ -10,7 +10,8 @@ import sPage from "./OrdersList.module.css";
 import ListFilterBar, { EMPTY_LIST_FILTERS, isDateRangeInvalid, listFilterParams } from '../ListFilterBar';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
-import { isCourseOrder, orderItemLabel, orderItemDetail } from '../../../lib/orderDisplay';
+import KpiRow from '../AdminKit/KpiRow';
+import { isCourseOrder, orderItemLabel, orderItemDetail, orderNumber } from '../../../lib/orderDisplay';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -67,6 +68,26 @@ function orderPageParams(filters, { page, sortKey, sortDir }) {
 
 const EMPTY_PAGE = { rows: [], total: 0, page: 1 };
 
+// Summary tiles above the table: Total clears the status filter, the others set it.
+const SUMMARY_TILES = [
+  { key: 'total',    label: 'Total orders', status: '',         tone: '' },
+  { key: 'success',  label: 'Paid',         status: 'success',  tone: 'good' },
+  { key: 'pending',  label: 'Pending',      status: 'pending',  tone: 'warn' },
+  { key: 'failed',   label: 'Failed',       status: 'failed',   tone: 'bad' },
+  { key: 'canceled', label: 'Canceled',     status: 'canceled', tone: '' },
+];
+
+const TileIcon = {
+  total:    <svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 1a1 1 0 000 2h1.22l.305 1.222a.997.997 0 00.01.042l1.358 5.43-.893.892C3.74 11.846 4.632 14 6.414 14H15a1 1 0 000-2H6.414l1-1H14a1 1 0 00.894-.553l3-6A1 1 0 0017 3H6.28l-.31-1.243A1 1 0 005 1H3zM16 16.5a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0zM6.5 18a1.5 1.5 0 100-3 1.5 1.5 0 000 3z" /></svg>,
+  success:  <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
+  pending:  <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" /></svg>,
+  failed:   <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" /></svg>,
+  canceled: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M13.477 14.89A6 6 0 015.11 6.524l8.367 8.368zm1.414-1.414L6.524 5.11a6 6 0 018.367 8.367zM18 10a8 8 0 11-16 0 8 8 0 0116 0z" clipRule="evenodd" /></svg>,
+};
+
+/** order/status-summary query: the list's filters without the status (tiles show every status). */
+const summaryParams = (filters) => listFilterParams({ ...filters, status: '' }, { orgParam: 'organizer_id', statusParam: 'status' });
+
 function StatusBadge({ status }) {
   const st = STATUS_BY_VALUE[status];
   return st
@@ -114,6 +135,21 @@ export default function OrdersList() {
       });
     return () => { cancelled = true; };
   }, [queryKey, dateRangeInvalid, page]);
+
+  // Count + amount per status for the same organization / dates (not the status filter).
+  const summaryKey = `${summaryParams(filters)}#${reloadToken}`;
+  const [summary, setSummary] = useState({ key: null, data: null });
+  const summaryLoading = !dateRangeInvalid && summary.key !== summaryKey;
+
+  useEffect(() => {
+    if (dateRangeInvalid) return undefined;
+    let cancelled = false;
+    const [query] = summaryKey.split('#');
+    apiServiceHandler('GET', `order/status-summary?${query}&t=${Date.now()}`)
+      .then(res => { if (!cancelled) setSummary({ key: summaryKey, data: res?.data ?? null }); })
+      .catch(() => { if (!cancelled) setSummary({ key: summaryKey, data: null }); });
+    return () => { cancelled = true; };
+  }, [summaryKey, dateRangeInvalid]);
 
   const fetchOrders = () => setReloadToken(n => n + 1);
 
@@ -203,11 +239,34 @@ export default function OrdersList() {
           <h1 className={s.pageTitle}>Orders</h1>
           <p className={s.pageSubtitle}>Credit package and course purchase orders</p>
         </div>
+        {/* Add Order: a course purchase for an organization (courses, learners, billing, discount,
+            payment), laid out like View Order. It creates the invoice too. */}
         <button className={s.btnAdd} onClick={() => router.push('/superadmin/payments/orders/add')}>
           <PlusIcon />
           Add Order
         </button>
       </div>
+
+      <KpiRow
+        dense
+        label="Orders by status"
+        items={SUMMARY_TILES.map(t => {
+          const tile = summary.data?.[t.key];
+          const shown = !summaryLoading && tile;
+          const active = filters.status === t.status;
+          return {
+            key: t.key,
+            label: t.label,
+            value: shown ? tile.count.toLocaleString('en-IN') : '—',
+            hint: shown ? fmtAmount(tile.amount) : '',
+            tone: t.tone,
+            icon: TileIcon[t.key],
+            active,
+            // Clicking the selected status tile again shows every status.
+            onClick: () => setFilter('status', active ? '' : t.status),
+          };
+        })}
+      />
 
       <div className={s.card}>
         <ListFilterBar
@@ -226,6 +285,7 @@ export default function OrdersList() {
               <tr>
                 <th className={s.checkTh}><input type="checkbox" aria-label="Select all orders on this page" checked={allSelected} onChange={toggleAll} /></th>
                 <th>#</th>
+                <th>Order / Invoice No</th>
                 <th style={sortable} onClick={() => toggleSort('org_name')}>Organization{sortArrow('org_name')}</th>
                 <th style={sortable} onClick={() => toggleSort('credit_title')}>Purchased Item{sortArrow('credit_title')}</th>
                 <th style={sortable} onClick={() => toggleSort('credit_amount')}>Amount{sortArrow('credit_amount')}</th>
@@ -237,9 +297,9 @@ export default function OrdersList() {
             </thead>
             <tbody>
               {loading ? (
-                <SkeletonRows columns={9} />
+                <SkeletonRows columns={10} />
               ) : pageRows.length === 0 ? (
-                <tr className={s.emptyRow}><td colSpan={9}><EmptyState>{hasFilters ? 'No orders match these filters.' : 'No orders found.'}</EmptyState></td></tr>
+                <tr className={s.emptyRow}><td colSpan={10}><EmptyState>{hasFilters ? 'No orders match these filters.' : 'No orders found.'}</EmptyState></td></tr>
               ) : pageRows.map((o, idx) => (
                 <tr key={o._id}>
                   <td className={s.checkTd}>
@@ -247,6 +307,10 @@ export default function OrdersList() {
                       checked={selected.includes(o._id)} onChange={() => toggleOne(o._id)} />
                   </td>
                   <td className={s.colMuted}>{(shownPage - 1) * LIMIT + idx + 1}</td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'nowrap' }}>
+                    <strong>{orderNumber(o)}</strong>
+                    <div style={{ color: '#6b7280' }}>{o.invoice_no || '—'}</div>
+                  </td>
                   <td>{o.organizer_id?.org_name || '—'}</td>
                   <td>
                     {isCourseOrder(o) && <span className={s.orderTypeTag}>Courses</span>}

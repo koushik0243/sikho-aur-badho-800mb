@@ -233,7 +233,7 @@ export default function UsersList() {
           <h1 className={s.pageTitle}>Users</h1>
           <p className={s.pageSubtitle}>Manage super admin users</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className={s.headerActions}>
           <button
             className={s.btnAdd}
             style={{ background: '#0b7b7b' }}

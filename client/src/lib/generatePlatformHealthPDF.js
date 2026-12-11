@@ -8,11 +8,11 @@ const pc = v => percentText(v).replace('—', '-');
 const vs = (v, versus) => (changeText(v) === null ? `no sales ${versus} to compare` : `${changeText(v).replace('−', '-')} vs ${versus}`);
 
 /**
- * Downloads the Platform Health report (the same data as the page) as an A4 PDF.
+ * Builds the Platform Health report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /report/platform-health
  * @param {{ periodText: string, courseRank: string, orgRank: string }} opts the period and the rankings chosen on the page
  */
-export async function generatePlatformHealthPDF(report, { periodText, courseRank, orgRank }) {
+export async function generatePlatformHealthPDF(report, { periodText, courseRank, orgRank, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Platform Health',
     subtitle: `As of ${ymdLabel(report.today)}   |   rankings & certificates: ${periodText}`,
@@ -78,5 +78,5 @@ export async function generatePlatformHealthPDF(report, { periodText, courseRank
   );
   pdf.note(`Learners are current; active learners are from the last ${dau.days} days; enrollments, certificates and revenue are for the period.`);
 
-  pdf.save(`platform-health_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`platform-health_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

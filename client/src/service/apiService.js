@@ -217,7 +217,7 @@ async function sendRequest(method, endpoint, payload, options = {}) {
       throw wrappedError;
     } else if (error.request) {
       // Request made but no response
-      throw new Error('No response from server. Please check your connection.');
+      throw new Error("We can't reach our server right now. Please check your internet connection and try again in a few minutes.");
     } else {
       // Something else happened
       const wrappedError = new Error(getErrorMessage(error));

@@ -82,7 +82,10 @@ export function runFfmpeg(args, timeoutMs, { onStdout } = {}) {
 
 const firstWord = (s) => (s || '').trim().split(/[\s,(]/)[0].toLowerCase();
 
-/** Codecs of the first video and audio streams ({ videoCodec, pixFmt, audioCodec }; '' when absent). */
+/**
+ * Codecs of the first video and audio streams ({ videoCodec, pixFmt, audioCodec }; '' when
+ * absent) and the length in seconds (durationSec; null when unknown).
+ */
 export async function probeVideo(filePath) {
   // With no output file, ffmpeg prints the stream list to stderr and exits with an error.
   const { stderr } = await runFfmpeg(['-hide_banner', '-nostdin', '-i', filePath], PROBE_TIMEOUT_MS);
@@ -94,7 +97,10 @@ export async function probeVideo(filePath) {
   const audioLine = streams.find(l => /: Audio: /.test(l)) || '';
   if (!videoLine && !audioLine) throw new Error('This file could not be read as a video.');
   const videoInfo = videoLine.split(': Video: ')[1] || '';
+  // "Duration: 00:12:34.56" — null when ffmpeg can't tell (e.g. "Duration: N/A").
+  const dur = stderr.match(/Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/);
   return {
+    durationSec: dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : null,
     videoCodec: firstWord(videoInfo),
     pixFmt: (videoInfo.match(/\b(yuvj?\d{3}p\w*|nv12|p010\w*|gray\w*|rgb\w*|bgr\w*)\b/) || [])[1] || '',
     audioCodec: firstWord(audioLine.split(': Audio: ')[1]),
@@ -145,8 +151,27 @@ async function convertToMp4(src, dest, plan) {
  * Throws when the file isn't a readable video.
  */
 export async function initialVideoStatus(filePath) {
-  const plan = planConversion(path.extname(filePath), await probeVideo(filePath));
-  return plan === 'none' ? 'ready' : 'processing';
+  return (await inspectVideo(filePath)).status;
+}
+
+/**
+ * initialVideoStatus plus the video's length: { status, durationSec } (durationSec null
+ * when unknown). Throws when the file isn't a readable video.
+ */
+export async function inspectVideo(filePath) {
+  const probe = await probeVideo(filePath);
+  const plan = planConversion(path.extname(filePath), probe);
+  return { status: plan === 'none' ? 'ready' : 'processing', durationSec: probe.durationSec };
+}
+
+/** Seconds → { duration_hr, duration_min, duration_sec } (whole numbers, as stored on a topic). */
+export function durationFields(totalSec) {
+  const s = Math.max(0, Math.round(Number(totalSec) || 0));
+  return {
+    duration_hr: String(Math.floor(s / 3600)),
+    duration_min: String(Math.floor((s % 3600) / 60)),
+    duration_sec: String(s % 60),
+  };
 }
 
 const inFlight = new Set();

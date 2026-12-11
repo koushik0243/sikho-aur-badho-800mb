@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import { kit as k, PageHeader, KpiTiles, Card, Pill, Pager, SkeletonRows, KitIcon } from '../PageKit/PageKit';
-import { isCourseOrder, orderItemLabel, orderItemDetail } from '../../../lib/orderDisplay';
+import { isCourseOrder, orderItemLabel, orderItemDetail, orderNumber } from '../../../lib/orderDisplay';
 
 const LIMIT = 10;
 
@@ -107,6 +107,7 @@ export default function OrdersPage() {
             <thead>
               <tr>
                 <th>#</th>
+                <th>Order / Invoice no</th>
                 <th>Date</th>
                 <th>Purchased</th>
                 <th>Details</th>
@@ -117,8 +118,8 @@ export default function OrdersPage() {
               </tr>
             </thead>
             <tbody>
-              {loading ? <SkeletonRows cols={8} /> : paged.length === 0 ? (
-                <tr><td colSpan={8} className={k.empty}>No orders yet.</td></tr>
+              {loading ? <SkeletonRows cols={9} /> : paged.length === 0 ? (
+                <tr><td colSpan={9} className={k.empty}>No orders yet.</td></tr>
               ) : paged.map((o, i) => {
                 const statusKey = (o.status || 'pending').toLowerCase();
                 const sc = STATUS_CFG[statusKey] ?? { label: o.status || '—' };
@@ -130,9 +131,13 @@ export default function OrdersPage() {
                 return (
                   <tr key={o._id ?? i}>
                     <td className={k.idx}>{(page - 1) * LIMIT + i + 1}</td>
-                    <td>{fmtDate(o.purchase_date || o.createdAt)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <span className={`${k.mono} ${k.strong}`}>{orderNumber(o)}</span>
+                      {o.invoice_no && <div className={`${k.mono} ${k.muted}`}>{o.invoice_no}</div>}
+                    </td>
+                    <td className={k.nowrap}>{fmtDate(o.purchase_date || o.createdAt)}</td>
                     <td className={k.strong}>{orderItemLabel(o)}</td>
-                    <td className={k.muted}>{isCourseOrder(o) ? orderItemDetail(o) : `${creditRange} credits`}</td>
+                    <td className={`${k.muted} ${k.nowrap}`}>{isCourseOrder(o) ? orderItemDetail(o) : `${creditRange} credits`}</td>
                     <td className={`${k.num} ${k.strong}`}>{fmtAmount(o.credit_amount)}</td>
                     <td style={{ textTransform: 'capitalize' }}>{o.payment_gateway || '—'}</td>
                     <td><Pill tone={STATUS_TONE[statusKey] || 'neutral'}>{sc.label}</Pill></td>

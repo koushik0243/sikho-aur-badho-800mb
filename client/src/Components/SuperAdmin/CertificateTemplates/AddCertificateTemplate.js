@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
@@ -274,6 +274,14 @@ export default function AddCertificateTemplate() {
   const [submitting, setSubmitting] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const { wrapRef, frameRef, handleLoad, wrapStyle, frameStyle } = useScaledIframePreview();
+  // The default template is in the server HTML, so its srcDoc can finish loading before
+  // hydration attaches onLoad — then the preview never got scaled (cut off on phones, cut
+  // at 520px on desktop). Measure it once the frame is attached in that case (next frame,
+  // so the wrapper's ref — attached after this child's — is set too).
+  const attachFrame = useCallback((el) => {
+    frameRef.current = el;
+    if (el?.contentDocument?.readyState === 'complete') requestAnimationFrame(handleLoad);
+  }, [frameRef, handleLoad]);
 
   function validate() {
     const e = {};
@@ -349,7 +357,7 @@ export default function AddCertificateTemplate() {
               <label className={s.label}>Live Preview</label>
               <div className={s.previewPane} ref={wrapRef} style={wrapStyle}>
                 <iframe
-                  ref={frameRef}
+                  ref={attachFrame}
                   className={s.previewPaneFrame}
                   style={frameStyle}
                   srcDoc={previewHtml}

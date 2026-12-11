@@ -335,3 +335,8 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Phone: the title block gets its own line, so header buttons move under it instead of squeezing the title */
+@media (max-width: 480px) {
+  .pageHeader.pageHeader > :first-child { flex: 1 1 100%; min-width: 0; }
+}

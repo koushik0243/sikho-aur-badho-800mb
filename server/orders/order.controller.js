@@ -1,6 +1,7 @@
 import express from 'express';
 import * as OrderHelper from './order.service.js';
 import { purchaseCoursesForOrganization, updateCourseOrderPayment } from './order.course_purchase.js';
+import { createdBySnapshot } from '../_helpers/createdBy.js';
 import { startRazorpayCheckout, confirmRazorpayPayment, cancelRazorpayCheckout, expireStaleCheckouts } from './order.razorpay_checkout.js';
 import { razorpayPublicConfig } from './razorpay.js';
 import { pageParams } from './order.list_sort.js';
@@ -23,7 +24,9 @@ async function canSeeOrder(req, order) {
     return Boolean(me.orgId) && orderOrg === String(me.orgId);
 }
 
-// POST /purchase-courses { orgId, items: [{ courseId, learners }], paymentMode, paymentDetails }
+// POST /purchase-courses { orgId, items: [{ courseId, learners }], paymentMode, paymentDetails,
+//   billing: { name, gst_no, email, phone, address1, address2, city, state, country, pincode, po_number },
+//   discount?: { type: 'none'|'amount'|'percent', value, promoCode }, saveToOrganization? }
 // Super admin only (Add Organization Course → Payment): buys for that organization with the
 // payment it recorded; the order is recorded as the organization's own purchase.
 // Store owners pay online instead (POST /razorpay/checkout).
@@ -38,6 +41,11 @@ const purchaseCoursesForOrg = async (req, res, next) => {
             items: req.body?.items,
             paymentMode: req.body?.paymentMode,
             paymentDetails: req.body?.paymentDetails,
+            billing: req.body?.billing,
+            discount: req.body?.discount,
+            saveToOrganization: req.body?.saveToOrganization === true,
+            benefitsNote: req.body?.benefitsNote,
+            createdBy: await createdBySnapshot(req),
         });
         res.status(200).json({ status: 200, message: "Order placed successfully.", data });
     } catch (error) {
@@ -47,7 +55,9 @@ const purchaseCoursesForOrg = async (req, res, next) => {
 
 // ── Store owner cart → Razorpay (order.razorpay_checkout.js) ──────────────────────────
 // GET  /razorpay/config               { configured, keyId, mode } — keyId is public
-// POST /razorpay/checkout  { items }  priced pending order + Razorpay order to open Checkout
+// POST /razorpay/checkout  { items, billing, shipping? }  priced pending order + Razorpay order
+//                          to open Checkout (billing / shipping: order.billing.js; GST by the
+//                          billing state; no shipping = ship to the billing address)
 // POST /razorpay/verify    { orderId, razorpayOrderId, razorpayPaymentId, signature }
 // POST /razorpay/cancel    { orderId }  Checkout closed without paying
 async function ownOrgId(req) {
@@ -66,7 +76,13 @@ const razorpayConfig = (req, res) => {
 
 const razorpayCheckout = async (req, res, next) => {
     try {
-        const data = await startRazorpayCheckout({ orgId: await ownOrgId(req), items: req.body?.items });
+        const data = await startRazorpayCheckout({
+            orgId: await ownOrgId(req),
+            items: req.body?.items,
+            billing: req.body?.billing,
+            shipping: req.body?.shipping,
+            createdBy: await createdBySnapshot(req),
+        });
         res.status(200).json({ status: 200, message: data.paid ? "Order placed successfully." : "Payment started.", data });
     } catch (error) {
         next(error);
@@ -115,7 +131,7 @@ const updateOrderPayment = async (req, res, next) => {
 
 const createOrder = async (req, res, next) => {
     try {
-        const data = await OrderHelper.createOrder(req.body);
+        const data = await OrderHelper.createOrder(req.body, await createdBySnapshot(req));
         res.status(200).json({ status: 200, message: "Successfully added.", data });
     } catch (error) {
         next(error);
@@ -179,6 +195,19 @@ const listOrderPagination = async (req, res, next) => {
     }
 };
 
+// GET /status-summary?organizer_id&credit_id&date_from&date_to — count + amount per status for
+// the Orders list tiles (a status filter is ignored; a store owner only gets their own org's).
+const orderStatusSummary = async (req, res, next) => {
+    try {
+        const filters = await scopedFilters(req);
+        await expireStaleCheckouts(filters.organizer_id || null); // count them as the list shows them
+        const data = await OrderHelper.getOrderStatusSummary(filters);
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+    } catch (error) {
+        next(error);
+    }
+};
+
 const deleteOrder = async (req, res, next) => {
     try {
         const data = await OrderHelper.deleteOrder(req.params.id);
@@ -196,6 +225,7 @@ Router.post('/razorpay/verify',   razorpayVerify);
 Router.post('/razorpay/cancel',   razorpayCancel);
 Router.get('/list',              listOrder);
 Router.get('/list-pagination',   listOrderPagination);
+Router.get('/status-summary',    orderStatusSummary);
 Router.get('/edit/:id',          editOrder);
 Router.put('/update/:id',        updateOrder);
 Router.put('/payment/:id',       updateOrderPayment);

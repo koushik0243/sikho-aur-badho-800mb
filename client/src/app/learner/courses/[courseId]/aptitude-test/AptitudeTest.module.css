@@ -1,5 +1,6 @@
 .page {
-  min-height: calc(100vh - 64px);
+  /* Content is top-aligned; a viewport-high min-height only added a stray scroll
+     (shell top bar 58px + content padding made the page ~40px taller than the window). */
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -841,3 +842,9 @@
 
 /* Voice answer: live preview of the phrase being spoken (confirmed text follows after each pause) */
 .livePreview { color: #8a9a9a; font-style: italic; }
+
+/* Spoken answers can be in Hindi (Devanagari) as well as English: list fonts that have
+   Devanagari so Hindi shows as proper Hindi text next to English, on every system. */
+.answerBox {
+  font-family: var(--font-geist-sans), 'Nirmala UI', 'Noto Sans Devanagari', Mangal, 'Segoe UI', Arial, sans-serif;
+}

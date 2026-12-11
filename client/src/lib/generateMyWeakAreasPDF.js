@@ -7,11 +7,11 @@ const pr = v => percentText(v).replace('—', '-');
 const PRIORITY_RGB = new Map(Object.values(PRIORITY).map(v => [v.label.replace(' priority', ''), v.rgb]));
 
 /**
- * Downloads the learner's Weak Areas report (the same data as the page) as an A4 PDF.
+ * Builds the learner's Weak Areas report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /my-report/weak-areas
  * @param {{ course: string }} opts
  */
-export async function generateMyWeakAreasPDF(report, { course }) {
+export async function generateMyWeakAreasPDF(report, { course, output } = {}) {
   const pdf = await createReportPdf({
     title: 'My Weak Areas',
     subtitle: `${report.me?.name || 'Me'}   |   ${course}`,
@@ -60,5 +60,5 @@ export async function generateMyWeakAreasPDF(report, { course }) {
   pdf.section('How weak areas are found', 24);
   pdf.note(rulesText(report.rules).map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`my-weak-areas_${todayYMD()}.pdf`);
+  return pdf.save(`my-weak-areas_${todayYMD()}.pdf`, output);
 }

@@ -2,14 +2,19 @@
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useSelector, useDispatch } from 'react-redux';
 import { selectUser, selectUserType, selectAuthReady, selectIsAuthenticated, clearAuth, USER_TYPE_ROUTES } from '../../redux/slices/authSlice';
 
 // Only super admin accounts may use these pages; anyone else is sent to their own dashboard.
 const ACCOUNT_TYPE = 'superadmin';
 import useAuthGuard from '../../hooks/useAuthGuard';
-import { signOut } from '../../utils/authSession';
+import { signOut, loginPath } from '../../utils/authSession';
+import NotificationBell from '../NotificationBell/NotificationBell';
 import s from "./SuperAdminShell.module.css";
+
+// Super admin → Setting (sidebar item and account menu).
+const SETTINGS_PATH = '/superadmin/settings';
 
 // ── Section data ────────────────────────────────────────────────
 const SECTIONS = [
@@ -84,6 +89,10 @@ const SECTIONS = [
       {
         id: 'assign-user-course', label: 'Assign User Course', path: '/superadmin/user-course-assignment',
         icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M10.394 2.08a1 1 0 00-.788 0l-7 3a1 1 0 000 1.84L5.25 8.051a.999.999 0 01.356-.257l4-1.714a1 1 0 11.788 1.838L7.667 9.088l1.94.831a1 1 0 00.787 0l7-3a1 1 0 000-1.838l-7-3zM3.31 9.397L5 10.12v4.102a8.969 8.969 0 00-1.05-.174 1 1 0 01-.89-.89 11.115 11.115 0 01.25-3.762zM9.3 16.573A9.026 9.026 0 007 14.935v-3.957l1.818.78a3 3 0 002.364 0l5.508-2.361a11.026 11.026 0 01.25 3.762 1 1 0 01-.89.89 8.968 8.968 0 00-5.35 2.524 1 1 0 01-1.4 0zM6 18a1 1 0 001-1v-2.065a8.935 8.935 0 00-2-.712V17a1 1 0 001 1z" /></svg>,
+      },
+      {
+        id: 'organization-learners', label: 'Organization Learner Lists', path: '/superadmin/organization-learners',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z" /></svg>,
       },
       { id: 'organizations-separator-2', separator: true },
       {
@@ -207,15 +216,36 @@ const SECTIONS = [
         id: 'support-tickets', label: 'Support Tickets', path: '/superadmin/support-tickets',
         icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7zM7 9H5v2h2V9zm8 0h-2v2h2V9zM9 9h2v2H9V9z" clipRule="evenodd" /></svg>,
       },
+      {
+        // Platform-wide settings (CGST / SGST). Also in the top-right account menu.
+        id: 'platform-settings', label: 'Setting', path: SETTINGS_PATH,
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M5 4a1 1 0 00-2 0v7.268a2 2 0 000 3.464V16a1 1 0 102 0v-1.268a2 2 0 000-3.464V4zM11 4a1 1 0 10-2 0v1.268a2 2 0 000 3.464V16a1 1 0 102 0V8.732a2 2 0 000-3.464V4zM16 3a1 1 0 011 1v7.268a2 2 0 010 3.464V16a1 1 0 11-2 0v-1.268a2 2 0 010-3.464V4a1 1 0 011-1z" /></svg>,
+      },
+      {
+        id: 'audit-log', label: 'Audit Log', path: '/superadmin/audit-log',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z" /><path fillRule="evenodd" d="M4 5a2 2 0 012-2 3 3 0 003 3h2a3 3 0 003-3 2 2 0 012 2v11a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm9.707 5.707a1 1 0 00-1.414-1.414L9 12.586l-1.293-1.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
+      },
     ],
   },
 ];
+
+// Older pages pass ids that aren't menu items: point them at the menu item they belong to.
+const MENU_ALIASES = {
+  courses: 'course-builder',
+  'course-category': 'category-subcategory',
+  'course-subcategory': 'category-subcategory',
+};
+// Pages with no menu item of their own: the breadcrumb label and the menu section to open.
+const UNLISTED_PAGES = {
+  permissions: { label: 'Permissions', section: 'settings' },
+};
 
 function getSectionForItem(itemId) {
   for (const sec of SECTIONS) {
     if (sec.items.some(i => i.id === itemId)) return sec;
   }
-  return SECTIONS[0];
+  const unlisted = UNLISTED_PAGES[itemId];
+  return (unlisted && SECTIONS.find(sec => sec.id === unlisted.section)) || SECTIONS[0];
 }
 
 const Icon = {
@@ -229,9 +259,9 @@ const Icon = {
       <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
     </svg>
   ),
-  editProfile: (
+  settings: (
     <svg viewBox="0 0 20 20" fill="currentColor">
-      <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
+      <path fillRule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clipRule="evenodd" />
     </svg>
   ),
   logout: (
@@ -255,7 +285,13 @@ const Icon = {
     </svg>
   ),
 };
-export default function SuperAdminShell({ children, activeSection = 'dashboard' }) {
+/**
+ * @param {{ children: React.ReactNode, activeSection?: string, pageCrumb?: string }} props
+ *   pageCrumb: optional last breadcrumb after the section, e.g. the course being edited
+ *   ("Super Admin / Course Builder / My Course"); the section then links back to its list.
+ */
+export default function SuperAdminShell({ children, activeSection: pageSection = 'dashboard', pageCrumb }) {
+  const activeSection = MENU_ALIASES[pageSection] || pageSection;
   const user          = useSelector(selectUser);
   const authReady     = useSelector(selectAuthReady);
   const isAuthed      = useSelector(selectIsAuthenticated);
@@ -268,7 +304,7 @@ export default function SuperAdminShell({ children, activeSection = 'dashboard' 
   // rejected a stale/expired token), stop rendering this portal and bounce to login
   // instead of silently showing an empty shell with no data.
   useEffect(() => {
-    if (authReady && !isAuthed) router.replace('/login');
+    if (authReady && !isAuthed) router.replace(loginPath()); // back to this page after signing in
   }, [authReady, isAuthed, router]);
 
   // Signed in as another account type (e.g. a learner opening a super admin link): send
@@ -314,33 +350,14 @@ export default function SuperAdminShell({ children, activeSection = 'dashboard' 
       setPanelOpen(true);
     }
   }, []);
-  const [notifOpen, setNotifOpen] = useState(false);
-  const notifRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
-
-  const [notifications, setNotifications] = useState([
-    { id: 1, time: '1d' },
-    { id: 2, time: '1d' },
-    { id: 3, time: '1d' },
-    { id: 4, time: '1d' },
-    { id: 5, time: '1d' },
-    { id: 6, time: '1d' },
-  ]);
+  // Bell feed loads once this is a signed-in super admin (old OTP tokens carry no type).
+  const notificationsEnabled = authReady && isAuthed && (!accountType || accountType === ACCOUNT_TYPE);
 
   useEffect(() => {
     setOpenSection(getSectionForItem(activeSection));
   }, [activeSection]);
-
-  useEffect(() => {
-    function handleClickOutside(e) {
-      if (notifRef.current && !notifRef.current.contains(e.target)) {
-        setNotifOpen(false);
-      }
-    }
-    if (notifOpen) document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [notifOpen]);
 
   useEffect(() => {
     function handleClickOutside(e) {
@@ -352,8 +369,6 @@ export default function SuperAdminShell({ children, activeSection = 'dashboard' 
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [userMenuOpen]);
 
-  function handleClearAll() { setNotifications([]); }
-  function handleDismiss(id) { setNotifications(prev => prev.filter(n => n.id !== id)); }
 
   // Own Logout: clears the login and opens the login page (no "session ended" message).
   function handleLogout() {
@@ -365,7 +380,7 @@ export default function SuperAdminShell({ children, activeSection = 'dashboard' 
   const initials = userName.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
   const activeItem = SECTIONS.flatMap(sec => sec.items).find(i => i.id === activeSection);
-  const currentPageLabel = activeItem?.label || 'Dashboard';
+  const currentPageLabel = activeItem?.label || UNLISTED_PAGES[activeSection]?.label || 'Dashboard';
 
   return (
     <div className={s.shell} data-superadmin="true">
@@ -445,56 +460,27 @@ export default function SuperAdminShell({ children, activeSection = 'dashboard' 
           <div className={s.topbarLogo}>
             <img src="/logo.png" alt="sikhoaurbadho" className={s.logoImg} />
           </div>
-          <div className={s.breadcrumb}>
-            Super Admin / <strong>{currentPageLabel}</strong>
-          </div>
+          <nav className={s.breadcrumb} aria-label="Breadcrumb">
+            Super Admin / {pageCrumb ? (
+              <>
+                {activeItem?.path
+                  ? <Link href={activeItem.path} className={s.breadcrumbLink}>{currentPageLabel}</Link>
+                  : currentPageLabel}
+                {' / '}
+                <strong className={s.breadcrumbCurrent} title={pageCrumb} aria-current="page">{pageCrumb}</strong>
+              </>
+            ) : <strong aria-current="page">{currentPageLabel}</strong>}
+          </nav>
         </div>
         <div className={s.topbarActions}>
           <button className={s.topbarBtn} title="Help">{Icon.help}</button>
-          <div className={s.notifWrapper} ref={notifRef}>
-            <button
-              className={s.topbarBtn}
-              title="Notifications"
-              onClick={() => setNotifOpen(o => !o)}
-            >
-              {Icon.bell}
-              {notifications.length > 0 && (
-                <span className={s.notifBadge}>{notifications.length}</span>
-              )}
-            </button>
-
-              {notifOpen && (
-                <div className={s.notifDropdown}>
-                  <div className={s.notifHeader}>
-                    <div>
-                      <div className={s.notifTitle}>Notifications</div>
-                      <div className={s.notifSubtitle}>Total Numbers of Notifications</div>
-                    </div>
-                    <button className={s.notifClearAll} onClick={handleClearAll}>Clear All</button>
-                  </div>
-                  <div className={s.notifList}>
-                    {notifications.length === 0 ? (
-                      <div className={s.notifEmpty}>No notifications</div>
-                    ) : (
-                      notifications.map(n => (
-                        <div key={n.id} className={s.notifItem}>
-                          <span className={s.notifItemIcon}>{Icon.bell}</span>
-                          <span className={s.notifItemText}>
-                            Lorem Ipsum is <strong>simply dummy text</strong> of the printing...
-                          </span>
-                          <span className={s.notifItemTime}>{n.time}</span>
-                          <button
-                            className={s.notifItemMenu}
-                            onClick={() => handleDismiss(n.id)}
-                            title="Dismiss"
-                          >···</button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+          <NotificationBell
+            enabled={notificationsEnabled}
+            icon={Icon.bell}
+            wrapperClassName={s.notifWrapper}
+            buttonClassName={s.topbarBtn}
+            dropdownClassName={s.notifDropdown}
+          />
             <div className={s.userMenuWrapper} ref={userMenuRef}>
               <button
                 className={s.avatarBtn}
@@ -513,13 +499,11 @@ export default function SuperAdminShell({ children, activeSection = 'dashboard' 
                     </div>
                   </div>
                   <div className={s.userMenuDivider} />
-                  {user?._id && (
-                    <button type="button" className={s.userMenuItem}
-                      onClick={() => { setUserMenuOpen(false); router.push(`/superadmin/user/${user._id}/edit`); }}>
-                      <span className={s.userMenuLogoutIcon}>{Icon.editProfile}</span>
-                      Edit Profile
-                    </button>
-                  )}
+                  <button type="button" className={s.userMenuItem}
+                    onClick={() => { setUserMenuOpen(false); router.push(SETTINGS_PATH); }}>
+                    <span className={s.userMenuLogoutIcon}>{Icon.settings}</span>
+                    Setting
+                  </button>
                   <button className={s.userMenuLogout} onClick={handleLogout}>
                     <span className={s.userMenuLogoutIcon}>{Icon.logout}</span>
                     Logout

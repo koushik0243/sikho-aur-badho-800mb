@@ -5,11 +5,11 @@ import { createReportPdf } from './reportPdf';
 const GREEN = [21, 128, 61], GRAY = [156, 163, 175];
 
 /**
- * Downloads the Trainees report (the same data as the page) as an A4 PDF.
+ * Builds the Trainees report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /report/trainees
  * @param {{ periodText: string, organization: string, course: string, oneCourse: boolean }} opts
  */
-export async function generateTraineePDF(report, { periodText, organization, course, oneCourse }) {
+export async function generateTraineePDF(report, { periodText, organization, course, oneCourse, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Trainee Report',
     subtitle: `Enrolled ${periodText}   |   ${organization}   |   ${course}`,
@@ -66,5 +66,5 @@ export async function generateTraineePDF(report, { periodText, organization, cou
     pdf.tableNote(`Showing ${report.trainees.length} of ${report.traineeCount} enrollments (dropouts first).`);
   }
 
-  pdf.save(`trainee-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`trainee-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

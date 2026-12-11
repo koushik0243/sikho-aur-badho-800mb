@@ -8,8 +8,12 @@ import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import { useStoreCart, clampLearners, MAX_LEARNERS_PER_ITEM } from '../../../lib/storeCart';
 import { kit as k, PageHeader, Card, Pill, KitIcon } from '../PageKit/PageKit';
-import { coursePrice, formatPrice, lineTotal, gstOn, formatPercent } from './cartFormat';
+import { coursePrice, formatPrice, lineTotal } from './cartFormat';
+import { gstFor, gstLineLabel } from '../../../lib/gstLines';
 import { openRazorpayCheckout } from '../../../lib/razorpayCheckout';
+import { EMPTY_BILLING, billingFromOrg, billingErrors, shippingFromBilling, supplyTypeFor } from '../../../lib/orderBilling';
+import RemoveCourseDialog from './RemoveCourseDialog';
+import CheckoutAddresses from './CheckoutAddresses';
 import s from './Cart.module.css';
 
 const ALL_COURSES_PATH = '/storeowner/all-courses';
@@ -42,21 +46,56 @@ export default function Cart() {
   const [payStep, setPayStep] = useState('');   // what's happening while paying, for the button
   // Razorpay: { configured, mode: 'test' | 'live' } — test keys = sandbox, live keys = real money.
   const [gateway, setGateway] = useState(null);
-  // GST % set by the super admin (null while loading; checkout waits for it).
-  const [gstPercent, setGstPercent] = useState(null);
+  // GST set by the super admin (null while loading; checkout waits for it): { cgst, sgst, igst,
+  // companyState, companyStateCode } — IGST when the billing state is another state than the
+  // company's, else CGST + SGST.
+  const [gstRates, setGstRates] = useState(null);
+  // Cart row waiting for "Remove course from cart?" to be confirmed, or null.
+  const [removing, setRemoving] = useState(null);
+  // The billing and shipping addresses for the order and its invoice (start from the
+  // organization's saved details). While sameAsBilling, the order ships to the billing address.
+  const [billing, setBilling] = useState(EMPTY_BILLING);
+  const [ownShipping, setOwnShipping] = useState(() => shippingFromBilling(EMPTY_BILLING));
+  const [sameAsBilling, setSameAsBilling] = useState(true);
+  const [loadedOrgId, setLoadedOrgId] = useState(null); // whose saved address has been loaded
+  const [showAddressErrors, setShowAddressErrors] = useState(false);
+  const orgId = user?.orgId ? String(user.orgId?._id ?? user.orgId) : '';
+  // Ready once the account is known and its organization's address is in (none to load without one).
+  const addressesLoaded = Boolean(user?._id) && (!orgId || loadedOrgId === orgId);
 
   useEffect(() => {
     let cancelled = false;
+    const failed = () => toast.warning('Could not load the GST rates. Please refresh the page.');
     apiServiceHandler('GET', 'setting/gst')
       .then(res => {
-        const n = Number(res?.data?.gst_percent);
+        const cgst = Number(res?.data?.cgst_percent);
+        const sgst = Number(res?.data?.sgst_percent);
+        const igst = Number(res?.data?.igst_percent ?? cgst + sgst);
+        const applies = res?.data?.applies || {};
         if (cancelled) return;
-        if (Number.isFinite(n) && n >= 0) setGstPercent(n);
-        else toast.warning('Could not load the GST rate. Please refresh the page.');
+        if ([cgst, sgst, igst].every(n => Number.isFinite(n) && n >= 0)) {
+          setGstRates({ cgst, sgst, igst, companyState: applies.company_state || '', companyStateCode: applies.company_state_code || '' });
+        } else failed();
       })
-      .catch(() => { if (!cancelled) toast.warning('Could not load the GST rate. Please refresh the page.'); });
+      .catch(() => { if (!cancelled) failed(); });
     return () => { cancelled = true; };
   }, []);
+
+  // The organization's saved details start the billing address.
+  useEffect(() => {
+    if (!orgId) return undefined;
+    let cancelled = false;
+    apiServiceHandler('GET', `organization/edit/${encodeURIComponent(orgId)}`)
+      .then(res => {
+        if (cancelled || !res?.data) return;
+        const saved = billingFromOrg(res.data);
+        setBilling(saved);
+        setOwnShipping(shippingFromBilling(saved));
+      })
+      .catch(() => { if (!cancelled) toast.warning('Could not load your saved address. Please enter the billing address.'); })
+      .finally(() => { if (!cancelled) setLoadedOrgId(orgId); });
+    return () => { cancelled = true; };
+  }, [orgId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,7 +118,7 @@ export default function Cart() {
   }, []);
 
   const loading = courses === null;
-  const gstReady = gstPercent !== null;
+  const gstReady = gstRates !== null;
   const amountsReady = !loading && gstReady;
   const byId = new Map((courses || []).map(c => [String(c._id), c]));
   const rows = cart.items.map(item => {
@@ -92,13 +131,33 @@ export default function Cart() {
   const available = rows.filter(priced);
   const unavailable = loading ? 0 : rows.length - available.length;
   const totalLearners = available.reduce((n, r) => n + r.learners, 0);
-  // Same sums as the server: course amount + GST on it = what Razorpay charges.
+  // Same sums as the server: course amount plus GST (CGST + SGST, or IGST for another
+  // state) = what Razorpay charges.
   const courseAmount = Math.round(available.reduce((n, r) => n + r.total, 0) * 100) / 100;
-  const gstAmount = gstOn(courseAmount, gstPercent ?? 0);
+  // Place of supply = the billing state (same rule as the server's gst_place.js).
+  const supplyType = gstRates ? supplyTypeFor(billing.state, gstRates.companyState, gstRates.companyStateCode) : 'intra';
+  const { gstAmount, lines: gstLines } = gstFor(courseAmount, gstRates, supplyType);
   const grandTotal = Math.round((courseAmount + gstAmount) * 100) / 100;
   const needsPayment = grandTotal > 0;
   const paymentReady = !needsPayment || gateway?.configured === true;
-  const canPlace = amountsReady && !placing && available.length > 0 && unavailable === 0 && gateway !== null && paymentReady;
+  const canPlace = amountsReady && addressesLoaded && !placing && available.length > 0 && unavailable === 0 && gateway !== null && paymentReady;
+
+  const shipping = sameAsBilling ? shippingFromBilling(billing) : ownShipping;
+  const addressErrors = {
+    billing: billingErrors(billing),
+    shipping: sameAsBilling ? {} : billingErrors(ownShipping, { nameLabel: 'Name' }),
+  };
+  const hasAddressErrors = Object.keys(addressErrors.billing).length + Object.keys(addressErrors.shipping).length > 0;
+
+  function setBillingField(key, value) { setBilling(prev => ({ ...prev, [key]: value })); }
+  function setShippingField(key, value) { setOwnShipping(prev => ({ ...prev, [key]: value })); }
+  function changeSameAsBilling(same) {
+    // Unticking keeps the copied billing address as the starting point.
+    if (!same) setOwnShipping(shippingFromBilling(billing));
+    setSameAsBilling(same);
+  }
+  /** Addresses as sent: GSTINs without spaces, in capitals. */
+  const cleanAddress = (addr) => ({ ...addr, gst_no: String(addr.gst_no || '').replace(/\s/g, '').toUpperCase() });
 
   function orderPlaced(orderId, message) {
     cart.clear();
@@ -110,6 +169,13 @@ export default function Cart() {
   // Checkout the server verifies the payment, then adds the courses and learners.
   async function placeOrder() {
     if (!canPlace) return;
+    if (hasAddressErrors) {
+      setShowAddressErrors(true);
+      // The first field with a problem, in page order, once the messages are drawn.
+      requestAnimationFrame(() => document.querySelector('#checkout-addresses [aria-invalid="true"]')?.focus());
+      toast.warning(`Please check the ${Object.keys(addressErrors.billing).length ? 'billing' : 'shipping'} address.`);
+      return;
+    }
     setPlacing(true);
     setPayStep('Starting payment…');
     let started = null;
@@ -117,6 +183,8 @@ export default function Cart() {
     try {
       const res = await apiServiceHandler('POST', 'order/razorpay/checkout', {
         items: available.map(r => ({ courseId: r.courseId, learners: r.learners })),
+        billing: cleanAddress(billing),
+        shipping: cleanAddress(shipping),
       });
       started = res?.data;
       if (started?.paid) { // nothing to charge — placed straight away
@@ -189,11 +257,29 @@ export default function Cart() {
     );
   }
 
+  function confirmRemove() {
+    const row = removing;
+    setRemoving(null);
+    if (!row) return;
+    cart.remove(row.courseId);
+    toast.success(`${row.course?.title || 'Course'} removed from your cart.`);
+  }
+
   return (
     <div className={k.page}>
+      <RemoveCourseDialog
+        course={removing ? {
+          title: removing.course?.title || 'This course',
+          learners: removing.learners,
+          amount: removing.course && removing.unit > 0 ? formatPrice(removing.total) : '',
+        } : null}
+        onConfirm={confirmRemove}
+        onCancel={() => setRemoving(null)}
+      />
       <PageHeader title="Cart" sub="Choose how many learners you are buying each course for." actions={continueBtn} />
 
       <div className={s.layout}>
+        <div className={s.mainCol}>
         <Card title="Courses in your cart" flush
           meta={<Pill tone="neutral">{rows.length} course{rows.length !== 1 ? 's' : ''}</Pill>}>
           <div className={k.tableWrap}>
@@ -218,6 +304,11 @@ export default function Cart() {
                             {[r.course.catId?.title, r.course.level].filter(Boolean).join(' · ')}
                           </span>
                         )}
+                        {!loading && r.course && Number(r.course.expiration_days) > 0 && (
+                          <span className={s.courseMeta}>
+                            Learners can be assigned for {r.course.expiration_days} day{Number(r.course.expiration_days) !== 1 ? 's' : ''} from the time of purchase
+                          </span>
+                        )}
                         {!loading && !r.course && <span className={s.courseMeta}>Remove it to place your order.</span>}
                         {!loading && r.course && !(r.unit > 0) && <span className={s.courseMeta}>This course has no price yet. Remove it to place your order.</span>}
                       </div>
@@ -234,7 +325,7 @@ export default function Cart() {
                       <div className={k.actions}>
                         <button type="button" className={k.iconBtnDanger} data-action="delete"
                           title="Remove from cart" aria-label={`Remove ${r.course?.title || 'course'} from cart`}
-                          onClick={() => cart.remove(r.courseId)}>
+                          onClick={() => setRemoving(r)}>
                           {KitIcon.trash}
                         </button>
                       </div>
@@ -246,14 +337,37 @@ export default function Cart() {
           </div>
         </Card>
 
+        <Card title="Billing & shipping address" id="checkout-address"
+          sub={addressesLoaded ? 'Printed on your tax invoice. Starts from your organization’s profile; changes here apply to this order only.' : 'Loading your saved address…'}>
+          <CheckoutAddresses
+            billing={billing}
+            shipping={shipping}
+            sameAsBilling={sameAsBilling}
+            onBillingChange={setBillingField}
+            onShippingChange={setShippingField}
+            onSameAsBillingChange={changeSameAsBilling}
+            errors={showAddressErrors ? addressErrors : { billing: {}, shipping: {} }}
+            disabled={placing || !addressesLoaded}
+          />
+        </Card>
+        </div>
+
         <Card title="Order summary" className={s.summaryCard}>
           <dl className={s.summary}>
             <div className={s.summaryRow}><dt>Courses</dt><dd>{available.length}</dd></div>
             <div className={s.summaryRow}><dt>Total learners</dt><dd>{totalLearners}</dd></div>
             <div className={s.summaryRow}><dt>Course amount</dt><dd>{loading ? '—' : formatPrice(courseAmount)}</dd></div>
+            {gstReady ? gstLines.map(line => (
+              <div key={line.key} className={s.summaryRow}>
+                <dt>{gstLineLabel(line)}</dt>
+                <dd>{amountsReady ? formatPrice(line.amount) : '—'}</dd>
+              </div>
+            )) : (
+              <div className={s.summaryRow}><dt>GST</dt><dd>—</dd></div>
+            )}
             <div className={s.summaryRow}>
-              <dt>GST{gstReady ? ` (${formatPercent(gstPercent)}%)` : ''}</dt>
-              <dd>{amountsReady ? formatPrice(gstAmount) : '—'}</dd>
+              <dt>Place of supply</dt>
+              <dd className={s.summaryText}>{billing.state.trim() || '—'}</dd>
             </div>
             <div className={`${s.summaryRow} ${s.summaryTotal}`}>
               <dt>Total amount</dt>

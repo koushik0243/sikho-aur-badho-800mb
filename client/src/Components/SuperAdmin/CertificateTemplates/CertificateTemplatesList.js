@@ -542,7 +542,7 @@ export default function CertificateTemplatesList() {
           <h1 className={s.pageTitle}>Certificate Templates</h1>
           <p className={s.pageSubtitle}>Manage certificate templates</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className={s.headerActions}>
           <button className={s.btnSeed} onClick={seedTemplates} disabled={seeding}>
             {seeding ? 'Seeding…' : 'Seed Templates'}
           </button>

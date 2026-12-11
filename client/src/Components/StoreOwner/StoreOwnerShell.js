@@ -8,7 +8,8 @@ import { selectUser, selectUserType, selectAuthReady, selectIsAuthenticated, cle
 // Only store owner accounts may use these pages; anyone else is sent to their own dashboard.
 const ACCOUNT_TYPE = 'organization';
 import useAuthGuard from '../../hooks/useAuthGuard';
-import { signOut } from '../../utils/authSession';
+import { signOut, loginPath } from '../../utils/authSession';
+import NotificationBell from '../NotificationBell/NotificationBell';
 import useStoreProfileGate from '../../hooks/useStoreProfileGate';
 import { useStoreCart } from '../../lib/storeCart';
 import { CART_PATH } from './Cart/cartFormat';
@@ -124,7 +125,7 @@ export default function StoreOwnerShell({ children }) {
   // logged in, or rehydrateAuth rejected a stale/expired token), stop rendering this
   // portal and bounce to login instead of silently showing an empty shell.
   useEffect(() => {
-    if (authReady && !isAuthed) router.replace('/login');
+    if (authReady && !isAuthed) router.replace(loginPath()); // back to this page after signing in
   }, [authReady, isAuthed, router]);
 
   // Signed in as another account type (e.g. a learner opening a super admin link): send
@@ -161,19 +162,8 @@ export default function StoreOwnerShell({ children }) {
     setOpenSection(activeSection);
   }, [pathname]);
 
-  // ── Notifications ───────────────────────────────────────────
-  const [notifOpen, setNotifOpen] = useState(false);
-  const notifRef = useRef(null);
-  const [notifications, setNotifications] = useState([
-    { id: 1, time: '1d' }, { id: 2, time: '1d' }, { id: 3, time: '1d' },
-    { id: 4, time: '1d' }, { id: 5, time: '1d' }, { id: 6, time: '1d' },
-  ]);
-
-  useEffect(() => {
-    function handler(e) { if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false); }
-    if (notifOpen) document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [notifOpen]);
+  // ── Notifications (bell feed, once this is a signed-in store owner) ──
+  const notificationsEnabled = authReady && isAuthed && (!accountType || accountType === ACCOUNT_TYPE);
 
   // ── User menu ────────────────────────────────────────────────
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -185,7 +175,7 @@ export default function StoreOwnerShell({ children }) {
     return () => document.removeEventListener('mousedown', handler);
   }, [userMenuOpen]);
 
-  // A super admin opened this tab with "Log in" (public/tab-session.js keeps it per tab).
+  // A super admin opened this tab with "Log in" (src/lib/tabSession.js keeps it per tab).
   const impersonation = mounted && typeof window !== 'undefined' ? window.__tabSession?.info() : null;
   function exitImpersonation() {
     window.__tabSession?.exit();
@@ -324,39 +314,13 @@ export default function StoreOwnerShell({ children }) {
           <button className={s.topbarBtn} title="Help">{Icon.help}</button>
 
           {/* Notifications */}
-          <div className={s.notifWrapper} ref={notifRef}>
-            <button className={s.topbarBtn} title="Notifications"
-                    onClick={() => setNotifOpen(o => !o)}>
-              {Icon.bell}
-              {notifications.length > 0 && (
-                <span className={s.notifBadge}>{notifications.length}</span>
-              )}
-            </button>
-            {notifOpen && (
-              <div className={s.notifDropdown}>
-                <div className={s.notifHeader}>
-                  <div>
-                    <div className={s.notifTitle}>Notifications</div>
-                    <div className={s.notifSubtitle}>Total Numbers of Notifications</div>
-                  </div>
-                  <button className={s.notifClearAll} onClick={() => setNotifications([])}>Clear All</button>
-                </div>
-                <div className={s.notifList}>
-                  {notifications.length === 0 ? (
-                    <div className={s.notifEmpty}>No notifications</div>
-                  ) : notifications.map(n => (
-                    <div key={n.id} className={s.notifItem}>
-                      <span className={s.notifItemIcon}>{Icon.bell}</span>
-                      <span className={s.notifItemText}>Lorem Ipsum is <strong>simply dummy text</strong> of the printing...</span>
-                      <span className={s.notifItemTime}>{n.time}</span>
-                      <button className={s.notifItemMenu} title="Dismiss"
-                              onClick={() => setNotifications(p => p.filter(x => x.id !== n.id))}>···</button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <NotificationBell
+            enabled={notificationsEnabled}
+            icon={Icon.bell}
+            wrapperClassName={s.notifWrapper}
+            buttonClassName={s.topbarBtn}
+            dropdownClassName={s.notifDropdown}
+          />
 
           {/* User menu */}
           <div className={s.userMenuWrapper} ref={userMenuRef}>

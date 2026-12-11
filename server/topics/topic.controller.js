@@ -8,7 +8,7 @@ import * as TopicHelper from './topic.service.js';
 import Topic from './topic.model.js';
 import { prepareTranscriptInBackgroundById, removeCompressedFile } from './topic.transcript.js';
 import {
-    initialVideoStatus, isLocalUploadPath, queueVideoConversion,
+    inspectVideo, durationFields, isLocalUploadPath, queueVideoConversion,
     isAllowedVideoName, ALLOWED_VIDEO_FORMATS_LABEL,
 } from '../_helpers/videoConvert.js';
 import { requireSuperAdmin } from '../middleware/authMiddleware.js';
@@ -127,7 +127,10 @@ async function applyLessonVideo(body, files) {
     const file = files.lesson_video?.[0];
     if (file) {
         body.videoUrl = `/uploads/lesson-videos/${file.filename}`;
-        body.videoStatus = await checkUploadedVideo(file.path);
+        const { status, durationSec } = await checkUploadedVideo(file.path);
+        body.videoStatus = status;
+        // The length read from the file itself wins over what the browser sent.
+        if (durationSec > 0) Object.assign(body, durationFields(durationSec));
         // Claimed by topic.transcript.js startCompressedVideo right after saving.
         Object.assign(body, NO_COMPRESSED_VIDEO, { compressedVideoStatus: 'processing' });
         return;
@@ -152,7 +155,7 @@ async function forViewer(req, data) {
 
 async function checkUploadedVideo(filePath) {
     try {
-        return await initialVideoStatus(filePath);
+        return await inspectVideo(filePath);
     } catch (probeErr) {
         const err = new Error(`${probeErr.message} Please upload a video in ${ALLOWED_VIDEO_FORMATS_LABEL} format.`);
         err.statusCode = 400;

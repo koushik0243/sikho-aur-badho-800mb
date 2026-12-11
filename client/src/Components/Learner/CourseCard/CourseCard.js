@@ -4,6 +4,7 @@ import { STAGE_LABEL } from './courseCardData';
 import CourseCardFrame from './CourseCardFrame';
 import s from './CourseCard.module.css';
 import { COURSE_DELETED_LABEL, COURSE_DELETED_NOTE, COURSE_UNAVAILABLE_ACTION } from '../../../lib/courseAvailability';
+import { accessEndedNote } from '../../../lib/accessExpiry';
 
 const Icon = {
   trend: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M12 7a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0V8.414l-4.293 4.293a1 1 0 01-1.414 0L8 10.414l-4.293 4.293a1 1 0 01-1.414-1.414l5-5a1 1 0 011.414 0L11 10.586 14.586 7H12z" clipRule="evenodd"/></svg>,
@@ -21,18 +22,21 @@ const Icon = {
  *   extra?: import('react').ReactNode,   // extra lines under the category (e.g. chapters, duration, rating)
  *   onOpen: () => void,
  *   deleted?: boolean,                   // course deleted by the super admin: shown as inactive, can't be opened
+ *   access?: { state: 'none'|'active'|'soon'|'expired', label: string, date: string } | null,
+ *                                        // validity (lib/accessExpiry.js accessStatus); expired = can't be opened
  * }} props
  */
-export default function CourseCard({ title, category, desc, stage, started, progress, chapters, chaptersDone, currentChapter, certificate, extra, onOpen, deleted = false }) {
+export default function CourseCard({ title, category, desc, stage, started, progress, chapters, chaptersDone, currentChapter, certificate, extra, onOpen, deleted = false, access = null }) {
   const pct = Math.max(0, Math.min(100, Number(progress || 0)));
+  const expired = !deleted && access?.state === 'expired';
   return (
     <CourseCardFrame
       className={s[`stage_${stage}`] || ''}
       title={title}
       category={category}
       desc={desc}
-      chipLeft={deleted
-        ? <span className={`${s.stageChip} ${s.chip_inactive}`}>{COURSE_DELETED_LABEL}</span>
+      chipLeft={deleted || expired
+        ? <span className={`${s.stageChip} ${s.chip_inactive}`}>{deleted ? COURSE_DELETED_LABEL : 'Expired'}</span>
         : (
           <span className={`${s.stageChip} ${s[`chip_${stage}`]}`}>
             {stage === 'completed' ? Icon.check : stage === 'in_progress' ? Icon.trend : Icon.clock}
@@ -41,8 +45,8 @@ export default function CourseCard({ title, category, desc, stage, started, prog
         )}
       chipRight={certificate && <span className={s.certChip} title="Certificate earned">{Icon.cert}<span className={s.certText}>Certificate</span></span>}
       beforeTitle={extra}
-      actions={deleted
-        ? <button type="button" className={s.btnResume} disabled aria-disabled="true">{COURSE_UNAVAILABLE_ACTION}</button>
+      actions={deleted || expired
+        ? <button type="button" className={s.btnResume} disabled aria-disabled="true">{deleted ? COURSE_UNAVAILABLE_ACTION : 'Access ended'}</button>
         : <button type="button" className={s.btnResume} onClick={onOpen}>{started ? 'Resume' : 'Start'}</button>}
     >
       <div className={s.courseProgress}>
@@ -55,6 +59,10 @@ export default function CourseCard({ title, category, desc, stage, started, prog
         </div>
         {!deleted && stage === 'in_progress' && currentChapter && <p className={s.courseNext}>Up next: {currentChapter}</p>}
         {deleted && <p className={s.deletedNote} role="note">{COURSE_DELETED_NOTE}</p>}
+        {expired && <p className={s.deletedNote} role="note">{accessEndedNote(access)}{certificate ? ' Your certificate is still available.' : ''}</p>}
+        {!deleted && !expired && access?.label && (
+          <p className={`${s.accessLine} ${access.state === 'soon' ? s.accessSoon : ''}`}>{access.label}</p>
+        )}
       </div>
     </CourseCardFrame>
   );

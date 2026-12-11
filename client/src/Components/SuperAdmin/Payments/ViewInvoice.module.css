@@ -310,3 +310,6 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Under a purchased course: when its learners expire (PurchasedCoursesBlock showExpiry). */
+.itemExpiry.itemExpiry { display: block; margin-top: 2px; color: #6b7280; font-weight: 500; font-size: 12.5px !important; }

@@ -1,0 +1,68 @@
+/* Voice bar: sticks to the bottom of the screen while the Notes / Reviews tab scrolls.
+   Its negative margins undo the tab card padding (.tabContent: 20px 24px) so it spans the card. */
+.bar.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 8px -24px -20px;
+  padding: 10px 24px 12px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(6px);
+  border-top: 1px solid #dbe7e7;
+  box-shadow: 0 -6px 16px -10px rgba(15, 45, 45, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 0 0 12px 12px;
+}
+.row.row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.group.group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.statusRow.statusRow { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.status.status { font-size: 12.5px !important; color: #0b7b7b; font-weight: 600; font-variant-numeric: tabular-nums; }
+.error.error { font-size: 12.5px !important; color: #b42318; }
+.muted.muted { font-size: 12.5px !important; color: #8a9a9a; }
+
+.btn.btn {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 36px; padding: 0 14px;
+  border: 1px solid #cfe0e0; border-radius: 999px;
+  background: #fff; color: #0b5f5f;
+  font-weight: 600; cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.btn.btn:hover:not(:disabled) { background: #f0f8f8; border-color: #0b7b7b; }
+.btn.btn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+.btn.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btnPrimary.btnPrimary {
+  background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
+  border-color: transparent; color: #fff;
+}
+.btnPrimary.btnPrimary:hover:not(:disabled) { background: linear-gradient(180deg, #036066 0%, #23897e 100%); border-color: transparent; }
+.btnMic.btnMic { color: #0b7b7b; }
+.btnMicOn.btnMicOn { background: #fef3f2; border-color: #f04438; color: #b42318; }
+.btnMicOn.btnMicOn:hover:not(:disabled) { background: #fee4e2; border-color: #d92d20; }
+.btnStop.btnStop { color: #b42318; border-color: #fecdca; }
+.btnStop.btnStop:hover:not(:disabled) { background: #fef3f2; border-color: #f04438; }
+
+.pulse.pulse {
+  width: 8px; height: 8px; border-radius: 50%; background: #f04438;
+  animation: voicePulse 1.2s ease-in-out infinite;
+}
+@keyframes voicePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
+@media (prefers-reduced-motion: reduce) { .pulse.pulse { animation: none; } }
+
+/* Per-item read button (a saved note / a review) */
+.oneBtn.oneBtn {
+  width: 28px; height: 28px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 6px;
+  background: none; color: #6a8080; cursor: pointer;
+}
+.oneBtn.oneBtn:hover:not(:disabled) { background: #f0f8f8; color: #0b7b7b; }
+.oneBtn.oneBtn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 1px; }
+.oneBtnOn.oneBtnOn { background: #e6f4f4; color: #0b7b7b; border-color: #b8dada; }
+
+/* Button labels stay on one line; the buttons wrap instead. */
+.btn.btn span { white-space: nowrap; }

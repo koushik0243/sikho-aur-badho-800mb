@@ -224,22 +224,21 @@ export default function InvoicesList() {
               <tr>
                 <th className={s.checkTh}><input type="checkbox" aria-label="Select all invoices on this page" checked={allSelected} onChange={toggleAll} /></th>
                 <th>#</th>
-                <th style={sortable} onClick={() => toggleSort('invoice_no')}>Invoice No{sortArrow('invoice_no')}</th>
+                <th style={sortable} onClick={() => toggleSort('invoice_no')}>Invoice / Order No{sortArrow('invoice_no')}</th>
                 <th style={sortable} onClick={() => toggleSort('org_name')}>Organization{sortArrow('org_name')}</th>
                 <th style={sortable} onClick={() => toggleSort('credit_title')}>Purchased Item{sortArrow('credit_title')}</th>
                 <th style={sortable} onClick={() => toggleSort('total_amount')}>Total{sortArrow('total_amount')}</th>
                 <th style={sortable} onClick={() => toggleSort('payment_status')}>Payment{sortArrow('payment_status')}</th>
                 <th style={sortable} onClick={() => toggleSort('payment_method')}>Method{sortArrow('payment_method')}</th>
                 <th style={sortable} onClick={() => toggleSort('payment_date')}>Payment Date{sortArrow('payment_date')}</th>
-                <th style={sortable} onClick={() => toggleSort('status')}>Status{sortArrow('status')}</th>
                 <th>Action</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <SkeletonRows columns={11} />
+                <SkeletonRows columns={10} />
               ) : pageRows.length === 0 ? (
-                <tr className={s.emptyRow}><td colSpan={11}><EmptyState>{hasFilters ? 'No invoices match these filters.' : 'No invoices found.'}</EmptyState></td></tr>
+                <tr className={s.emptyRow}><td colSpan={10}><EmptyState>{hasFilters ? 'No invoices match these filters.' : 'No invoices found.'}</EmptyState></td></tr>
               ) : pageRows.map((inv, idx) => (
                 <tr key={inv._id}>
                   <td className={s.checkTd}>
@@ -247,18 +246,16 @@ export default function InvoicesList() {
                       checked={selected.includes(inv._id)} onChange={() => toggleOne(inv._id)} />
                   </td>
                   <td>{(shownPage - 1) * LIMIT + idx + 1}</td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{inv.invoice_no || '—'}</td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'nowrap' }}>
+                    <strong>{inv.invoice_no || '—'}</strong>
+                    <div style={{ color: '#6b7280' }}>{inv.order_no || inv.order_id?.order_no || '—'}</div>
+                  </td>
                   <td>{inv.org_id?.org_name || '—'}</td>
                   <td>{purchasedLabel(inv)}</td>
                   <td>{fmtAmount(inv.total_amount, inv.currency)}</td>
                   <td style={{ textTransform: 'capitalize' }}>{inv.payment_status || '—'}</td>
                   <td>{paymentMethodLabel(inv.payment_method)}</td>
                   <td>{fmtDate(inv.payment_date)}</td>
-                  <td>
-                    {inv.status === 'active'
-                      ? <span className={s.badgeActive}>Active</span>
-                      : <span className={s.badgeInactive}>Inactive</span>}
-                  </td>
                   <td>
                     <div className={s.actions}>
                       <button data-action="view" className={s.btnView} title="View" aria-label="View invoice" onClick={() => router.push(`/superadmin/payments/invoices/view/${inv._id}`)}>

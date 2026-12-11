@@ -382,7 +382,7 @@ export default function SupportPage() {
                     <td>{ticket.issue_type || '—'}</td>
                     <td>{ticket.priority ? <Pill tone={PRIORITY_TONE[ticket.priority] || 'neutral'}>{ticket.priority}</Pill> : '—'}</td>
                     <td><Pill tone={STATUS_TONE[ticket.status] || 'neutral'}>{sc.label}</Pill></td>
-                    <td className={k.muted}>{formatDate(ticket.createdAt)}</td>
+                    <td className={`${k.muted} ${k.nowrap}`}>{formatDate(ticket.createdAt)}</td>
                     <td onClick={e => e.stopPropagation()}>
                       <div className={k.actions}>
                         <button data-action="view" className={k.iconBtn} title="View ticket" aria-label={`View ticket ${ticket.ticket_id}`} onClick={open}>

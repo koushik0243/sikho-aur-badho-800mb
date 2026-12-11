@@ -8,13 +8,17 @@ import { API_URL } from '../../../lib/constant';
 import { useMediaToken, secureMediaUrl, openMediaInNewTab } from '../../../lib/mediaToken';
 import SuperAdminShell from '../SuperAdminShell';
 import ConfirmModal from '../ConfirmModal';
+import CourseCategoryPicker from './CourseCategoryPicker';
 import sPage from "./AddCourseBuilder.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { MAX_VIDEOS_PER_ASSIGNMENT, DEFAULT_VIDEOS_PER_ASSIGNMENT } from '../../../lib/assignmentSubmission';
 import {
   VIDEO_ACCEPT, VIDEO_UPLOAD_NOTE, videoFileProblem, canBrowserPlay,
   LESSON_VIDEO_LIMIT, MAX_LESSON_VIDEO_LABEL, COMPRESSED_LESSON_VIDEO_LABEL,
+  INTRO_VIDEO_LIMIT, MAX_INTRO_VIDEO_LABEL,
 } from '../../../lib/videoUpload';
+import { PDF_ACCEPT, INTRO_PDF_UPLOAD_NOTE, acceptPdfFiles, formatFileSize } from '../../../lib/pdfUpload';
+import { formatVideoMinutes } from '../../../lib/videoDuration';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -74,12 +78,9 @@ function QAOriginFilter({ value, onChange, label }) {
   );
 }
 
-// A Generated QA column offers "Delete" once at least this many questions are ticked
-// (a single question has its own delete icon).
-const MIN_BULK_DELETE = 2;
-
-// Toolbar for a QA column: tick questions (or Select all), then move them to
-// the other column in one go — or, in Generated QA (onDelete), delete them for good.
+// Toolbar for a QA column (Generated QA and Selected Questions, quiz and aptitude): tick
+// questions (or Select all), then move them to the other column in one go, or (onDelete)
+// delete them for good.
 function QABulkBar({ visibleIds, checkedIds, onToggleAll, onMove, moveLabel, moveTitle, onDelete }) {
   if (!visibleIds.length) return null;
   const count = visibleIds.filter(id => checkedIds.has(id)).length;
@@ -94,7 +95,7 @@ function QABulkBar({ visibleIds, checkedIds, onToggleAll, onMove, moveLabel, mov
       </label>
       {count > 0 && <span className={s.qaBulkCount}>{count} selected</span>}
       <div className={s.qaBulkActions}>
-        {onDelete && count >= MIN_BULK_DELETE && (
+        {onDelete && count > 0 && (
           <button type="button" className={s.qaBulkDeleteBtn} onClick={onDelete}
             title="Permanently delete the ticked questions">
             Delete {count}
@@ -146,7 +147,6 @@ function PanelToggleIcon({ expanded }) {
 
 /* ── Constants ─────────────────────────────────────────────────── */
 const CHAPTER_COLORS = ['#3b82f6', '#7c3aed', '#059669', '#dc2626', '#d97706', '#0b7b7b', '#db2777', '#6d28d9'];
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
 const TOPIC_TYPES = [
   { value: 'document',  label: 'Document'  },
   { value: 'quiz',      label: 'Quiz'      },
@@ -160,10 +160,30 @@ const DIFF_LABEL = { beginner: 'Basic', intermediate: 'Intermediate', advanced: 
 // re-validates it (server/courses/course.service.js toCoursePrice).
 const PRICE_INPUT_PATTERN = /^\d{0,7}(\.\d{0,2})?$/; // up to 9,999,999.99 (server cap: 10,000,000)
 /** Why the Price Per Learner can't be saved, or null. No course is free: it must be more than 0. */
+// One comparable value for an aptitude test's saved state (context, settings, selected questions).
+const aptitudeStateKey = (context, settings, selectedIds) => JSON.stringify({
+  context: (context || '').trim(),
+  settings: { ...DEFAULT_APTITUDE_SETTINGS, ...(settings || {}) },
+  selected: (selectedIds || []).map(String).sort(),
+});
+
 const coursePriceError = (val) => {
   const n = Number(String(val ?? '').trim());
   if (String(val ?? '').trim() === '' || !Number.isFinite(n) || n <= 0) return 'Price Per Learner is required and must be more than 0.';
   return null;
+};
+// Course Expiration (Options): whole days that a purchase's learners stay usable, counted
+// from the moment of purchase. Blank = they never expire. The server re-checks it
+// (server/courses/course.service.js toExpirationDays).
+const MAX_EXPIRATION_DAYS = 3650;
+const EXPIRATION_INPUT_PATTERN = /^\d{0,4}$/;
+const expirationDaysError = (val) => {
+  const text = String(val ?? '').trim();
+  if (text === '') return null;
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_EXPIRATION_DAYS
+    ? null
+    : `Course expiration must be from 1 to ${MAX_EXPIRATION_DAYS} days, or empty for no expiry.`;
 };
 const normalizePrice = (val) => {
   const n = Number(String(val ?? '').trim() || '0');
@@ -213,7 +233,59 @@ function aiCopyNote(aiCopy) {
 }
 // A chapter has one lesson; "+ Lesson" stays visible but is disabled once it has one.
 const chapterHasLesson = (ch) => (ch?.lessons?.length || 0) > 0;
+
+/** "0 question", "1 question", "36 questions": plural only above 1. */
+const questionsText = (n) => `${n} question${n > 1 ? 's' : ''}`;
+/** "Selected: 12 questions" / "Selected: 1 question" / "Selected: 0 question". */
+const selectedQACountText = (n) => `Selected: ${questionsText(n)}`;
+/** "Pool: 36 questions": generated / written questions not picked yet. */
+const poolQACountText = (n) => `Pool: ${questionsText(n)}`;
+
+// A chapter's quiz always comes after its lesson video (its questions come from that video).
+const QUIZ_ORDER_HINT = 'The quiz can’t be placed before the lesson video.';
+const QUIZ_NEEDS_LESSON_HINT = 'Add the lesson video first. The quiz comes after it.';
+/** True when a quiz is listed before the lesson in a chapter's items (in display order). */
+function quizBeforeLesson(flatItems) {
+  const lessonAt = flatItems.findIndex(i => i._type === 'lesson');
+  const quizAt = flatItems.findIndex(i => i._type === 'quiz');
+  return lessonAt >= 0 && quizAt >= 0 && quizAt < lessonAt;
+}
+/** The same items with the lesson moved to just before the first quiz. */
+function lessonBeforeQuiz(flatItems) {
+  const next = [...flatItems];
+  const [lesson] = next.splice(next.findIndex(i => i._type === 'lesson'), 1);
+  next.splice(next.findIndex(i => i._type === 'quiz'), 0, lesson);
+  return next;
+}
+/**
+ * True when a chapter's stored order would let learners reach the quiz before the lesson:
+ * the quiz's order is at or before the lesson's (on a tie the server sorts by title).
+ */
+function quizNotAfterLesson(ch) {
+  if (!ch?.lessons?.length || !ch?.quizzes?.length) return false;
+  const lessonOrder = Math.min(...ch.lessons.map(l => l.order ?? Infinity));
+  const quizOrder = Math.min(...ch.quizzes.map(q => q.order ?? Infinity));
+  return quizOrder <= lessonOrder;
+}
 const LESSON_LIMIT_HINT = 'This chapter already has its lesson video. Only one lesson is allowed per chapter.';
+// A saved lesson has its video once one was uploaded (`video`, kept for this session) or
+// the server holds its path (`videoUrl`). One whose conversion failed must be uploaded again.
+const lessonHasVideo = (l) => !!(l?.videoUrl || l?.video);
+const lessonVideoUsable = (l) => lessonHasVideo(l) && l?.videoStatus !== 'failed';
+// Why a chapter can't go on to step 3 yet: null (it has a usable lesson video),
+// 'failed' (its lesson video could not be prepared) or 'missing' (no lesson video).
+function chapterVideoIssue(ch) {
+  const lessons = ch?.lessons || [];
+  if (lessons.some(lessonVideoUsable)) return null;
+  return lessons.some(lessonHasVideo) ? 'failed' : 'missing';
+}
+const CHAPTER_VIDEO_ERROR = {
+  missing: 'Add the lesson video in this chapter before going to the next step.',
+  failed: 'This chapter’s lesson video could not be prepared. Upload it again before going to the next step.',
+};
+const NO_LESSON_VIDEO_FOR_QA = 'The lesson video for this chapter does not exist. Add the lesson video first, then generate questions.';
+const FAILED_LESSON_VIDEO_FOR_QA = 'This lesson video could not be prepared. Upload it again, then generate questions.';
+const lessonVideoQAError = (l) => (lessonHasVideo(l) ? FAILED_LESSON_VIDEO_FOR_QA : NO_LESSON_VIDEO_FOR_QA);
 
 // Quiz modal lesson picker: the value for questions that aren't linked to any of the
 // chapter's current lessons (older questions, or ones whose lesson was deleted).
@@ -221,7 +293,8 @@ const OTHER_LESSON_QA = '__other__';
 
 // Shared by the lesson-video and intro-video file inputs (add & edit) — rejects a wrong
 // format or an oversized file before it's ever attached to the form, so it never reaches
-// the upload request in the first place. Lesson videos pass LESSON_VIDEO_LIMIT (800 MB).
+// the upload request in the first place. Lesson videos pass LESSON_VIDEO_LIMIT and the
+// intro video INTRO_VIDEO_LIMIT (both 800 MB).
 function pickVideoFile(file, limit) {
   if (!file) return null;
   const problem = videoFileProblem(file, limit);
@@ -244,6 +317,44 @@ const VIDEO_PREPARING_NOTE = 'Preparing video… (ready in a few minutes)';
 const VIDEO_FAILED_NOTE = 'This video could not be prepared for playback. Please upload it again.';
 
 // "▶ Play in new tab" for a video picked on this computer, or a note when the browser can't play it.
+// A video file's length in seconds, read by the browser from the file itself; null when the
+// browser can't read it (e.g. some MOV/AVI/MKV files — the server then measures it on upload).
+const DURATION_READ_TIMEOUT_MS = 15000;
+function readVideoDuration(file) {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined' || !file) { resolve(null); return; }
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    let finished = false;
+    const finish = (secs) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(secs) && secs > 0 ? secs : null);
+    };
+    const timer = setTimeout(() => finish(null), DURATION_READ_TIMEOUT_MS);
+    video.preload = 'metadata';
+    video.muted = true;
+    video.onloadedmetadata = () => finish(video.duration);
+    video.onerror = () => finish(null);
+    video.src = url;
+  });
+}
+
+// Seconds → the { playbackHour, playbackMin, playbackSec } strings a lesson keeps.
+function playbackFields(totalSec) {
+  const s = Math.max(0, Math.round(Number(totalSec) || 0));
+  return { playbackHour: String(Math.floor(s / 3600)), playbackMin: String(Math.floor((s % 3600) / 60)), playbackSec: String(s % 60) };
+}
+
+// In minutes: "02:36 min" / "62:05 min"; '' when the lesson has no length stored.
+function formatPlayback({ playbackHour, playbackMin, playbackSec } = {}) {
+  return formatVideoMinutes(playbackHour, playbackMin, playbackSec);
+}
+
 function LocalVideoPreview({ file, className, noteClassName }) {
   if (!canBrowserPlay(file)) return <span className={noteClassName}>{NO_PREVIEW_NOTE}</span>;
   return (
@@ -358,6 +469,11 @@ function newChapter(order) {
   return { _id: Date.now() + Math.floor(Math.random() * 1e6), title: '', order, desc: '', status: 'active', topics: [], lessons: [], quizzes: [], zoomLinks: [], assignments: [], saved: false, collapsed: false, serverId: null };
 }
 
+// Each level A→Z, ignoring case ("asad" before "Cotton"), so a new top-level category
+// sits among the other top-level ones instead of at the bottom under the last sub-category.
+const byCategoryName = (a, b) =>
+  String(a.name ?? '').localeCompare(String(b.name ?? ''), undefined, { sensitivity: 'base', numeric: true });
+
 function buildTree(nodes) {
   const map = {};
   nodes.forEach(n => { map[n._id] = { ...n, children: [] }; });
@@ -369,7 +485,10 @@ function buildTree(nodes) {
       roots.push(map[n._id]);
     }
   });
-  return roots;
+  const sortLevel = (level) => level
+    .sort(byCategoryName)
+    .map(n => ({ ...n, children: sortLevel(n.children) }));
+  return sortLevel(roots);
 }
 
 function flattenTree(nodes, depth = 0) {
@@ -383,6 +502,9 @@ function flattenTree(nodes, depth = 0) {
 
 /* ── Main component ────────────────────────────────────────────── */
 export default function AddCourseBuilder({ editId } = {}) {
+  // Not compiled by the React Compiler (it never was): this large builder's patterns
+  // (Date.now ids in handlers, render-time helper calls) are outside what it can memoize.
+  'use no memo';
   const router = useRouter();
   // Uploaded lesson images/videos preview with a short-lived media token.
   const [mediaToken] = useMediaToken();
@@ -411,15 +533,15 @@ export default function AddCourseBuilder({ editId } = {}) {
     title: '',
     desc: '',
     status: 'draft',
-    duration_hr: '0',
-    duration_min: '00',
     selectedCatIds: [],
     selectedTagIds: [],
     // general options
     coursePrice: '',            // Price Per Learner (Rs.) — saved as course_price
+    expirationDays: '',         // Course Expiration (days) — saved as expiration_days; '' = never
     difficultyLevel: 'beginner',
     enableReview: true,
     qnaEnabled: false,
+    autoplayNext: true,   // learner player: the next lesson starts by itself (off = normal)
     contentDrip: false,
     // aptitude test
     aptitudeEnabled: false,
@@ -427,7 +549,6 @@ export default function AddCourseBuilder({ editId } = {}) {
     aptitudeSettings: DEFAULT_APTITUDE_SETTINGS,
     aptitudeSelectedQuestionIds: [],
     // additional
-    maxStudents: '',
     // step 3 overview
     what_will_learn: '',
     target_audience: '',
@@ -437,6 +558,9 @@ export default function AddCourseBuilder({ editId } = {}) {
 
   const [chapters, setChapters] = useState([]);
   const [errors, setErrors] = useState({});
+  // Chapters that had no (usable) lesson video when Next / a step was clicked on step 2.
+  // Each shows an error until its lesson video is added.
+  const [videoErrorChapterIds, setVideoErrorChapterIds] = useState(() => new Set());
 
   function getChapterFlatItems(ch) {
     const lessons = (ch.lessons || []).map((item, _typeIdx) => ({ ...item, _type: 'lesson', _typeIdx }));
@@ -453,7 +577,22 @@ export default function AddCourseBuilder({ editId } = {}) {
     const newFlat = [...getChapterFlatItems(ch)];
     const [moved] = newFlat.splice(fromFlatIdx, 1);
     newFlat.splice(toFlatIdx, 0, moved);
+    if (quizBeforeLesson(newFlat)) {
+      toast.error(QUIZ_ORDER_HINT);
+      return;
+    }
+    await saveChapterOrder(chIdx, newFlat);
+    toast.success('Item order saved.');
+  }
 
+  // Re-saves a chapter's items with its lesson ahead of its quiz (1, 2, 3, … with no ties).
+  function saveLessonFirstOrder(chIdx, ch) {
+    const items = getChapterFlatItems(ch);
+    return saveChapterOrder(chIdx, quizBeforeLesson(items) ? lessonBeforeQuiz(items) : items);
+  }
+
+  // Saves a chapter's items in the given order (1, 2, 3, …) here and on the server.
+  async function saveChapterOrder(chIdx, newFlat) {
     const withOrder = newFlat.map((item, i) => ({ ...item, order: i + 1 }));
     const strip = ({ _type, _typeIdx, ...rest }) => rest;
     const newLessons     = withOrder.filter(i => i._type === 'lesson').map(strip);
@@ -473,7 +612,6 @@ export default function AddCourseBuilder({ editId } = {}) {
         return apiServiceHandler('PUT', `topic/update/${item.serverId}`, { order: item.order });
       })
     );
-    toast.success('Item order saved.');
   }
 
   // New topics must be ordered after every existing topic in the chapter
@@ -533,6 +671,12 @@ export default function AddCourseBuilder({ editId } = {}) {
   const [savingChapterIdx, setSavingChapterIdx] = useState(null);
   const [featuredImageFile, setFeaturedImageFile] = useState(null);
   const [introVideoFile, setIntroVideoFile] = useState(null);
+  // Supporting PDFs for the intro video: the saved ones ({ url, name, size }), the ones picked
+  // on this computer and not uploaded yet, and whether a saved one was removed (only then is
+  // the list of saved PDFs to keep sent, so a save never drops PDFs this page didn't load).
+  const [existingIntroPdfs, setExistingIntroPdfs] = useState([]);
+  const [introPdfFiles, setIntroPdfFiles] = useState([]);
+  const [introPdfsRemoved, setIntroPdfsRemoved] = useState(false);
   const [topicToDelete, setTopicToDelete] = useState(null);
   const [chapterToDelete, setChapterToDelete] = useState(null); // chIdx
   const [lessonToDelete, setLessonToDelete] = useState(null);   // { chIdx, lIdx }
@@ -568,9 +712,16 @@ export default function AddCourseBuilder({ editId } = {}) {
   const [quizForm, setQuizForm] = useState({ title: '', summary: '' });
   const [quizQAPool, setQuizQAPool] = useState([]);
   const [quizQASelected, setQuizQASelected] = useState([]);
+  // Questions each quiz has (pool + selected), by quiz server id, for the Curriculum rows'
+  // "N in pool" count. A new course starts with none; when editing it is null until loaded
+  // (or if loading failed), so no wrong count shows.
+  const [quizQATotals, setQuizQATotals] = useState(() => (editId ? null : {}));
   const [quizQAGenerating, setQuizQAGenerating] = useState(false);
   const [quizQAHasGenerated, setQuizQAHasGenerated] = useState(false);
   const [quizQALoading, setQuizQALoading] = useState(false);
+  // False while an opened quiz's saved questions haven't loaded (still loading, or the load
+  // failed): saving then would replace its selection with an empty one.
+  const [quizQAReady, setQuizQAReady] = useState(true);
   const [expandedQIds, setExpandedQIds] = useState(new Set());
   // Which quiz-modal QA column is expanded to full width ('pool' | 'selected' | null).
   // The expanded column shows every answer and the other column is hidden.
@@ -578,6 +729,7 @@ export default function AddCourseBuilder({ editId } = {}) {
   // Inline answer editing in "Selected Questions" (answer only — the question stays fixed).
   const [editingAnswerId, setEditingAnswerId] = useState(null);
   const [editingAnswerText, setEditingAnswerText] = useState('');
+  const [editingQuestionText, setEditingQuestionText] = useState('');
   const [savingAnswer, setSavingAnswer] = useState(false);
   // Hand-written question form in "Generated QA".
   const EMPTY_MANUAL_QA = { question: '', answer: '', difficulty: 'beginner' };
@@ -614,8 +766,8 @@ export default function AddCourseBuilder({ editId } = {}) {
   const setPoolFilter     = v => setQaOriginFilter(prev => ({ ...prev, pool: v }));
   const setSelectedFilter = v => setQaOriginFilter(prev => ({ ...prev, selected: v }));
   const [qaToDelete, setQaToDelete] = useState(null); // { q, kind: 'quiz' | 'aptitude' } | null
-  // Ticked Generated QA questions awaiting confirmation before they're all deleted.
-  const [qaBulkDelete, setQaBulkDelete] = useState(null); // { qs: [question…], kind } | null
+  // Ticked questions (Generated QA or Selected Questions) awaiting confirmation before they're deleted.
+  const [qaBulkDelete, setQaBulkDelete] = useState(null); // { qs: [question…], kind, from: 'pool' | 'selected' } | null
   const [deletingQA, setDeletingQA] = useState(false);
   const [quizSettings, setQuizSettings] = useState(DEFAULT_QUIZ_SETTINGS);
   // Lesson picked in the quiz modal (a lesson serverId, OTHER_LESSON_QA or '').
@@ -624,11 +776,11 @@ export default function AddCourseBuilder({ editId } = {}) {
 
   // The chapter's saved lessons, in chapter order: the quiz modal's lesson choices.
   const quizLessonsOf = (chIdx) => (chapters[chIdx]?.lessons || []).filter(l => l.serverId);
-  // Pre-select the first lesson that has a video (else the first lesson).
+  // Pre-select the first lesson whose video can be used (else one with a video, else the first lesson).
   function defaultQuizLessonId(chIdx) {
     const lessons = quizLessonsOf(chIdx);
-    const withVideo = lessons.find(l => l.videoUrl || l.video);
-    return String((withVideo || lessons[0])?.serverId || '');
+    const pick = lessons.find(lessonVideoUsable) || lessons.find(lessonHasVideo) || lessons[0];
+    return String(pick?.serverId || '');
   }
   // Which lesson-picker value a question belongs under.
   const lessonKeyOf = (q, lessonIds) => {
@@ -669,6 +821,10 @@ export default function AddCourseBuilder({ editId } = {}) {
       toast.info('This chapter already has a quiz. Edit the existing quiz instead.');
       return;
     }
+    if (!chapterHasLesson(chapters[chIdx])) {
+      toast.info(QUIZ_NEEDS_LESSON_HINT);
+      return;
+    }
     setQuizLessonId(defaultQuizLessonId(chIdx));
     setQuizForm({ title: '', summary: '' });
     setQuizTab('details');
@@ -677,12 +833,70 @@ export default function AddCourseBuilder({ editId } = {}) {
     setQuizQASelected([]);
     setQuizQAHasGenerated(false);
     setExpandedQIds(new Set());
+    rememberQuizOnOpen({ title: '', summary: '' }, DEFAULT_QUIZ_SETTINGS, []);
+    setQuizQAReady(true); // a new quiz has no saved questions to load
     setQuizModal({ chIdx, topicName: chapters[chIdx]?.title || 'demo' });
     refreshQuizLessonsAiCopy(chIdx);
   }
   function closeQuizModal() {
+    // Questions generated, written or deleted in the popup are already saved: keep the row's pool count in step.
+    const quizServerId = quizModal?.editIdx != null ? chapters[quizModal.chIdx]?.quizzes?.[quizModal.editIdx]?.serverId : null;
+    if (quizServerId && quizQAReady && !quizQALoading) {
+      const total = quizQAPool.length + quizQASelected.length;
+      setQuizQATotals(prev => (prev ? { ...prev, [String(quizServerId)]: total } : prev));
+    }
+    quizLoadRun.current += 1; // a load still running for this quiz is ignored
+    setQuizQALoading(false);
     setQuizModal(null);
     resetQAPanelState();
+  }
+
+  // The quiz as it was when the popup opened, so × only saves when something changed.
+  const quizOpenSnapshot = useRef('');
+  // Set when a save from × failed: the next × closes without saving (never stuck open).
+  const quizCloseSaveFailed = useRef(false);
+  const [quizSaving, setQuizSaving] = useState(false);
+  function quizSnapshot(quizFormValues, settings, selectedIds) {
+    const { selectedQuestionIds, ...rest } = settings || {};
+    return JSON.stringify({
+      title: (quizFormValues.title || '').trim(),
+      summary: (quizFormValues.summary || '').trim(),
+      settings: rest,
+      selected: (selectedIds || []).map(String).sort(),
+    });
+  }
+  function rememberQuizOnOpen(quizFormValues, settings, selectedIds) {
+    quizOpenSnapshot.current = quizSnapshot(quizFormValues, settings, selectedIds);
+    quizCloseSaveFailed.current = false;
+  }
+  // Fixed after a failed save (e.g. the Passing Grade): the next × tries to save again.
+  useEffect(() => { quizCloseSaveFailed.current = false; }, [quizForm, quizSettings, quizQASelected]);
+
+  // × on the quiz popup: saves the quiz, then closes.
+  async function closeQuizWithSave() {
+    if (quizSaving) return;
+    // Its saved questions are still loading, or failed to load: saving now would clear
+    // the quiz's selection, so it only closes.
+    if (quizQALoading || !quizQAReady) {
+      const openSelected = JSON.parse(quizOpenSnapshot.current || '{}').selected || [];
+      const edited = quizSnapshot(quizForm, quizSettings, openSelected) !== quizOpenSnapshot.current;
+      closeQuizModal();
+      if (edited) toast.warning('Your quiz changes were not saved because its questions had not loaded.');
+      return;
+    }
+    const changed = quizSnapshot(quizForm, quizSettings, quizQASelected.map(q => q._id)) !== quizOpenSnapshot.current;
+    if (!changed || quizCloseSaveFailed.current) { closeQuizModal(); return; }
+    const quizExists = quizModal.editIdx != null;
+    if (!quizExists && quizQASelected.length === 0) {
+      // A quiz without questions isn't kept (it would count towards publishing).
+      closeQuizModal();
+      toast.info('The quiz was not saved because no questions were selected.');
+      return;
+    }
+    if (!(await saveQuiz())) {
+      quizCloseSaveFailed.current = true;
+      toast.info('Click × again to close without saving.');
+    }
   }
 
   // While the picked lesson's compressed copy is being made, the quiz popup re-reads it
@@ -718,7 +932,10 @@ export default function AddCourseBuilder({ editId } = {}) {
     }
   }
 
-  // Generated QA "Delete N": removes all the ticked questions from the database for good.
+  // "Delete N" in Generated QA or Selected Questions: removes the ticked questions from the
+  // database for good. The server also takes them out of every saved quiz / aptitude
+  // selection; the selections held on this page drop them too, so a later save can't put
+  // deleted questions back.
   async function deletePoolQuestions({ qs, kind }) {
     const ids = qs.map(q => String(q._id));
     if (!ids.length) return;
@@ -728,9 +945,28 @@ export default function AddCourseBuilder({ editId } = {}) {
       await apiServiceHandler('POST', endpoint, { ids });
       const gone = new Set(ids);
       const keep = prev => prev.filter(x => !gone.has(String(x._id)));
-      if (kind === 'aptitude') setAptitudeQAPool(keep); else setQuizQAPool(keep);
+      const keepIds = list => (list || []).filter(id => !gone.has(String(id)));
+      if (kind === 'aptitude') {
+        setAptitudeQAPool(keep);
+        setAptitudeQASelected(keep);
+        setForm(prev => ({ ...prev, aptitudeSelectedQuestionIds: keepIds(prev.aptitudeSelectedQuestionIds) }));
+        const saved = JSON.parse(aptitudeSavedKey.current);
+        aptitudeSavedKey.current = JSON.stringify({ ...saved, selected: keepIds(saved.selected) });
+      } else {
+        setQuizQAPool(keep);
+        setQuizQASelected(keep);
+        setChapters(prev => prev.map(ch => ({
+          ...ch,
+          quizzes: (ch.quizzes || []).map(qz => (qz.settings?.selectedQuestionIds
+            ? { ...qz, settings: { ...qz.settings, selectedQuestionIds: keepIds(qz.settings.selectedQuestionIds) } }
+            : qz)),
+        })));
+        setFinalAsg(prev => (prev?.settings?.selectedQuestionIds
+          ? { ...prev, settings: { ...prev.settings, selectedQuestionIds: keepIds(prev.settings.selectedQuestionIds) } }
+          : prev));
+      }
       setQaCheckedMany(ids, false);
-      toast.error(`${ids.length} questions deleted.`);
+      toast.error(`${ids.length} question${ids.length === 1 ? '' : 's'} deleted.`);
       setQaBulkDelete(null);
     } catch (err) {
       toast.warning(err?.response?.data?.message || err?.message || 'Could not delete the questions. Please try again.');
@@ -738,8 +974,9 @@ export default function AddCourseBuilder({ editId } = {}) {
       setDeletingQA(false);
     }
   }
-  // The ticked questions currently shown in a Generated QA column (its filter applies).
+  // The ticked questions currently shown in a Generated QA / Selected Questions column (its filter applies).
   const tickedInPool = (pool) => filterByOrigin(pool, qaOriginFilter.pool).filter(q => qaChecked.has(String(q._id)));
+  const tickedInSelected = (list) => filterByOrigin(list, qaOriginFilter.selected).filter(q => qaChecked.has(String(q._id)));
 
   function toggleQuizQAExpand(col) {
     setQuizQAExpandedCol(prev => (prev === col ? null : col));
@@ -750,20 +987,26 @@ export default function AddCourseBuilder({ editId } = {}) {
     setForm(prev => ({ ...prev, aptitudeSettings: { ...(prev.aptitudeSettings || DEFAULT_APTITUDE_SETTINGS), [key]: val } }));
   }
 
+  // Bumped whenever a quiz popup closes, so a slow load for one quiz never fills another.
+  const quizLoadRun = useRef(0);
   async function loadQuizQA(quizServerId, selectedIds) {
-    if (!quizServerId) return;
+    const run = quizLoadRun.current;
+    if (!quizServerId) { setQuizQAReady(true); return; }
     setQuizQALoading(true);
     try {
       const res = await apiServiceHandler('GET', `quiz-questions/list?quizId=${quizServerId}`);
+      if (run !== quizLoadRun.current) return; // that quiz's popup was closed meanwhile
       const all = Array.isArray(res?.data) ? res.data : [];
       const selSet = new Set((selectedIds || []).map(String));
       setQuizQASelected(sortByDifficulty(all.filter(q => selSet.has(String(q._id)))));
       setQuizQAPool(sortByDifficulty(all.filter(q => !selSet.has(String(q._id)))));
       if (all.length > 0) setQuizQAHasGenerated(true);
+      setQuizQAReady(true);
     } catch {
-      // fail silently — empty state shown in UI
+      // The quiz can't be saved now (see quizQAReady), so say why.
+      if (run === quizLoadRun.current) toast.warning("This quiz's questions could not be loaded. Please close the quiz and open it again.");
     } finally {
-      setQuizQALoading(false);
+      if (run === quizLoadRun.current) setQuizQALoading(false);
     }
   }
 
@@ -810,6 +1053,7 @@ export default function AddCourseBuilder({ editId } = {}) {
     if (!chServerId) { toast.warning('Please save the chapter first.'); return; }
     const lesson = quizLessonsOf(chIdx).find(l => String(l.serverId) === quizLessonId);
     if (!lesson) { toast.warning('Please select a lesson video to generate questions from.'); return; }
+    if (!lessonVideoUsable(lesson)) { toast.error(lessonVideoQAError(lesson)); return; }
 
     setQuizQAGenerating(true);
     try {
@@ -899,30 +1143,87 @@ export default function AddCourseBuilder({ editId } = {}) {
     }
   }
 
-  function startEditAnswer(q) {
+  // Edit (pencil) on a Selected Question: the question and its answer can both be changed.
+  function startEditQA(q) {
     setEditingAnswerId(String(q._id));
+    setEditingQuestionText(q.question || '');
     setEditingAnswerText(q.answer || '');
   }
 
-  async function saveEditedAnswer(kind) {
+  async function saveEditedQA(kind) {
     const id = editingAnswerId;
-    const answer = editingAnswerText.trim();
     if (!id) return;
+    const question = editingQuestionText.trim();
+    const answer = editingAnswerText.trim();
+    if (!question) { toast.warning('Question cannot be empty.'); return; }
     if (!answer) { toast.warning('Answer cannot be empty.'); return; }
+    const list = kind === 'aptitude' ? aptitudeQASelected : quizQASelected;
+    const current = list.find(q => String(q._id) === id);
+    if (current && (current.question || '').trim() === question && (current.answer || '').trim() === answer) {
+      setEditingAnswerId(null); // nothing changed
+      return;
+    }
     setSavingAnswer(true);
     try {
       const endpoint = kind === 'aptitude' ? 'aptitude-questions' : 'quiz-questions';
-      await apiServiceHandler('PUT', `${endpoint}/update/${id}`, { answer });
-      const patch = list => list.map(q => (String(q._id) === id ? { ...q, answer } : q));
+      await apiServiceHandler('PUT', `${endpoint}/update/${id}`, { question, answer });
+      const patch = qs => qs.map(q => (String(q._id) === id ? { ...q, question, answer } : q));
       if (kind === 'aptitude') setAptitudeQASelected(patch);
       else setQuizQASelected(patch);
       setEditingAnswerId(null);
-      toast.success('Answer updated.');
+      toast.success('Question updated.');
     } catch (err) {
-      toast.warning(err?.message || 'Failed to update answer.');
+      toast.warning(err?.message || 'Failed to update the question. Please try again.');
     } finally {
       setSavingAnswer(false);
     }
+  }
+
+  // Selected categories / tags under their list box: one chip each, × unticks it.
+  function SelectedChips(items, onRemove, noun) {
+    if (!items.length) return null;
+    return (
+      <ul className={s.selectedChips} aria-label={`Selected ${noun}`}>
+        {items.map(item => (
+          <li key={item.id} className={s.selectedChip} title={item.title}>
+            <span className={s.selectedChipText}>{item.label}</span>
+            <button type="button" className={s.selectedChipRemove}
+              aria-label={`Remove ${item.label}`} onClick={() => onRemove(item.id)}>
+              <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+              </svg>
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  // The Question + Answer form shown in place of a Selected Question's answer while editing.
+  function QAEditForm(kind) {
+    return (
+      <div className={`${s.quizQAAccordionBody} ${s.qaEditBody}`}>
+        {/* span headings (same size as the read-only "Answer"), tied to the boxes by aria-labelledby */}
+        <span className={s.quizQAAnswerLabel} id={`qa-edit-question-${kind}`}>Question</span>
+        <textarea aria-labelledby={`qa-edit-question-${kind}`} className={s.manualQAInput} rows={3} autoFocus
+          value={editingQuestionText}
+          onChange={e => setEditingQuestionText(e.target.value)} />
+        <span className={s.quizQAAnswerLabel} id={`qa-edit-answer-${kind}`}>Answer</span>
+        <textarea aria-labelledby={`qa-edit-answer-${kind}`} className={s.manualQAInput} rows={4}
+          value={editingAnswerText}
+          onChange={e => setEditingAnswerText(e.target.value)} />
+        <div className={s.manualQAActions}>
+          <button type="button" className={s.manualQACancel}
+            disabled={savingAnswer} onClick={() => setEditingAnswerId(null)}>
+            Cancel
+          </button>
+          <button type="button" className={s.manualQASave}
+            disabled={savingAnswer} onClick={() => saveEditedQA(kind)}>
+            {savingAnswer ? 'Updating…' : 'Update Question'}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   // Clears the shared QA-panel UI state when either modal opens or closes.
@@ -934,18 +1235,24 @@ export default function AddCourseBuilder({ editId } = {}) {
     setManualQAOpen(false);
     setManualQA(EMPTY_MANUAL_QA);
   }
-  function saveQuiz() {
+  // Resolves true once saved (the popup closes), false when it was not saved.
+  async function saveQuiz() {
+    if (quizSaving) return false;
+    if (quizQALoading || !quizQAReady) {
+      toast.warning("This quiz's questions have not loaded yet, so it can't be saved. Please wait, or close the quiz and open it again.");
+      return false;
+    }
     const grade = Number(quizSettings.passingGrade);
     if (!Number.isFinite(grade) || grade < 0 || grade > 100) {
       toast.warning('Passing Grade must be between 0 and 100.');
       setQuizTab('settings');
-      return;
+      return false;
     }
     const chIdx = quizModal.chIdx;
     // Always the chapter's current title, so re-saving an older quiz picks up a renamed chapter.
     const autoTitle = isAutoQuizTitle(quizForm.title) ? quizTitleFor(chapters[chIdx]?.title) : quizForm.title.trim();
     const chServerId = chapters[chIdx]?.serverId;
-    if (!chServerId) { toast.warning('Please save the chapter first.'); return; }
+    if (!chServerId) { toast.warning('Please save the chapter first.'); return false; }
     const isEdit = quizModal.editIdx != null;
     const existingQuiz = isEdit ? chapters[chIdx].quizzes[quizModal.editIdx] : null;
     const order = isEdit ? undefined : nextChapterTopicOrder(chIdx);
@@ -967,28 +1274,33 @@ export default function AddCourseBuilder({ editId } = {}) {
       },
       order, isPreview: false, status: 'active',
     };
-    const apiCall = quizBase.serverId
-      ? apiServiceHandler('PUT', `topic/update/${quizBase.serverId}`, payload)
-      : apiServiceHandler('POST', 'topic/create', payload);
-    apiCall
-      .then(res => {
-        const serverId = quizBase.serverId || res?.data?._id || null;
-        const quiz = { ...quizBase, serverId };
-        setChapters(prev => {
-          const c = [...prev];
-          const quizzes = [...(c[chIdx].quizzes || [])];
-          if (isEdit) {
-            quizzes[quizModal.editIdx] = quiz;
-          } else {
-            quizzes.push(quiz);
-          }
-          c[chIdx] = { ...c[chIdx], quizzes };
-          return c;
-        });
-        closeQuizModal();
-        toast.success(isEdit ? 'Quiz updated.' : 'Quiz saved.');
-      })
-      .catch(err => toast.warning(err?.message || 'Failed to save quiz.'));
+    setQuizSaving(true);
+    try {
+      const res = quizBase.serverId
+        ? await apiServiceHandler('PUT', `topic/update/${quizBase.serverId}`, payload)
+        : await apiServiceHandler('POST', 'topic/create', payload);
+      const serverId = quizBase.serverId || res?.data?._id || null;
+      const quiz = { ...quizBase, serverId };
+      setChapters(prev => {
+        const c = [...prev];
+        const quizzes = [...(c[chIdx].quizzes || [])];
+        if (isEdit) {
+          quizzes[quizModal.editIdx] = quiz;
+        } else {
+          quizzes.push(quiz);
+        }
+        c[chIdx] = { ...c[chIdx], quizzes };
+        return c;
+      });
+      closeQuizModal();
+      toast.success(isEdit ? 'Quiz updated.' : 'Quiz saved.');
+      return true;
+    } catch (err) {
+      toast.warning(err?.message || 'Failed to save quiz.');
+      return false;
+    } finally {
+      setQuizSaving(false);
+    }
   }
 
   /* ── Final Course Assignment ─────────────────────────────── */
@@ -1161,15 +1473,81 @@ export default function AddCourseBuilder({ editId } = {}) {
   const [expandedAptitudeQIds, setExpandedAptitudeQIds] = useState(new Set());
   const [aptitudeLoadedOnce, setAptitudeLoadedOnce] = useState(false);
 
+  // The aptitude test as last saved on the server (context, settings, selected questions),
+  // so × only saves when something changed. Updated on load and after every course save.
+  const aptitudeSavedKey = useRef(aptitudeStateKey('', DEFAULT_APTITUDE_SETTINGS, []));
+  // Set when a save from × failed: the next × closes without saving (never stuck open).
+  const aptitudeCloseSaveFailed = useRef(false);
+  // A saved course's questions must have loaded before its selection can be saved:
+  // saving an empty, not-yet-loaded selection would clear the saved one.
+  const aptitudeQAReady = !courseId || aptitudeLoadedOnce;
+
   function openAptitudeModal() {
     resetQAPanelState();
     setAptitudeTab('details');
+    aptitudeCloseSaveFailed.current = false;
     setAptitudeModalOpen(true);
     if (courseId && !aptitudeLoadedOnce) {
       loadAptitudeQA();
     }
   }
   function closeAptitudeModal() { setAptitudeModalOpen(false); resetQAPanelState(); }
+  useEffect(() => { aptitudeCloseSaveFailed.current = false; },
+    [form.aptitudeContext, form.aptitudeSettings, aptitudeQASelected, aptitudeQAPool]);
+
+  function aptitudeHasChanges() {
+    const now = aptitudeStateKey(form.aptitudeContext, form.aptitudeSettings, aptitudeQASelected.map(q => q._id));
+    // Questions made before the course was saved still need attaching to it.
+    const unattached = [...aptitudeQAPool, ...aptitudeQASelected].some(q => !q.courseId);
+    return unattached || now !== aptitudeSavedKey.current;
+  }
+
+  // × on the Aptitude Test popup: saves the test with the course, then closes.
+  async function closeAptitudeWithSave() {
+    if (aptitudeSaving) return;
+    if (aptitudeQALoading || !aptitudeQAReady) {
+      // Its questions are still loading or failed to load: saving now would clear the
+      // course's selected questions, so it only closes. Context and settings stay in the
+      // form and are saved with the course on Next.
+      closeAptitudeModal();
+      if (!aptitudeQALoading) toast.warning('The aptitude questions could not be loaded, so the question selection was not saved. Please open the Aptitude Test again.');
+      return;
+    }
+    if (!aptitudeHasChanges() || aptitudeCloseSaveFailed.current) {
+      closeAptitudeModal();
+      return;
+    }
+    const courseReady = form.title.trim() && form.desc.trim() && !coursePriceError(form.coursePrice);
+    if (!courseReady) {
+      // The course can't be saved yet: keep the picks, they're saved with it on Next.
+      setForm(prev => ({ ...prev, aptitudeSelectedQuestionIds: aptitudeQASelected.map(q => q._id) }));
+      setAptitudeLoadedOnce(true); // keep these questions when the popup is opened again
+      closeAptitudeModal();
+      toast.info('Your aptitude test changes are kept. Fill in the course title, description and Price Per Learner, then click Next to save them.');
+      return;
+    }
+    if (!(await saveAptitudeTest())) {
+      aptitudeCloseSaveFailed.current = true;
+      toast.info('Click × again to close without saving.');
+    }
+  }
+
+  // Counts each chapter quiz's questions (limit=1: only the total is needed), for the
+  // Curriculum rows' pool count.
+  async function loadQuizQATotals(quizServerIds) {
+    try {
+      const counts = await Promise.all(quizServerIds.map(id =>
+        apiServiceHandler('GET', `quiz-questions/list-pagination?quizId=${id}&page=1&limit=1`)
+          .then(res => {
+            const total = Number(res?.total);
+            if (!Number.isFinite(total)) throw new Error('No question count.');
+            return [String(id), total];
+          })));
+      setQuizQATotals(Object.fromEntries(counts));
+    } catch {
+      setQuizQATotals(null); // no pool count rather than a wrong one
+    }
+  }
 
   async function loadAptitudeQA(overrideCourseId, overrideSelectedIds) {
     const cId = overrideCourseId || courseId;
@@ -1184,7 +1562,8 @@ export default function AddCourseBuilder({ editId } = {}) {
       if (all.length > 0) setAptitudeQAHasGenerated(true);
       setAptitudeLoadedOnce(true);
     } catch {
-      // fail silently — empty state shown in UI
+      // Not loaded, so the selection can't be saved (see aptitudeQAReady); opening it again retries.
+      toast.warning('The aptitude test questions could not be loaded. Open the Aptitude Test again to retry.');
     } finally {
       setAptitudeQALoading(false);
     }
@@ -1236,14 +1615,20 @@ export default function AddCourseBuilder({ editId } = {}) {
     }
   }
 
+  // Resolves true once saved (the popup closes), false when it was not saved.
   async function saveAptitudeTest() {
+    if (aptitudeSaving) return false;
+    if (aptitudeQALoading || !aptitudeQAReady) {
+      toast.warning("The aptitude questions haven't loaded yet, so the test can't be saved. Please wait, or close it and open it again.");
+      return false;
+    }
     const e = {};
     if (!form.title.trim()) e.title = 'Course title is required.';
     if (!form.desc.trim()) e.desc = 'Description is required.';
     if (Object.keys(e).length) {
       setErrors(prev => ({ ...prev, ...e }));
       toast.warning('Please fill in the course title and description before saving the aptitude test.');
-      return;
+      return false;
     }
 
     setAptitudeSaving(true);
@@ -1254,8 +1639,11 @@ export default function AddCourseBuilder({ editId } = {}) {
       const resolvedCourseId = await saveCourseBasicInfo({ selectedQuestionIds: selectedIds });
       if (!resolvedCourseId) {
         // saveCourseBasicInfo already showed an error toast
-        return;
+        return false;
       }
+      // The questions held here are this course's (a new course has none on the server
+      // yet), so they count as loaded even if attaching them below fails.
+      setAptitudeLoadedOnce(true);
 
       const allIds = [
         ...aptitudeQAPool.map(q => q._id),
@@ -1266,12 +1654,18 @@ export default function AddCourseBuilder({ editId } = {}) {
           ids: allIds,
           courseId: resolvedCourseId,
         });
+        // They now belong to the course, so a later × doesn't save them again.
+        const attach = list => list.map(q => (q.courseId ? q : { ...q, courseId: resolvedCourseId }));
+        setAptitudeQAPool(attach);
+        setAptitudeQASelected(attach);
       }
 
       toast.success('Aptitude test saved.');
       closeAptitudeModal();
+      return true;
     } catch (err) {
       toast.warning(err?.message || 'Failed to save aptitude test.');
+      return false;
     } finally {
       setAptitudeSaving(false);
     }
@@ -1432,8 +1826,13 @@ export default function AddCourseBuilder({ editId } = {}) {
         const saved = res?.data || {};
         const isNewPath = (path, previous) => !!path && path !== previous;
         const uploadedVideo = lessonBase.video || lessonForm.localVideo;
+        // The length the server stored (measured from the uploaded file itself), when it sent one back.
+        const savedLength = lessonBase.video && Number(saved.duration_hr) + Number(saved.duration_min) + Number(saved.duration_sec) > 0
+          ? { playbackHour: String(saved.duration_hr), playbackMin: String(saved.duration_min), playbackSec: String(saved.duration_sec) }
+          : {};
         const lesson = {
           ...lessonBase,
+          ...savedLength,
           serverId,
           video: uploadedVideo,
           videoUrl: lessonBase.video
@@ -1458,6 +1857,12 @@ export default function AddCourseBuilder({ editId } = {}) {
           c[chIdx] = { ...c[chIdx], lessons };
           return c;
         });
+        // A new lesson in a chapter that already has a quiz goes before the quiz.
+        if (!isEdit) {
+          const chapter = chapters[chIdx] || {};
+          const withLesson = { ...chapter, lessons: [...(chapter.lessons || []), { ...lesson, order }] };
+          if (quizNotAfterLesson(withLesson)) saveLessonFirstOrder(chIdx, withLesson);
+        }
         // Saved: the overlay and popup close (the page keeps its scroll position), then the message.
         if (isCurrentPopup()) closeLessonModal();
         toast.success(isEdit ? 'Lesson updated.' : 'Lesson saved.');
@@ -1635,25 +2040,25 @@ export default function AddCourseBuilder({ editId } = {}) {
         const aptitudeSelectedQuestionIds = Array.isArray(c.aptitudeSelectedQuestionIds)
           ? c.aptitudeSelectedQuestionIds.map(q => q._id ?? q)
           : [];
+        aptitudeSavedKey.current = aptitudeStateKey(c.aptitudeContext, c.aptitudeSettings, aptitudeSelectedQuestionIds);
 
         setForm({
           title: c.title || '',
           desc: c.desc || '',
           status: c.status || 'draft',
-          duration_hr: c.duration_hr || '0',
-          duration_min: c.duration_min || '00',
           selectedCatIds: [...new Set([...catIds, ...subCatIds])],
           selectedTagIds: tagIds,
           coursePrice: priceFromServer(c.course_price),
+          expirationDays: Number.isInteger(c.expiration_days) && c.expiration_days > 0 ? String(c.expiration_days) : '',
           difficultyLevel: c.level || 'beginner',
           enableReview: c.enable_review !== undefined ? c.enable_review : true,
           qnaEnabled: c.qna_enabled !== undefined ? c.qna_enabled : false,
+          autoplayNext: c.autoplay_next !== false,
           contentDrip: c.content_drip !== undefined ? c.content_drip : false,
           aptitudeEnabled: c.aptitudeEnabled !== undefined ? c.aptitudeEnabled : false,
           aptitudeContext: c.aptitudeContext || '',
           aptitudeSettings: { ...DEFAULT_APTITUDE_SETTINGS, ...(c.aptitudeSettings || {}) },
           aptitudeSelectedQuestionIds,
-          maxStudents: c.max_students ? String(c.max_students) : '',
           what_will_learn: c.what_will_learn || '',
           target_audience: c.target_audience || '',
           materials_included: c.materials_included || '',
@@ -1666,13 +2071,12 @@ export default function AddCourseBuilder({ editId } = {}) {
         if (c.course_image) setExistingCourseImage(c.course_image);
         if (c.intro_video) setExistingIntroVideo(c.intro_video);
         setExistingIntroVideoStatus(c.introVideoStatus || null);
+        setExistingIntroPdfs(Array.isArray(c.intro_pdfs) ? c.intro_pdfs : []);
 
-        // Eagerly load the selected aptitude questions (with answers) so
-        // Step 1's Aptitude Test card can list them without requiring the
-        // admin to open the Manage Aptitude Test modal first.
-        if (aptitudeSelectedQuestionIds.length > 0) {
-          loadAptitudeQA(editId, aptitudeSelectedQuestionIds);
-        }
+        // Eagerly load the aptitude questions (with answers) so Step 1's Aptitude Test
+        // card can list the selected ones and count the pool without the admin
+        // opening the Manage Aptitude Test modal first.
+        loadAptitudeQA(editId, aptitudeSelectedQuestionIds);
 
         // ── Reconstruct chapters with their topics ─────────
         const allTopics = Array.isArray(topicsRes?.data) ? topicsRes.data : [];
@@ -1703,7 +2107,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 aiCopy: aiCopyOf(t),
                 playbackHour: t.duration_hr || '0',
                 playbackMin: t.duration_min || '0',
-                playbackSec: '0',
+                playbackSec: t.duration_sec || '0',
                 order: t.order ?? 0,
               }));
 
@@ -1762,6 +2166,13 @@ export default function AddCourseBuilder({ editId } = {}) {
           });
 
         setChapters(builtChapters);
+        loadQuizQATotals(builtChapters.flatMap(ch => ch.quizzes.map(q => q.serverId)).filter(Boolean));
+
+        // Older courses can have a chapter's quiz stored at (or before) its lesson's position;
+        // learners then get the quiz first. Save the lesson-first order so it can't happen.
+        builtChapters.forEach((ch, chIdx) => {
+          if (quizNotAfterLesson(ch)) saveLessonFirstOrder(chIdx, ch);
+        });
       })
       .catch(() => toast.warning('Failed to load course data.'))
       .finally(() => setLoadingEdit(false));
@@ -1878,12 +2289,27 @@ export default function AddCourseBuilder({ editId } = {}) {
 
   const flatCategories = useMemo(() => flattenTree(catTree), [catTree]);
 
-  const filteredCats = useMemo(() =>
-    catSearch.trim()
-      ? flatCategories.filter(c => c.name.toLowerCase().includes(catSearch.toLowerCase()))
-      : [],
-    [flatCategories, catSearch]
-  );
+  // Selected categories in tree order, each with its path ("Cotton Industry › test 2") for the
+  // hover text: several sub-categories share a name. Ids not in the tree are left out.
+  const selectedCategoryChips = useMemo(() => {
+    const byId = new Map(allCategories.map(cat => [cat._id, cat]));
+    const pathOf = (cat) => {
+      const names = [];
+      for (let node = cat, guard = 0; node && guard < 20; node = byId.get(node.parentId), guard += 1) names.unshift(node.name);
+      return names.join(' › ');
+    };
+    const picked = new Set(form.selectedCatIds.map(String));
+    return flatCategories
+      .filter(cat => picked.has(String(cat._id)))
+      .map(cat => ({ id: cat._id, label: cat.name, title: pathOf(byId.get(cat._id) || cat) }));
+  }, [allCategories, flatCategories, form.selectedCatIds]);
+
+  const selectedTagChips = useMemo(() => {
+    const picked = new Set(form.selectedTagIds.map(String));
+    return tags
+      .filter(tag => picked.has(String(tag._id)))
+      .map(tag => ({ id: tag._id, label: tag.title, title: tag.title }));
+  }, [tags, form.selectedTagIds]);
 
   const filteredTags = useMemo(() =>
     tagSearch.trim()
@@ -1895,14 +2321,6 @@ export default function AddCourseBuilder({ editId } = {}) {
   function handleTitleChange(val) {
     setForm(prev => ({ ...prev, title: val }));
     if (errors.title) setErrors(prev => ({ ...prev, title: undefined }));
-  }
-
-  function toggleCatExpand(id) {
-    setCollapsedCatIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
   }
 
   /* ── Add new tag inline ──────────────────────────────────── */
@@ -1947,6 +2365,15 @@ export default function AddCourseBuilder({ editId } = {}) {
           kind: 'category',
         };
         setAllCategories(prev => [...prev, normalized]);
+        // Open the parent so the new child category is visible where it belongs.
+        if (normalized.parentId) {
+          setCollapsedCatIds(prev => {
+            if (!prev.has(normalized.parentId)) return prev;
+            const next = new Set(prev);
+            next.delete(normalized.parentId);
+            return next;
+          });
+        }
         setForm(prev => ({ ...prev, selectedCatIds: [...prev.selectedCatIds, String(created._id)] }));
         setNewCatInput('');
         setNewCatParent('');
@@ -2147,11 +2574,13 @@ export default function AddCourseBuilder({ editId } = {}) {
     if (!form.desc.trim()) e.desc = 'Description is required.';
     const priceProblem = coursePriceError(form.coursePrice);
     if (priceProblem) e.coursePrice = priceProblem;
+    const expirationProblem = expirationDaysError(form.expirationDays);
+    if (expirationProblem) e.expirationDays = expirationProblem;
     if (Object.keys(e).length) {
       setErrors(prev => ({ ...prev, ...e }));
       toast.warning(e.title || e.desc
         ? 'Please fill in the course title, description and Price Per Learner before proceeding.'
-        : priceProblem);
+        : (priceProblem || expirationProblem));
       return null;
     }
     setErrors({});
@@ -2166,13 +2595,12 @@ export default function AddCourseBuilder({ editId } = {}) {
       fd.append('title', form.title.trim());
       fd.append('desc', form.desc.trim());
       fd.append('status', inProgressStatus);
-      fd.append('duration_hr', form.duration_hr || '0');
-      fd.append('duration_min', form.duration_min || '00');
       fd.append('course_price', normalizePrice(form.coursePrice));
+      fd.append('expiration_days', String(form.expirationDays ?? '').trim());
       fd.append('level', form.difficultyLevel || 'beginner');
       fd.append('enable_review', String(form.enableReview));
       fd.append('qna_enabled', String(form.qnaEnabled));
-      fd.append('max_students', form.maxStudents || '0');
+      fd.append('autoplay_next', String(form.autoplayNext));
       const { catIds, subCatIds } = splitCategorySelection(form.selectedCatIds, allCategories, savedCatIds);
       fd.append('catIds', JSON.stringify(catIds));
       fd.append('subCatIds', JSON.stringify(subCatIds));
@@ -2181,12 +2609,15 @@ export default function AddCourseBuilder({ editId } = {}) {
       fd.append('aptitudeContext', form.aptitudeContext || '');
       fd.append('aptitudeSettings', JSON.stringify(form.aptitudeSettings || DEFAULT_APTITUDE_SETTINGS));
       fd.append('aptitudeSelectedQuestionIds', JSON.stringify(aptitudeSelectedQuestionIds || []));
-      const sentFiles = { video: introVideoFile, image: featuredImageFile };
+      // What the server holds once this save succeeds (what × compares against).
+      const sentAptitudeKey = aptitudeStateKey(form.aptitudeContext, form.aptitudeSettings, aptitudeSelectedQuestionIds);
+      const sentFiles = { video: introVideoFile, image: featuredImageFile, pdfs: introPdfFiles, pdfsRemoved: introPdfsRemoved };
       if (sentFiles.image) fd.append('course_image', sentFiles.image);
       if (sentFiles.video) fd.append('intro_video', sentFiles.video);
+      appendIntroPdfs(fd);
 
       // A large intro video takes a while to upload: the page shows how far it has got.
-      const hasFile = !!(sentFiles.image || sentFiles.video);
+      const hasFile = !!(sentFiles.image || sentFiles.video || sentFiles.pdfs.length);
       if (hasFile) setStep1Upload({ hasVideo: !!sentFiles.video, hasFile, progress: 0 });
       const onUploadProgress = hasFile
         ? (progress) => setStep1Upload(prev => (prev ? { ...prev, progress } : prev))
@@ -2197,7 +2628,8 @@ export default function AddCourseBuilder({ editId } = {}) {
         // e.g. 'draft' when the course was published but no longer has a chapter with a lesson and a quiz
         const savedStatus = res?.data?.savedStatus;
         if (savedStatus) setForm(prev => ({ ...prev, status: savedStatus }));
-        if (hasFile) await markCourseFilesSaved(courseId, sentFiles);
+        aptitudeSavedKey.current = sentAptitudeKey;
+        if (hasFile || sentFiles.pdfsRemoved) await markCourseFilesSaved(courseId, sentFiles);
         toast.success('Course info updated.');
         return courseId;
       } else {
@@ -2205,6 +2637,7 @@ export default function AddCourseBuilder({ editId } = {}) {
         const id = res?.data?._id;
         if (id) {
           setCourseId(id);
+          aptitudeSavedKey.current = sentAptitudeKey;
           if (hasFile) await markCourseFilesSaved(id, sentFiles, res.data);
           toast.success('Course basic info saved.');
           return id;
@@ -2244,6 +2677,29 @@ export default function AddCourseBuilder({ editId } = {}) {
       setFeaturedImageFile(cur => (cur === sentFiles.image ? null : cur));
       setExistingCourseImage(course.course_image);
     }
+    if ((sentFiles.pdfs?.length || sentFiles.pdfsRemoved) && Array.isArray(course?.intro_pdfs)) {
+      setIntroPdfFiles(cur => cur.filter(f => !sentFiles.pdfs.includes(f)));
+      setExistingIntroPdfs(course.intro_pdfs);
+      setIntroPdfsRemoved(false);
+    }
+  }
+
+  // New supporting PDFs go up with the course save; when a saved one was removed, the list of
+  // saved PDFs to keep goes too (the server deletes the others).
+  function appendIntroPdfs(fd) {
+    introPdfFiles.forEach(f => fd.append('intro_pdfs', f));
+    if (introPdfsRemoved) fd.append('intro_pdfs_keep', JSON.stringify(existingIntroPdfs.map(p => p.url)));
+  }
+
+  function addIntroPdfs(fileList) {
+    const { accepted, problems } = acceptPdfFiles(Array.from(fileList || []), existingIntroPdfs.length + introPdfFiles.length);
+    problems.forEach(p => toast.warning(p));
+    if (accepted.length) setIntroPdfFiles(prev => [...prev, ...accepted]);
+  }
+
+  function removeSavedIntroPdf(url) {
+    setExistingIntroPdfs(prev => prev.filter(p => p.url !== url));
+    setIntroPdfsRemoved(true);
   }
 
   async function saveStep1AndProceed(targetStep = 2) {
@@ -2295,6 +2751,27 @@ export default function AddCourseBuilder({ editId } = {}) {
       return false;
     }
 
+    // Every chapter before the Final Course Assignment needs its lesson video
+    // (Bonus Content, after it, does not).
+    const noVideo = chapters
+      .map((ch, i) => ({ ch, i, issue: ch.isBonus ? null : chapterVideoIssue(ch) }))
+      .filter(x => x.issue);
+    if (noVideo.length) {
+      setVideoErrorChapterIds(new Set(noVideo.map(x => x.ch._id)));
+      const [first] = noVideo;
+      toast.error(noVideo.length === 1
+        ? `${chapterLabel(first.i)} (“${first.ch.title.trim()}”): ${first.issue === 'failed'
+          ? 'its lesson video could not be prepared. Upload it again before going to the next step.'
+          : 'add the lesson video in this chapter before going to the next step.'}`
+        : `Add the lesson video in ${noVideo.map(x => chapterLabel(x.i)).join(', ')} before going to the next step.`);
+      // After the render (coming from step 1, step 2's cards aren't on the page yet).
+      setTimeout(() => {
+        document.getElementById(`builder-chapter-${first.ch._id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 0);
+      return false;
+    }
+    setVideoErrorChapterIds(new Set());
+
     return true;
   }
 
@@ -2315,6 +2792,8 @@ export default function AddCourseBuilder({ editId } = {}) {
     const e = {};
     const priceProblem = coursePriceError(form.coursePrice);
     if (priceProblem) e.coursePrice = priceProblem;
+    const expirationProblem = expirationDaysError(form.expirationDays);
+    if (expirationProblem) e.expirationDays = expirationProblem;
     chapters.forEach((ch, i) => {
       const chapterTitle = typeof ch?.title === 'string' ? ch.title.trim() : '';
       if (!chapterTitle) e[`chTitle_${i}`] = `Chapter ${i + 1} title is required.`;
@@ -2335,13 +2814,12 @@ export default function AddCourseBuilder({ editId } = {}) {
         fd.append('title', form.title.trim());
         fd.append('desc', form.desc.trim());
         fd.append('status', status);
-        fd.append('duration_hr', form.duration_hr || '0');
-        fd.append('duration_min', form.duration_min || '00');
         fd.append('course_price', normalizePrice(form.coursePrice));
+        fd.append('expiration_days', String(form.expirationDays ?? '').trim());
         fd.append('level', form.difficultyLevel || 'beginner');
         fd.append('enable_review', String(form.enableReview));
         fd.append('qna_enabled', String(form.qnaEnabled));
-        fd.append('max_students', form.maxStudents || '0');
+        fd.append('autoplay_next', String(form.autoplayNext));
         const { catIds, subCatIds } = splitCategorySelection(form.selectedCatIds, allCategories, savedCatIds);
         fd.append('catIds', JSON.stringify(catIds));
         fd.append('subCatIds', JSON.stringify(subCatIds));
@@ -2358,6 +2836,7 @@ export default function AddCourseBuilder({ editId } = {}) {
         if (certTemplateId) fd.append('certificate_template_id', certTemplateId);
         if (featuredImageFile) fd.append('course_image', featuredImageFile);
         if (introVideoFile) fd.append('intro_video', introVideoFile);
+        appendIntroPdfs(fd);
         return fd;
       };
 
@@ -2533,9 +3012,13 @@ export default function AddCourseBuilder({ editId } = {}) {
                       onChange={e => {
                         const file = pickVideoFile(e.target.files[0], LESSON_VIDEO_LIMIT);
                         if (!file) { e.target.value = ''; return; }
-                        setLessonField('video', file);
-                        setLessonField('videoUrl', '');
-                        setLessonField('localVideo', null);
+                        // The new file's length is read right away and shown below; until
+                        // then (or if the browser can't read it) the old length is cleared.
+                        setLessonForm(prev => ({ ...prev, video: file, videoUrl: '', localVideo: null, durationReading: true, ...playbackFields(0) }));
+                        readVideoDuration(file).then(secs => {
+                          setLessonForm(prev => (prev.video !== file ? prev
+                            : { ...prev, durationReading: false, ...(secs ? playbackFields(secs) : {}) }));
+                        });
                       }} />
                   </label>
                   <span className={s.modalUploadNote}>{VIDEO_UPLOAD_NOTE}, up to {MAX_LESSON_VIDEO_LABEL}</span>
@@ -2566,6 +3049,17 @@ export default function AddCourseBuilder({ editId } = {}) {
                       </button>
                     </>
                   ) : null}
+                  {(lessonForm.video || lessonForm.localVideo || lessonForm.videoUrl) && (
+                    <span className={s.modalDuration} role="status" aria-live="polite">
+                      {lessonForm.durationReading
+                        ? 'Reading video duration…'
+                        : formatPlayback(lessonForm)
+                          ? <>Duration: <strong>{formatPlayback(lessonForm)}</strong></>
+                          : lessonForm.video
+                            ? 'Duration will be measured when the lesson is saved.'
+                            : 'Duration not available.'}
+                    </span>
+                  )}
                   {/* Learners watch this video; a compressed copy of it is what AI QA generation uses. */}
                   {lessonForm.video ? (
                     <span className={s.modalUploadNote}>
@@ -2716,6 +3210,8 @@ export default function AddCourseBuilder({ editId } = {}) {
     const lessonNameById = new Map(quizLessons.map(l => [String(l.serverId), l.name || 'Untitled lesson']));
     const hasOtherQA = quizQAPool.some(q => lessonKeyOf(q, lessonIds) === OTHER_LESSON_QA);
     const isLessonPicked = lessonIds.has(quizLessonId);
+    // Generate / Re-Generate need the picked lesson's video; without it they only say so.
+    const pickedLessonNoVideo = isLessonPicked && !lessonVideoUsable(pickedQuizLesson);
     const activeLessonKey = isLessonPicked || (quizLessonId === OTHER_LESSON_QA && hasOtherQA)
       ? quizLessonId
       : (!quizLessons.length && hasOtherQA ? OTHER_LESSON_QA : quizLessonId);
@@ -2751,7 +3247,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                 Settings
               </button>
             </div>
-            <button type="button" className={s.modalClose} onClick={closeQuizModal}>
+            <button type="button" className={s.modalClose} onClick={closeQuizWithSave} disabled={quizSaving}
+              aria-label="Save and close" title="Save and close">
               <svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18">
                 <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd"/>
               </svg>
@@ -2795,7 +3292,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                   moveLabel={n => `Move${n ? ` ${n}` : ''} to Selected Questions →`}
                   moveTitle="Move the ticked questions to Selected Questions"
                   onToggleAll={on => setQaCheckedMany(visiblePool.map(q => String(q._id)), on)}
-                  onDelete={() => setQaBulkDelete({ kind: 'quiz', qs: tickedInPool(lessonPool) })}
+                  onDelete={() => setQaBulkDelete({ kind: 'quiz', from: 'pool', qs: tickedInPool(lessonPool) })}
                   onMove={() => {
                     const qs = lessonPool.filter(q => qaChecked.has(String(q._id)));
                     if (!qs.length) return;
@@ -2850,7 +3347,9 @@ export default function AddCourseBuilder({ editId } = {}) {
                         ? 'Add a lesson with a video to this chapter, then generate questions from it.'
                         : lessonHasQA
                           ? 'All questions from this lesson are selected.'
-                          : 'Select a lesson video and click Generate in the right panel to create questions using AI.'}
+                          : pickedLessonNoVideo
+                            ? lessonVideoQAError(pickedQuizLesson)
+                            : 'Select a lesson video and click Generate in the right panel to create questions using AI.'}
                     </div>
                   ) : (
                     visiblePool.map((q, i) => {
@@ -2934,6 +3433,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                   moveLabel={n => `← Move${n ? ` ${n}` : ''} to Generated QA`}
                   moveTitle="Move the ticked questions back to Generated QA"
                   onToggleAll={on => setQaCheckedMany(filterByOrigin(quizQASelected, qaOriginFilter.selected).map(q => String(q._id)), on)}
+                  onDelete={() => setQaBulkDelete({ kind: 'quiz', from: 'selected', qs: tickedInSelected(quizQASelected) })}
                   onMove={() => {
                     const qs = quizQASelected.filter(q => qaChecked.has(String(q._id)));
                     if (qs.length) setQaToUnselect({ qs, kind: 'quiz' });
@@ -2973,8 +3473,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                             <span className={s.quizQANum}>{i + 1}</span>
                             <span className={s.quizQAText}>
                               {q.question}
-                              <button type="button" className={s.quizQAEditBtn} title="Edit answer"
-                                onClick={e => { e.stopPropagation(); startEditAnswer(q); }}>
+                              <button type="button" className={s.quizQAEditBtn} title="Edit question and answer" aria-label="Edit question and answer"
+                                onClick={e => { e.stopPropagation(); startEditQA(q); }}>
                                 <svg viewBox="0 0 20 20" fill="currentColor" width="12" height="12">
                                   <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/>
                                 </svg>
@@ -3003,22 +3503,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                             </button>
                           </div>
                           {editingAnswerId === id ? (
-                            <div className={s.quizQAAccordionBody}>
-                              <span className={s.quizQAAnswerLabel}>Answer</span>
-                              <textarea className={s.manualQAInput} rows={4} autoFocus
-                                value={editingAnswerText}
-                                onChange={e => setEditingAnswerText(e.target.value)} />
-                              <div className={s.manualQAActions}>
-                                <button type="button" className={s.manualQACancel}
-                                  disabled={savingAnswer} onClick={() => setEditingAnswerId(null)}>
-                                  Cancel
-                                </button>
-                                <button type="button" className={s.manualQASave}
-                                  disabled={savingAnswer} onClick={() => saveEditedAnswer('quiz')}>
-                                  {savingAnswer ? 'Updating…' : 'Update Answer'}
-                                </button>
-                              </div>
-                            </div>
+                            QAEditForm('quiz')
                           ) : open && q.answer && (
                             <div className={s.quizQAAccordionBody}>
                               <span className={s.quizQAAnswerLabel}>Answer</span>
@@ -3067,7 +3552,11 @@ export default function AddCourseBuilder({ editId } = {}) {
                     ) : (
                       <p className={s.quizLessonHint}>This chapter has no lesson yet. Add the lesson video first.</p>
                     )}
-                    {isLessonPicked && quizLessonCompressing ? (
+                    {pickedLessonNoVideo ? (
+                      <p id="quiz-lesson-video-error" className={`${s.quizLessonHint} ${s.quizLessonError}`} role="alert">
+                        {lessonVideoQAError(pickedQuizLesson)}
+                      </p>
+                    ) : isLessonPicked && quizLessonCompressing ? (
                       <p className={s.quizLessonHint} role="status" aria-live="polite">
                         {COMPRESSING_NOTE}
                       </p>
@@ -3078,10 +3567,14 @@ export default function AddCourseBuilder({ editId } = {}) {
                     ) : null}
                   </div>
 
+                  {/* No lesson video: looks disabled and generates nothing; a click shows the error. */}
                   <button type="button" className={s.btnGenerate}
                     disabled={quizQAGenerating || !isLessonPicked || quizLessonCompressing}
+                    aria-disabled={pickedLessonNoVideo || undefined}
+                    aria-describedby={pickedLessonNoVideo ? 'quiz-lesson-video-error' : undefined}
                     title={!isLessonPicked ? 'Select a lesson video first'
-                      : quizLessonCompressing ? 'Available once the compressed copy of the lesson video is ready' : undefined}
+                      : pickedLessonNoVideo ? lessonVideoQAError(pickedQuizLesson)
+                        : quizLessonCompressing ? 'Available once the compressed copy of the lesson video is ready' : undefined}
                     onClick={generateQuizQA}>
                     {quizQAGenerating ? (
                       <>
@@ -3094,7 +3587,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                   {quizQAHasGenerated && (
                     <div className={s.quizRightStats}>
                       <div className={s.quizRightStatRow}>
-                        <span>This lesson&apos;s pool</span>
+                        <span>Pool</span>
                         <strong>{lessonPool.length}</strong>
                       </div>
                       <div className={s.quizRightStatRow}>
@@ -3102,7 +3595,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                         <strong>{quizQASelected.length}</strong>
                       </div>
                       <div className={s.quizRightStatRow}>
-                        <span>Total (all lessons)</span>
+                        <span>Total</span>
                         <strong>{quizQAPool.length + quizQASelected.length}</strong>
                       </div>
                     </div>
@@ -3111,11 +3604,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                   {/* Pinned to the bottom of the column, same as the Aptitude modal */}
                   <div className={s.quizRightFooter}>
                     <div className={s.quizRightDivider} />
-                    <button type="button" className={s.btnSaveQA} onClick={saveQuiz}>
-                      Save Quiz
-                    </button>
-                    <button type="button" className={s.btnCloseAptitude} onClick={closeQuizModal}>
-                      Close
+                    <button type="button" className={s.btnSaveQA} disabled={quizSaving} onClick={saveQuiz}>
+                      {quizSaving ? 'Saving…' : 'Save Quiz'}
                     </button>
                   </div>
                 </div>
@@ -3126,11 +3616,8 @@ export default function AddCourseBuilder({ editId } = {}) {
             <div className={s.quizSettingsBody}>
               {SettingsPanel()}
               <div className={s.quizSettingsFooter}>
-                <button type="button" className={s.btnCloseAptitude} onClick={closeQuizModal}>
-                  Close
-                </button>
-                <button type="button" className={s.btnSaveQA} onClick={saveQuiz}>
-                  Save Quiz
+                <button type="button" className={s.btnSaveQA} disabled={quizSaving} onClick={saveQuiz}>
+                  {quizSaving ? 'Saving…' : 'Save Quiz'}
                 </button>
               </div>
             </div>
@@ -3150,7 +3637,7 @@ export default function AddCourseBuilder({ editId } = {}) {
           {aptitudeQAGenerating && (
             <QAGenerateOverlay text="Reading your context, creating question and answers. This can take few minutes, so please keep this window open." />
           )}
-          {/* Header — title, Question Details / Settings tabs, close (×) */}
+          {/* Header — title, Question Details / Settings tabs, save and close (×) */}
           <div className={s.quizModalHeader}>
             <div className={s.modalHeaderLeft}>
               <span className={s.modalType}>Aptitude Test</span>
@@ -3169,7 +3656,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                 Settings
               </button>
             </div>
-            <button type="button" className={s.modalClose} onClick={closeAptitudeModal}>
+            <button type="button" className={s.modalClose} onClick={closeAptitudeWithSave} disabled={aptitudeSaving}
+              aria-label="Save and close" title="Save and close">
               <svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18">
                 <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd"/>
               </svg>
@@ -3181,9 +3669,6 @@ export default function AddCourseBuilder({ editId } = {}) {
             <div className={s.quizSettingsBody}>
               {SettingsPanel({ settings: form.aptitudeSettings || DEFAULT_APTITUDE_SETTINGS, set: setAS, showScoring: false, noun: 'Test' })}
               <div className={s.quizSettingsFooter}>
-                <button type="button" className={s.btnCloseAptitude} onClick={closeAptitudeModal}>
-                  Close
-                </button>
                 <button type="button" className={s.btnSaveQA} disabled={aptitudeSaving} onClick={saveAptitudeTest}>
                   {aptitudeSaving ? 'Saving…' : 'Save Aptitude Test'}
                 </button>
@@ -3220,7 +3705,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 moveLabel={n => `Move${n ? ` ${n}` : ''} to Selected Questions →`}
                 moveTitle="Move the ticked questions to Selected Questions"
                 onToggleAll={on => setQaCheckedMany(filterByOrigin(aptitudeQAPool, qaOriginFilter.pool).map(q => String(q._id)), on)}
-                onDelete={() => setQaBulkDelete({ kind: 'aptitude', qs: tickedInPool(aptitudeQAPool) })}
+                onDelete={() => setQaBulkDelete({ kind: 'aptitude', from: 'pool', qs: tickedInPool(aptitudeQAPool) })}
                 onMove={() => {
                   const qs = aptitudeQAPool.filter(q => qaChecked.has(String(q._id)));
                   if (!qs.length) return;
@@ -3357,6 +3842,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 moveLabel={n => `← Move${n ? ` ${n}` : ''} to Generated QA`}
                 moveTitle="Move the ticked questions back to Generated QA"
                 onToggleAll={on => setQaCheckedMany(filterByOrigin(aptitudeQASelected, qaOriginFilter.selected).map(q => String(q._id)), on)}
+                onDelete={() => setQaBulkDelete({ kind: 'aptitude', from: 'selected', qs: tickedInSelected(aptitudeQASelected) })}
                 onMove={() => {
                   const qs = aptitudeQASelected.filter(q => qaChecked.has(String(q._id)));
                   if (qs.length) setQaToUnselect({ qs, kind: 'aptitude' });
@@ -3396,8 +3882,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                           <span className={s.quizQANum}>{i + 1}</span>
                           <span className={s.quizQAText}>
                             {q.question}
-                            <button type="button" className={s.quizQAEditBtn} title="Edit answer"
-                              onClick={e => { e.stopPropagation(); startEditAnswer(q); }}>
+                            <button type="button" className={s.quizQAEditBtn} title="Edit question and answer" aria-label="Edit question and answer"
+                              onClick={e => { e.stopPropagation(); startEditQA(q); }}>
                               <svg viewBox="0 0 20 20" fill="currentColor" width="12" height="12">
                                 <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/>
                               </svg>
@@ -3423,22 +3909,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                           </button>
                         </div>
                         {editingAnswerId === id ? (
-                          <div className={s.quizQAAccordionBody}>
-                            <span className={s.quizQAAnswerLabel}>Answer</span>
-                            <textarea className={s.manualQAInput} rows={4} autoFocus
-                              value={editingAnswerText}
-                              onChange={e => setEditingAnswerText(e.target.value)} />
-                            <div className={s.manualQAActions}>
-                              <button type="button" className={s.manualQACancel}
-                                disabled={savingAnswer} onClick={() => setEditingAnswerId(null)}>
-                                Cancel
-                              </button>
-                              <button type="button" className={s.manualQASave}
-                                disabled={savingAnswer} onClick={() => saveEditedAnswer('aptitude')}>
-                                {savingAnswer ? 'Updating…' : 'Update Answer'}
-                              </button>
-                            </div>
-                          </div>
+                          QAEditForm('aptitude')
                         ) : open && q.answer && (
                           <div className={s.quizQAAccordionBody}>
                             <span className={s.quizQAAnswerLabel}>Answer</span>
@@ -3503,9 +3974,6 @@ export default function AddCourseBuilder({ editId } = {}) {
                   <div className={s.quizRightDivider} />
                   <button type="button" className={s.btnSaveQA} disabled={aptitudeSaving} onClick={saveAptitudeTest}>
                     {aptitudeSaving ? 'Saving…' : 'Save Aptitude Test'}
-                  </button>
-                  <button type="button" className={s.btnCloseAptitude} onClick={closeAptitudeModal}>
-                    Close
                   </button>
                 </div>
               </div>
@@ -3883,10 +4351,13 @@ export default function AddCourseBuilder({ editId } = {}) {
 
   /* ── One chapter (or Bonus Content) card on the Curriculum step ── */
   function ChapterCard(ch, chIdx) {
+    // Shown after a blocked Next until this chapter has its lesson video.
+    const videoIssue = ch.saved && !ch.isBonus && videoErrorChapterIds.has(ch._id) ? chapterVideoIssue(ch) : null;
     return (
               <div
                 key={ch._id}
-                className={`${s.chCard}${dragOverChIdx === chIdx && dragChIdx !== chIdx ? ' ' + s.chCardDragOver : ''}`}
+                id={`builder-chapter-${ch._id}`}
+                className={`${s.chCard}${videoIssue ? ` ${s.chCardError}` : ''}${dragOverChIdx === chIdx && dragChIdx !== chIdx ? ' ' + s.chCardDragOver : ''}`}
                 style={{ '--ch-color': CHAPTER_COLORS[chIdx % CHAPTER_COLORS.length] }}
                 draggable
                 onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; setDragChIdx(chIdx); }}
@@ -3928,6 +4399,14 @@ export default function AddCourseBuilder({ editId } = {}) {
                         </button>
                       </div>
                     </div>
+                    {videoIssue && (
+                      <p className={s.chVideoError} role="alert">
+                        <svg viewBox="0 0 20 20" fill="currentColor" width="14" height="14" aria-hidden="true">
+                          <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/>
+                        </svg>
+                        <span className={s.chVideoErrorText}>{CHAPTER_VIDEO_ERROR[videoIssue]}</span>
+                      </p>
+                    )}
                     {!ch.collapsed && (
                       <>
                         {/* Unified sortable item list */}
@@ -3957,6 +4436,22 @@ export default function AddCourseBuilder({ editId } = {}) {
                                   {item._type === 'assignment' && <span style={{ fontSize: 11, fontWeight: 600, color: '#b45309', background: '#fef3c7', borderRadius: 4, padding: '1px 6px', flexShrink: 0 }}>Assignment</span>}
                                   <span className={s.lessonName}>
                                     {item._type === 'lesson' ? item.name : item.title}
+                                    {item._type === 'lesson' && formatPlayback(item) && (
+                                      <span className={s.lessonDuration} title="Video duration">
+                                        <svg viewBox="0 0 20 20" fill="currentColor" width="12" height="12" aria-hidden="true"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd"/></svg>
+                                        {formatPlayback(item)}
+                                      </span>
+                                    )}
+                                    {item._type === 'quiz' && quizQATotals && (
+                                      <span className={`${s.qaCount} ${s.qaCountPool}`} title="Questions in this quiz's pool, not selected yet">
+                                        {poolQACountText(Math.max(0, (quizQATotals[String(item.serverId)] || 0) - (item.settings?.selectedQuestionIds?.length || 0)))}
+                                      </span>
+                                    )}
+                                    {item._type === 'quiz' && (
+                                      <span className={s.qaCount} title="Questions selected for this quiz">
+                                        {selectedQACountText(item.settings?.selectedQuestionIds?.length || 0)}
+                                      </span>
+                                    )}
                                     {item._type === 'assignment' && item.fileName && (
                                       <span style={{ fontSize: 11, color: '#6b7280', marginLeft: 6 }}>({item.fileName})</span>
                                     )}
@@ -3980,6 +4475,12 @@ export default function AddCourseBuilder({ editId } = {}) {
                                           setQuizQAHasGenerated(false);
                                           setExpandedQIds(new Set());
                                           setQuizLessonId(defaultQuizLessonId(chIdx));
+                                          rememberQuizOnOpen(
+                                            { title: item.title, summary: item.summary || '' },
+                                            { ...DEFAULT_QUIZ_SETTINGS, ...item.settings },
+                                            item.settings?.selectedQuestionIds,
+                                          );
+                                          setQuizQAReady(false); // until its saved questions have loaded
                                           setQuizModal({ chIdx, topicName: ch.title || '(Untitled)', editIdx: item._typeIdx });
                                           refreshQuizLessonsAiCopy(chIdx);
                                           loadQuizQA(item.serverId, item.settings?.selectedQuestionIds);
@@ -4016,8 +4517,12 @@ export default function AddCourseBuilder({ editId } = {}) {
                             disabled={chapterHasLesson(ch)}
                             title={chapterHasLesson(ch) ? LESSON_LIMIT_HINT : undefined}
                             onClick={() => openLessonModal(chIdx)}>+ Lesson</button>
+                          {/* The quiz comes after the lesson video: available once the chapter has its lesson. */}
                           {!chapterHasQuiz(ch) && (
-                            <button type="button" className={s.btnChBarItem} onClick={() => openQuizModal(chIdx)}>+ Quiz</button>
+                            <button type="button" className={s.btnChBarItem}
+                              disabled={!chapterHasLesson(ch)}
+                              title={chapterHasLesson(ch) ? undefined : QUIZ_NEEDS_LESSON_HINT}
+                              onClick={() => openQuizModal(chIdx)}>+ Quiz</button>
                           )}
                           <button type="button" className={s.btnChBarItem} onClick={() => openZoomModal(chIdx)}>+ Zoom Link</button>
                           <button type="button" className={s.btnChBarItem} onClick={() => openAssignModal(chIdx)}>+ Assignment</button>
@@ -4207,12 +4712,15 @@ export default function AddCourseBuilder({ editId } = {}) {
                   accept={VIDEO_ACCEPT}
                   hidden
                   onChange={e => {
-                    const file = pickVideoFile(e.target.files[0]);
+                    const file = pickVideoFile(e.target.files[0], INTRO_VIDEO_LIMIT);
                     if (!file) { e.target.value = ''; return; }
                     setIntroVideoFile(file);
                   }}
                 />
               </label>
+              <span className={`${s.uploadAreaNote} ${s.introLimitNote}`}>
+                One video only · max size <strong>{MAX_INTRO_VIDEO_LABEL}</strong>
+              </span>
               <span className={s.uploadAreaNote}>{VIDEO_UPLOAD_NOTE}</span>
               {introVideoFile ? (
                 <>
@@ -4236,63 +4744,70 @@ export default function AddCourseBuilder({ editId } = {}) {
                 </>
               ) : null}
             </div>
+
+            {/* Supporting PDFs: learners open them from the course page (Overview). */}
+            <div className={s.introPdfs}>
+              <div className={s.introPdfsHead}>
+                <span className={s.introPdfsTitle}>Supporting PDFs</span>
+                <label className={s.introPdfsAdd}>
+                  + Attach PDF(s)
+                  <input
+                    type="file"
+                    accept={PDF_ACCEPT}
+                    multiple
+                    hidden
+                    onChange={e => { addIntroPdfs(e.target.files); e.target.value = ''; }}
+                  />
+                </label>
+              </div>
+              <span className={s.uploadAreaNote}>{INTRO_PDF_UPLOAD_NOTE}</span>
+              {existingIntroPdfs.length + introPdfFiles.length === 0 ? (
+                <span className={s.introPdfsEmpty}>No PDFs attached.</span>
+              ) : (
+                <ul className={s.introPdfList}>
+                  {existingIntroPdfs.map(p => (
+                    <li key={p.url} className={s.introPdfItem}>
+                      <button type="button" className={s.introPdfName} title={`Open ${p.name}`}
+                        onClick={async () => {
+                          if (!(await openMediaInNewTab(p.url))) toast.warning('Could not open the PDF. Please try again.');
+                        }}>
+                        {p.name}
+                      </button>
+                      <span className={s.introPdfSize}>{formatFileSize(p.size)}</span>
+                      <button type="button" className={s.introPdfRemove} aria-label={`Remove ${p.name}`}
+                        title="Remove" onClick={() => removeSavedIntroPdf(p.url)}>×</button>
+                    </li>
+                  ))}
+                  {introPdfFiles.map((f, i) => (
+                    <li key={`new-${i}-${f.name}`} className={s.introPdfItem}>
+                      <span className={s.introPdfName} title={f.name}>{f.name}</span>
+                      <span className={s.introPdfSize}>{formatFileSize(f.size)} · not saved</span>
+                      <button type="button" className={s.introPdfRemove} aria-label={`Remove ${f.name}`}
+                        title="Remove" onClick={() => setIntroPdfFiles(prev => prev.filter(x => x !== f))}>×</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Categories */}
         <div className={s.sidePanelCard} style={{ position: 'relative' }}>
           <div className={s.sidePanelTitle}>Categories</div>
-          <div className={s.sidePanelBody}>
-            <div className={s.categoryBox}>
-              <div className={s.catBoxSearch}>
-                {SearchIcon}
-                <input type="text" placeholder="Search"
-                  value={catSearch} onChange={e => setCatSearch(e.target.value)} />
-              </div>
-              <div className={s.catBoxList}>
-                {catSearch.trim() ? (
-                  filteredCats.length > 0
-                    ? filteredCats.map(cat => (
-                        <label key={cat._id} className={s.categoryItem}
-                          style={{ paddingLeft: cat.depth * 18 + 2 }}>
-                          <input type="checkbox"
-                            checked={form.selectedCatIds.includes(cat._id)}
-                            onChange={() => toggleCat(cat._id)} />
-                          {cat.name}
-                        </label>
-                      ))
-                    : <span className={s.noCatsMsg}>No categories found.</span>
-                ) : (
-                  catTree.map(function renderNode(node, depth) {
-                    depth = depth || 0;
-                    const hasChildren = node.children?.length > 0;
-                    const isCollapsed = collapsedCatIds.has(node._id);
-                    return (
-                      <div key={node._id}>
-                        <div className={s.catTreeRow} style={{ paddingLeft: depth * 18 + 2 }}>
-                          <button type="button" className={`${s.catExpandBtn}${hasChildren ? '' : ' ' + s.catExpandBtnHidden}`}
-                            aria-label={isCollapsed ? 'Expand' : 'Collapse'}
-                            onClick={() => hasChildren && toggleCatExpand(node._id)}>
-                            {hasChildren ? (isCollapsed ? '▸' : '▾') : ''}
-                          </button>
-                          <label className={s.categoryItem}>
-                            <input type="checkbox"
-                              checked={form.selectedCatIds.includes(node._id)}
-                              onChange={() => toggleCat(node._id)} />
-                            {node.name}
-                          </label>
-                        </div>
-                        {hasChildren && !isCollapsed && (
-                          <div className={s.catChildren}>
-                            {node.children.map(child => renderNode(child, depth + 1))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
+          {/* Same look as the Category / Sub-Category list page; fills the card edge to edge */}
+          <CourseCategoryPicker
+            tree={catTree}
+            selectedIds={form.selectedCatIds}
+            onToggle={toggleCat}
+            collapsedIds={collapsedCatIds}
+            onCollapsedChange={setCollapsedCatIds}
+            search={catSearch}
+            onSearchChange={setCatSearch}
+          />
+          {/* Under the list: the selected categories, then "+ Add" (as in Tags) */}
+          <div className={`${s.sidePanelBody} ${s.catPanelFooter}`}>
+            {SelectedChips(selectedCategoryChips, toggleCat, 'categories')}
             <button type="button" className={s.addCatLink}
               onClick={() => setShowCatPopup(v => !v)}>
               + Add
@@ -4300,11 +4815,12 @@ export default function AddCourseBuilder({ editId } = {}) {
           </div>
           {showCatPopup && (
           <div className={s.addCatPopup}>
-            <input className={s.input} type="text" placeholder="Category name"
+            <input className={s.input} type="text" placeholder="Category name" aria-label="Category name"
               value={newCatInput} onChange={e => setNewCatInput(e.target.value)} />
-            <select className={s.select} value={newCatParent}
+            {/* Empty = a new top-level (parent) category; pick one only to nest it underneath. */}
+            <select className={s.select} value={newCatParent} aria-label="Parent category"
               onChange={e => setNewCatParent(e.target.value)}>
-              <option value="">Select parent</option>
+              <option value="">No parent (top-level category)</option>
               {flatCategories.map(c => (
                 <option key={c._id} value={c._id}>
                   {`${'\u00a0\u00a0'.repeat(c.depth)}${c.depth > 0 ? '↳ ' : ''}${c.name}`}
@@ -4350,6 +4866,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 }
               </div>
             </div>
+            {SelectedChips(selectedTagChips, toggleTag, 'tags')}
             <button type="button" className={s.addCatLink}
               onClick={() => setShowTagPopup(v => !v)}>
               + Add
@@ -4405,7 +4922,7 @@ export default function AddCourseBuilder({ editId } = {}) {
             <div className={s.formCardHeader}>
               <div className={s.formCardHeaderLeft}>{MenuIcon} Options</div>
             </div>
-            {/* One compact panel: pricing, enrollment and course details, then learner settings */}
+            {/* One compact panel: price and difficulty, then learner settings */}
             <div className={s.optionsCompact}>
               <div className={s.optionsGrid}>
                 <div className={s.optionField}>
@@ -4430,13 +4947,6 @@ export default function AddCourseBuilder({ editId } = {}) {
                 </div>
 
                 <div className={s.optionField}>
-                  <label className={s.label} htmlFor="course-max-learners">Max Learners</label>
-                  <input id="course-max-learners" className={s.input} type="number" min="0" placeholder="0"
-                    value={form.maxStudents} onChange={e => setField('maxStudents', e.target.value)} />
-                  <span className={s.optionHint}>0 means unlimited</span>
-                </div>
-
-                <div className={s.optionField}>
                   <label className={s.label} htmlFor="course-difficulty">Difficulty Level</label>
                   <select id="course-difficulty" className={s.select} value={form.difficultyLevel}
                     onChange={e => setField('difficultyLevel', e.target.value)}>
@@ -4446,20 +4956,27 @@ export default function AddCourseBuilder({ editId } = {}) {
                   </select>
                 </div>
 
+                {/* A store owner's purchase stays valid for assigning learners this many days after the purchase time. Never limits the super admin. */}
                 <div className={s.optionField}>
-                  <label className={s.label} htmlFor="course-duration-hr">Duration</label>
-                  <div className={s.optionDuration}>
-                    <div className={s.optionAffix}>
-                      <input id="course-duration-hr" className={`${s.input} ${s.optionAffixInputSuffix}`}
-                        type="number" min="0" aria-label="Duration hours"
-                        value={form.duration_hr} onChange={e => setField('duration_hr', e.target.value)} />
-                      <span className={`${s.optionAffixText} ${s.optionAffixTextEnd}`} aria-hidden="true">hr</span>
-                    </div>
-                    <select className={s.select} aria-label="Duration minutes" value={form.duration_min}
-                      onChange={e => setField('duration_min', e.target.value)}>
-                      {MINUTES.map(m => <option key={m} value={m}>{m} min</option>)}
-                    </select>
+                  <label className={s.label} htmlFor="course-expiration-days">Course Expiration</label>
+                  <div className={s.optionSuffixRow}>
+                    <input id="course-expiration-days" className={`${s.input} ${s.optionDaysInput}`}
+                      type="text" inputMode="numeric" placeholder="e.g. 30"
+                      aria-invalid={Boolean(errors.expirationDays)}
+                      aria-describedby="course-expiration-hint"
+                      value={form.expirationDays}
+                      onChange={e => {
+                        const val = e.target.value.trim();
+                        if (EXPIRATION_INPUT_PATTERN.test(val)) {
+                          setField('expirationDays', val);
+                          if (errors.expirationDays && !expirationDaysError(val)) setErrors(prev => ({ ...prev, expirationDays: undefined }));
+                        }
+                      }} />
+                    <span className={s.optionSuffixText}>day(s)</span>
                   </div>
+                  {errors.expirationDays
+                    ? <span id="course-expiration-hint" className={s.errorMsg}>{errors.expirationDays}</span>
+                    : <span id="course-expiration-hint" className={s.optionHint}>Store owners only, from purchase. Empty = never expires</span>}
                 </div>
               </div>
 
@@ -4486,6 +5003,24 @@ export default function AddCourseBuilder({ editId } = {}) {
                     <span className={s.toggleSlider} />
                   </span>
                 </label>
+                <label className={`${s.optionToggleTile} ${s.optionToggleWide}`} htmlFor="course-autoplay-next">
+                  <span className={s.optionToggleText}>
+                    <span className={s.optionToggleTitle}>
+                      Autoplay Next Lesson
+                      <span className={s.optionToggleState}>{form.autoplayNext ? 'Autoplay' : 'Normal'}</span>
+                    </span>
+                    <span className={s.optionHint}>
+                      {form.autoplayNext
+                        ? 'When a lesson video ends, the next lesson opens and starts playing by itself'
+                        : 'When a lesson video ends, learners stay on it and click Next to go on'}
+                    </span>
+                  </span>
+                  <span className={s.toggle}>
+                    <input id="course-autoplay-next" type="checkbox" checked={form.autoplayNext}
+                      onChange={e => setField('autoplayNext', e.target.checked)} />
+                    <span className={s.toggleSlider} />
+                  </span>
+                </label>
               </div>
             </div>
           </div>
@@ -4506,7 +5041,17 @@ export default function AddCourseBuilder({ editId } = {}) {
               </div>
             </div>
             <div className={s.formCardBody}>
-              <span className={s.quizRightChapterLabel}>Selected Questions</span>
+              <div className={s.qaCountRow}>
+                <span className={s.quizRightChapterLabel}>Selected Questions</span>
+                <span className={s.qaCounts}>
+                  {(!editId || aptitudeLoadedOnce) && (
+                    <span className={`${s.qaCount} ${s.qaCountPool}`} title="Questions in the pool, not selected yet">
+                      {poolQACountText(aptitudeQAPool.length)}
+                    </span>
+                  )}
+                  <span className={`${s.qaCount} ${s.qaCountAptitude}`}>{selectedQACountText(aptitudeQASelected.length)}</span>
+                </span>
+              </div>
               <div className={s.quizQAList} style={{ maxHeight: 320, overflowY: 'auto' }}>
                 {aptitudeQASelected.length === 0 ? (
                   <div className={s.quizQAEmpty}>No questions selected yet.</div>
@@ -4667,17 +5212,6 @@ export default function AddCourseBuilder({ editId } = {}) {
                 value={form.target_audience} onChange={e => setField('target_audience', e.target.value)} />
             </div>
             <div className={s.formGroup}>
-              <label className={s.addLabel}>Total Course Duration</label>
-              <div className={s.durationRow}>
-                <input className={s.durationInput} type="number" min="0"
-                  value={form.duration_hr} onChange={e => setField('duration_hr', e.target.value)} />
-                <span className={s.durationUnit}>hour(s)</span>
-                <input className={s.durationInput} type="number" min="0"
-                  value={form.duration_min} onChange={e => setField('duration_min', e.target.value)} />
-                <span className={s.durationUnit}>min(s)</span>
-              </div>
-            </div>
-            <div className={s.formGroup}>
               <label className={s.addLabel}>Materials Included</label>
               <textarea className={s.addTextarea} rows={3} placeholder="A list of assets you will be providing for the students in this course (One Per Line)"
                 value={form.materials_included} onChange={e => setField('materials_included', e.target.value)} />
@@ -4725,8 +5259,12 @@ export default function AddCourseBuilder({ editId } = {}) {
     );
   }
 
+  // Breadcrumb: "Super Admin / Course Builder / <course title>" — "New Course" until a title
+  // is typed ("Untitled course" if an existing course's title is cleared while editing).
+  const courseCrumb = form.title.trim() || (editId ? 'Untitled course' : 'New Course');
+
   return (
-    <SuperAdminShell activeSection="course-builder">
+    <SuperAdminShell activeSection="course-builder" pageCrumb={courseCrumb}>
       {/* Sticky top bar */}
       <div className={s.topBar}>
         <div className={s.topBarLeft}>
@@ -4756,7 +5294,7 @@ export default function AddCourseBuilder({ editId } = {}) {
         </div>
 
         {/* Actions */}
-        <div className={s.topBarActions}>
+        <div className={`${s.topBarActions}${step < 3 ? ` ${s.topBarActionsHidden}` : ''}`} aria-hidden={step < 3}>
           <button type="button" className={s.btnDraft} disabled={step < 3 || submitting}
             onClick={() => handleSubmit('draft')}>
             Save as Draft
@@ -4879,12 +5417,16 @@ export default function AddCourseBuilder({ editId } = {}) {
         />
       )}
 
-      {/* Generated QA: delete all the ticked questions */}
+      {/* Generated QA / Selected Questions: delete all the ticked questions */}
       {qaBulkDelete && (
         <ConfirmModal
           show={true}
-          title="Delete Questions"
-          message={`Permanently delete ${qaBulkDelete.qs.length} questions from Generated QA? This can't be undone.`}
+          title={qaBulkDelete.qs.length === 1 ? 'Delete Question' : 'Delete Questions'}
+          message={`Permanently delete ${qaBulkDelete.qs.length === 1 ? 'this question' : `these ${qaBulkDelete.qs.length} questions`} from ${
+            qaBulkDelete.from === 'selected'
+              ? `Selected Questions? ${qaBulkDelete.qs.length === 1 ? 'It' : 'They'} will also be removed from this ${qaBulkDelete.kind === 'aptitude' ? 'aptitude test' : 'quiz'}.`
+              : 'Generated QA?'
+          } This can't be undone.`}
           confirmLabel={deletingQA ? 'Deleting…' : `Delete ${qaBulkDelete.qs.length}`}
           onConfirm={() => { if (!deletingQA) deletePoolQuestions(qaBulkDelete); }}
           onCancel={() => { if (!deletingQA) setQaBulkDelete(null); }}

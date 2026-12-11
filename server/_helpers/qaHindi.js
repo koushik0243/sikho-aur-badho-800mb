@@ -13,8 +13,23 @@ const MIN_HINDI_SHARE = 0.6;
 
 export const HINDI_ONLY_RULE = `- LANGUAGE: Write every question, answer and explanation in Hindi, in Devanagari script (हिंदी). The content may be in English, Hinglish or another language — translate it and write in clear, simple Hindi. Never write Hindi in Roman letters (Hinglish). A common technical term (for example a product or software name) may stay in English when there is no usual Hindi word for it.`;
 
-const HINDI_SYSTEM_RULE = 'Always write the questions, answers and explanations in Hindi (Devanagari script), even when the source content is in English or another language.';
-const RETRY_NOTE = 'Your previous reply contained questions that were not in Hindi. Write ALL questions, answers and explanations in Hindi (Devanagari script) only — translate any English or other-language content.';
+const HINDI_SYSTEM_RULE = 'Always write the questions, answers and explanations in Hindi (Devanagari script), even when the source content is in English or another language. Every answer is 2 to 3 complete sentences.';
+const HINDI_RETRY_NOTE = 'Your previous reply contained questions that were not in Hindi. Write ALL questions, answers and explanations in Hindi (Devanagari script) only — translate any English or other-language content.';
+const LENGTH_RETRY_NOTE = 'Your previous reply had answers of only one sentence. Write EVERY answer as 2 to 3 complete sentences: the direct answer, then why or how, then (if useful) an example from the content.';
+
+// Answers are 2–3 sentences. A reply where more than this share of the answers is a single
+// sentence is generated once more.
+export const ANSWER_MIN_SENTENCES = 2;
+const ANSWER_WORDS = '30 to 60';
+const MAX_SHORT_SHARE = 0.25;
+
+/** Sentences in a text: ends at । ? ! or a full stop followed by a space / the end (not "2.5"). */
+export function sentenceCount(text) {
+  return String(text || '').split(/[।॥?!]|\.(?=\s|$)/).filter(part => /[\p{L}\p{N}]/u.test(part)).length;
+}
+
+/** True when the answer has at least 2 sentences. */
+export const isFullAnswer = (q) => sentenceCount(q?.answer) >= ANSWER_MIN_SENTENCES;
 
 // Hindi takes several times more tokens than English, and asked for 50 Hindi QA in one
 // reply the model stops early (about half). So each difficulty tier is its own request
@@ -39,7 +54,7 @@ export const QA_JSON_FORMAT = `Return ONLY a valid JSON object (no markdown fenc
   "questions": [
     {
       "question": "हिंदी में प्रश्न?",
-      "answer": "हिंदी में स्पष्ट और संक्षिप्त उत्तर।",
+      "answer": "पहला वाक्य: प्रश्न का सीधा उत्तर। दूसरा वाक्य: यह क्यों या कैसे होता है, सामग्री के आधार पर। तीसरा वाक्य (वैकल्पिक): सामग्री से एक उदाहरण या उपयोग।",
       "difficulty": "beginner",
       "explanation": "हिंदी में अतिरिक्त व्याख्या (वैकल्पिक)।"
     }
@@ -111,10 +126,15 @@ export async function generateHindiQuestions({ client, systemText, prompt, optio
 
   let questions = await ask();
   if (questions.length === 0) throw new Error('AI returned no questions.');
-  if (!questions.every(isHindiQA)) {
-    // Generate once more with a firmer instruction; keep whichever reply has more Hindi questions.
-    const retry = await ask(RETRY_NOTE).catch(() => []);
-    if (retry.filter(isHindiQA).length > questions.filter(isHindiQA).length) questions = retry;
+  // Usable: in Hindi, with a 2–3 sentence answer.
+  const usable = (qs) => qs.filter(q => isHindiQA(q) && isFullAnswer(q)).length;
+  const notHindi = !questions.every(isHindiQA);
+  const tooShort = questions.filter(q => !isFullAnswer(q)).length > questions.length * MAX_SHORT_SHARE;
+  if (notHindi || tooShort) {
+    // Generate once more with a firmer instruction; keep whichever reply has more usable questions.
+    const note = [notHindi && HINDI_RETRY_NOTE, tooShort && LENGTH_RETRY_NOTE].filter(Boolean).join('\n');
+    const retry = await ask(note).catch(() => []);
+    if (usable(retry) > usable(questions)) questions = retry;
   }
 
   const hindi = questions.filter(isHindiQA);
@@ -132,8 +152,9 @@ ${contentSection}
 Requirements:
 - Exactly ${tier.count} questions, every one with "difficulty": "${tier.difficulty}"
 - No two questions may ask the same thing
-- Each question must have a clear text-based answer (1–3 sentences; no multiple-choice options)
-- Answers should be concise but complete — a learner reading the answer should fully understand the concept
+- Each question must have a clear text-based answer (no multiple-choice options)
+- ANSWER LENGTH: every answer must be 2 to 3 complete sentences (about ${ANSWER_WORDS} words) — first the direct answer, then a sentence explaining why or how, and if useful a third sentence with an example from the content. Never answer with a single sentence, a phrase or a list of words
+- A learner reading only the answer should fully understand the concept
 - Keep each explanation to one short sentence
 - Questions must be directly based on the provided ${basis}
 ${HINDI_ONLY_RULE}

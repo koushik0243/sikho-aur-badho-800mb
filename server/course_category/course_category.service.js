@@ -1,6 +1,9 @@
 import slugify from 'slugify';
 import CourseCategory from './course_category.model.js';
 
+// A→Z ignoring case and with numbers in order ("asad" before "Cotton", "Item 2" before "Item 10").
+const NAME_ORDER = { locale: 'en', strength: 2, numericOrdering: true };
+
 const generateSlug = (title) => slugify(title, { lower: true, strict: true, trim: true });
 
 const buildQuery = (filters = {}) => {
@@ -74,7 +77,7 @@ export const updateCourseCategory = async (updateId, data) => {
 export const listCourseCategory = async (filters = {}) => {
     try {
         const query = buildQuery(filters);
-        return await CourseCategory.find(query).sort({ title: 1 }).lean();
+        return await CourseCategory.find(query).sort({ title: 1 }).collation(NAME_ORDER).lean();
     } catch (error) {
         throw error;
     }
@@ -84,7 +87,7 @@ export const listCourseCategoryPagination = async (page, limit, filters = {}) =>
     try {
         const query = buildQuery(filters);
         return await CourseCategory.find(query)
-            .sort({ title: 1 })
+            .sort({ title: 1 }).collation(NAME_ORDER)
             .skip((page - 1) * limit)
             .limit(limit)
             .lean();
@@ -128,7 +131,7 @@ export const checkCourseCategoryTitle = async (title, excludeId = null) => {
 export const listAllCategories = async () => {
     try {
         return await CourseCategory.find({ deletedAt: null })
-            .sort({ title: 1 })
+            .sort({ title: 1 }).collation(NAME_ORDER)
             .lean();
     } catch (error) {
         throw error;

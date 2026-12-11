@@ -77,6 +77,8 @@
 .strong { font-weight: 600; color: #12302f !important; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.01em; }
 .mono.mono { font-size: 12.5px !important; }
+/* Ids and dates stay on one line (phones squeezed "#TKT-001" / "24 Nov 2026" onto 2–3 lines) */
+.mono, .nowrap { white-space: nowrap; }
 .idx { color: #9aa9a9 !important; width: 44px; }
 .empty { padding: 36px 16px !important; text-align: center; color: #8a9a9a !important; }
 .skeleton {

@@ -11,6 +11,8 @@ import {
   ALLOWED_VIDEO_FORMATS_LABEL, MAX_VIDEO_BYTES, MAX_VIDEO_LABEL,
 } from '../_helpers/videoConvert.js';
 import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
+import { assertPreviousChaptersComplete } from '../chapters/chapter_gate.js';
+import { assertChapterLessonsWatched } from '../quiz_attempts/quiz_rules.js';
 
 // Learner-side records of homework submitted and Zoom sessions joined
 // (mounted behind `protect`; a learner can only record / read their own).
@@ -138,6 +140,19 @@ const submitAssignment = (req, res, next) => {
       const previous = await TopicActivity.findOne({ userId, topicId: topic._id, type: 'assignment_done' }).select('submission videos review').lean();
       if (previous?.review?.status === 'approved') { removeFile(uploaded); return badRequest(res, 'This assignment is already complete.'); }
       const earlier = allVideos(previous);
+      if (earlier.length === 0) {
+        // The first video: earlier chapters must be complete and this chapter's lessons
+        // watched to 100%. (Once a video is in, more uploads and re-uploads stay open.)
+        try {
+          const gateTopic = { ...topic, courseId: oid(courseId) };
+          await assertPreviousChaptersComplete({ userId, topic: gateTopic });
+          await assertChapterLessonsWatched({ userId, topic: gateTopic, what: 'assignment' });
+        } catch (gateErr) {
+          if (!gateErr.status) throw gateErr;
+          removeFile(uploaded);
+          return res.status(gateErr.status).json({ status: gateErr.status, code: gateErr.code, message: gateErr.message });
+        }
+      }
       const limit = videoLimit(topic);
       if (earlier.length >= limit) { removeFile(uploaded); return badRequest(res, limitMessage(limit)); }
       // Plays in every browser as is ('ready'), or is converted to MP4 first ('processing').

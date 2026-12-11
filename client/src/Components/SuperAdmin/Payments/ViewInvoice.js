@@ -2,14 +2,17 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import Link from 'next/link';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import { generateInvoicePDF } from '../../../lib/generateInvoicePDF';
 import vpPage from "./ViewInvoice.module.css";
 import { usePaymentMethods } from '../../../lib/paymentMethods';
 import { withAdminKit } from '../AdminKit/AdminKit';
-import { isCourseOrder, orderItemLabel } from '../../../lib/orderDisplay';
-import OrderCourseItems from '../../OrderCourseItems/OrderCourseItems';
+import { isCourseOrder, orderItemLabel, orderNumber, createdByText } from '../../../lib/orderDisplay';
+import { invoiceGstLines, gstLineLabel } from '../../../lib/gstLines';
+import PurchasedCoursesBlock from './PurchasedCoursesBlock';
+import { addressRows, invoiceAddress, sameAsBilling } from '../../../lib/addressDisplay';
 
 // Page styles + the shared super admin look.
 const vp = withAdminKit(vpPage);
@@ -31,6 +34,21 @@ const PAYMENT_STATUS_BADGE = {
   failed:   vp => vp.badgeFailed,
   refunded: vp => vp.badgeRefunded,
 };
+
+// The linked order's status (same labels as the Orders list).
+const ORDER_STATUS_BADGE = {
+  success:  { cls: 'badgeSuccess',  label: 'Success' },
+  pending:  { cls: 'badgePending',  label: 'Pending' },
+  failed:   { cls: 'badgeFailed',   label: 'Failed' },
+  canceled: { cls: 'badgeCanceled', label: 'Canceled' },
+  refunded: { cls: 'badgeRefunded', label: 'Refunded' },
+};
+
+function OrderStatusBadge({ status }) {
+  const st = ORDER_STATUS_BADGE[String(status || '').toLowerCase()];
+  if (st) return <span className={vp[st.cls]}>{st.label}</span>;
+  return <span className={vp.badgeNeutral} style={{ textTransform: 'capitalize' }}>{status || '—'}</span>;
+}
 
 function fmtDate(val) {
   if (!val) return '—';
@@ -89,6 +107,8 @@ export default function ViewInvoice() {
   const statusText = invoice.payment_status
     ? invoice.payment_status.charAt(0).toUpperCase() + invoice.payment_status.slice(1)
     : '—';
+  // No shipping details, or the same as billing: say so instead of a column of dashes.
+  const shipSameAsBilling = sameAsBilling(invoiceAddress(invoice, 'bill'), invoiceAddress(invoice, 'ship'));
 
   return (
     <SuperAdminShell activeSection="invoices">
@@ -140,6 +160,24 @@ export default function ViewInvoice() {
                 <span className={vp.sectionValue}>{invoice.org_id?.org_phone || '—'}</span>
               </div>
               <div className={vp.sectionRow}>
+                <span className={vp.sectionLabel}>Order No</span>
+                <span className={vp.sectionValueMono}>
+                  {invoice.order_id?._id
+                    ? <Link href={`/superadmin/payments/orders/view/${invoice.order_id._id}`} className={vp.breadcrumbLink}>{invoice.order_no || orderNumber(invoice.order_id)}</Link>
+                    : (invoice.order_no || '—')}
+                </span>
+              </div>
+              {invoice.order_id && (
+                <div className={vp.sectionRow}>
+                  <span className={vp.sectionLabel}>Order Status</span>
+                  <span className={vp.sectionValue}><OrderStatusBadge status={invoice.order_id.status} /></span>
+                </div>
+              )}
+              <div className={vp.sectionRow}>
+                <span className={vp.sectionLabel}>Order Created By</span>
+                <span className={vp.sectionValue}>{createdByText(invoice.order_id) || '—'}</span>
+              </div>
+              <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>{isCourseOrder(invoice.order_id) ? 'Purchased' : 'Credit Package'}</span>
                 <span className={vp.sectionValue}>{invoice.order_id ? orderItemLabel(invoice.order_id) : '—'}</span>
               </div>
@@ -162,10 +200,18 @@ export default function ViewInvoice() {
                 <span className={vp.sectionLabel}>Discount</span>
                 <span className={vp.sectionValue}>{fmtAmount(invoice.discount, cur)}</span>
               </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Tax</span>
-                <span className={vp.sectionValue}>{fmtAmount(invoice.tax, cur)}</span>
-              </div>
+              {(invoice.promo_code || invoice.coupon_code) && (
+                <div className={vp.sectionRow}>
+                  <span className={vp.sectionLabel}>Promo Code</span>
+                  <span className={vp.sectionValue}>{invoice.promo_code || invoice.coupon_code}</span>
+                </div>
+              )}
+              {invoiceGstLines(invoice).map((line) => (
+                <div className={vp.sectionRow} key={line.key}>
+                  <span className={vp.sectionLabel}>{gstLineLabel(line)}</span>
+                  <span className={vp.sectionValue}>{fmtAmount(line.amount, cur)}</span>
+                </div>
+              ))}
               <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Total Amount</span>
                 <span className={vp.sectionValueEmph}>{fmtAmount(invoice.total_amount, cur)}</span>
@@ -223,6 +269,10 @@ export default function ViewInvoice() {
                 <span className={vp.sectionValue}>{invoice.bill_gst_no || '—'}</span>
               </div>
               <div className={vp.sectionRow}>
+                <span className={vp.sectionLabel}>PO / Reference No</span>
+                <span className={vp.sectionValue}>{invoice.po_number || '—'}</span>
+              </div>
+              <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Address</span>
                 <span className={vp.sectionValue}>{invoice.bill_addr || '—'}</span>
               </div>
@@ -245,43 +295,23 @@ export default function ViewInvoice() {
           <div className={vp.sectionBlock}>
             <div className={vp.sectionTitle}>Shipping Details</div>
             <div className={vp.sectionRows}>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Name</span>
-                <span className={vp.sectionValue}>{invoice.ship_name || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Email</span>
-                <span className={vp.sectionValue}>{invoice.ship_email || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Phone</span>
-                <span className={vp.sectionValue}>{invoice.ship_phone || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>GST No</span>
-                <span className={vp.sectionValue}>{invoice.ship_gst_no || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Address</span>
-                <span className={vp.sectionValue}>{invoice.ship_addr || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>City / State</span>
-                <span className={vp.sectionValue}>{[invoice.ship_city, invoice.ship_state].filter(Boolean).join(', ') || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Country</span>
-                <span className={vp.sectionValue}>{invoice.ship_country || '—'}</span>
-              </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Pincode</span>
-                <span className={vp.sectionValue}>{invoice.ship_pincode || '—'}</span>
-              </div>
+              {shipSameAsBilling ? (
+                <div className={vp.sectionRow}>
+                  <span className={vp.sectionLabel}>Address</span>
+                  <span className={vp.sectionValue}>Same as billing details</span>
+                </div>
+              ) : addressRows(invoiceAddress(invoice, 'ship')).map(([label, value]) => (
+                <div className={vp.sectionRow} key={label}>
+                  <span className={vp.sectionLabel}>{label}</span>
+                  <span className={vp.sectionValue}>{value}</span>
+                </div>
+              ))}
             </div>
           </div>
+
+          {/* Course purchase: the courses as bought (price per learner as paid, never today's price). */}
+          {isCourseOrder(invoice.order_id) && <PurchasedCoursesBlock order={invoice.order_id} styles={vp} showExpiry />}
         </div>
-        {/* Course purchase: the courses as bought (price per learner as paid, never today's price). */}
-        {isCourseOrder(invoice.order_id) && <OrderCourseItems order={invoice.order_id} />}
       </div>
     </SuperAdminShell>
   );

@@ -121,10 +121,10 @@ export default function AssignmentResultList() {
   };
 
   let body;
-  if (!ready) body = <tr className={s.emptyRow}><td colSpan={7}><EmptyState>Select a course and a chapter to see the learners.</EmptyState></td></tr>;
+  if (!ready) body = <tr className={s.emptyRow}><td colSpan={7} className={s.emptyCell}><EmptyState>Select a course and a chapter to see the learners.</EmptyState></td></tr>;
   else if (!current) body = <SkeletonRows columns={7} />;
-  else if (current.error) body = <tr className={s.emptyRow}><td colSpan={7}><EmptyState>{current.error}</EmptyState></td></tr>;
-  else if (paged.length === 0) body = <tr className={s.emptyRow}><td colSpan={7}><EmptyState>No learner has uploaded a video for this chapter yet.</EmptyState></td></tr>;
+  else if (current.error) body = <tr className={s.emptyRow}><td colSpan={7} className={s.emptyCell}><EmptyState>{current.error}</EmptyState></td></tr>;
+  else if (paged.length === 0) body = <tr className={s.emptyRow}><td colSpan={7} className={s.emptyCell}><EmptyState>No learner has uploaded a video for this chapter yet.</EmptyState></td></tr>;
   else body = paged.map((r, i) => {
     const st = statusOf(r);
     return (

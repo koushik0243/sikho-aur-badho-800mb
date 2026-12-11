@@ -545,3 +545,27 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* ── Fixes from the UI audit ── */
+/* A header control (e.g. "Rank by") moves under the title instead of running off the card */
+.cardHead { flex-wrap: wrap; }
+/* Share column: keep the bar and its % on one line */
+.shareCol { white-space: nowrap; }
+@media (max-width: 560px) {
+  .inlineField { flex: 1 1 100%; }
+  .inlineField select { min-width: 0; flex: 1 1 auto; }
+  /* Tables scroll sideways at a readable width instead of wrapping names one word per line */
+  .tableWrap > .table { min-width: 560px; }
+  /* Short cells stay on one line; long text columns (.clip) still wrap */
+  .table td:not(.clip) { white-space: nowrap; }
+}
+
+/* A learner's name that opens their detail page */
+.nameLink { color: var(--rev-ink) !important; text-decoration: underline; text-decoration-color: rgba(11, 123, 123, 0.35); text-underline-offset: 3px; }
+.nameLink:hover { color: var(--rev-accent) !important; text-decoration-color: currentColor; }
+.nameLink:focus-visible { outline: 2px solid var(--rev-accent); outline-offset: 2px; border-radius: 3px; }
+
+/* Back link above a detail page title */
+.backLink.backLink { display: inline-flex; align-items: center; gap: 4px; font-size: 13px !important; font-weight: 600; color: var(--rev-accent); text-decoration: none; margin-bottom: 4px; }
+.backLink:hover { text-decoration: underline; }
+.backLink:focus-visible { outline: 2px solid var(--rev-accent); outline-offset: 2px; border-radius: 3px; }

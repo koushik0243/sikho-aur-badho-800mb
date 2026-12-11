@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
+import { seatStatus } from '../../../lib/seatExpiry';
 import SuperAdminShell from '../SuperAdminShell';
 import fPage from '../OrgCourseAssignment/AddOrgCourseAssignment.module.css';
 import sPage from './UserCourseAssignment.module.css';
@@ -30,6 +31,27 @@ const RemoveIcon = () => (
 const listOf = res => (Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []);
 const idOf = v => String(v?._id ?? v ?? '');
 
+// Course expiration limits only the store owner: a super admin can still use the unused
+// learners of expired purchases (the server allows it, see course_seat.service takeSeat).
+const superAdminAvailable = seat => (Number(seat?.available) || 0) + (Number(seat?.expired) || 0);
+
+/** Why a course can't be ticked: its learners are all used, or were never bought. */
+function noSeatsTitle(seat) {
+  return seat.purchased
+    ? 'All purchased learners for this course are used. Buy more learners to assign it.'
+    : 'No learners purchased for this course yet. Buy learners to assign it.';
+}
+
+/** "3 of 10 purchased learners still available · 2 expired for the store owner" */
+function availableSeatsTitle(seat, left) {
+  const st = seatStatus(seat);
+  const base = `${left} of ${seat.purchased} purchased learners still available`;
+  if (Number(seat.expired) > 0) {
+    return `${base} · ${seat.expired} expired for the store owner (course expiration doesn’t limit the super admin)`;
+  }
+  return st.state === 'expires' ? `${base} · store owner’s next expiry ${st.expiresAt}` : base;
+}
+
 let rowSeq = 0;
 const newRow = (userId = '') => ({ key: ++rowSeq, userId, courseIds: new Set() });
 
@@ -44,7 +66,7 @@ export default function AddUserCourseAssignment() {
   const [learners, setLearners] = useState([]);
   const [courses, setCourses] = useState([]);          // the organization's courses: [{ id, title }]
   const [assignedByUser, setAssignedByUser] = useState(new Map()); // userId → Set(courseId)
-  // Learner seats per course: { purchased, used, available } (server/course_seats).
+  // Learner seats per course: { purchased, used, available, expired, nextExpiry, batches } (server/course_seats).
   const [seats, setSeats] = useState(new Map());
   const [loadingOrg, setLoadingOrg] = useState(!!urlOrgId);
   const [rows, setRows] = useState(() => [newRow()]);
@@ -114,7 +136,7 @@ export default function AddUserCourseAssignment() {
   // Seats left for a course after everything ticked on this page (all learner rows).
   // Assigning a course uses one seat per learner; with none left the course is disabled.
   const tickedCount = courseId => rows.reduce((n, r) => n + (r.courseIds.has(courseId) ? 1 : 0), 0);
-  const seatsLeft = courseId => (seats.get(courseId)?.available || 0) - tickedCount(courseId);
+  const seatsLeft = courseId => superAdminAvailable(seats.get(courseId)) - tickedCount(courseId);
 
   function updateRow(key, change) {
     setRows(prev => prev.map(r => (r.key === key ? { ...r, ...change(r) } : r)));
@@ -195,7 +217,7 @@ export default function AddUserCourseAssignment() {
 
       <div className={f.formCard} style={{ maxWidth: 'none', width: '100%' }}>
         <div className={f.formGroup}>
-          <label htmlFor="ucaOrg">Organization *</label>
+          <label htmlFor="ucaOrg">Organization <span className={f.required}>*</span></label>
           <select id="ucaOrg" value={orgId} onChange={e => changeOrganization(e.target.value)} disabled={submitting}>
             <option value="">— Select organization —</option>
             {orgs.map(o => <option key={o._id} value={o._id}>{o.org_name}</option>)}
@@ -268,8 +290,8 @@ export default function AddUserCourseAssignment() {
                           title={isAssigned
                             ? 'Already assigned to this learner'
                             : noSeats
-                              ? (seat.purchased ? 'All purchased learners for this course are used. Buy more learners to assign it.' : 'No learners purchased for this course yet. Buy learners to assign it.')
-                              : `${left} of ${seat.purchased} purchased learners still available`}
+                              ? noSeatsTitle(seat)
+                              : availableSeatsTitle(seat, left)}
                         >
                           <input
                             type="checkbox"
@@ -301,7 +323,8 @@ export default function AddUserCourseAssignment() {
         {orgId && !loadingOrg && learners.length > 0 && (
           <p className={s.seatNote}>
             Each course shows the learners still available out of those purchased for it. Assigning a course
-            uses one; removing it from a learner later does not give it back.
+            uses one; removing it from a learner later does not give it back. Course expiration only limits the
+            store owner: here you can still use the unused learners of an expired purchase.
           </p>
         )}
         {errors.submit && <p className={f.errorMsg}>{errors.submit}</p>}

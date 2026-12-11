@@ -25,3 +25,18 @@ export function orderItemDetail(order) {
 }
 
 export const orderCourseItems = courseItems;
+
+/** An order's number (ORD-2627-00042), or "#" + the end of its id for orders from before numbering. */
+export function orderNumber(order) {
+  if (!order) return '—';
+  if (order.order_no) return order.order_no;
+  return order._id ? `#${String(order._id).slice(-8).toUpperCase()}` : '—';
+}
+
+/** "Asha Rao (Super admin)", "Omar (Store owner, by super admin Asha)", or '' when not recorded. */
+export function createdByText(order) {
+  const c = order?.created_by;
+  if (!c?.name) return '';
+  const role = c.role ? `${c.role}${c.via_name ? `, by super admin ${c.via_name}` : ''}` : '';
+  return role ? `${c.name} (${role})` : c.name;
+}

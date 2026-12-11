@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import apiServiceHandler from '../../../service/apiService';
+import useScaledIframePreview from '../../../hooks/useScaledIframePreview';
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./ViewCertificateTemplate.module.css";
 import ViewToolbar from '../../ViewToolbar/ViewToolbar';
@@ -38,6 +39,9 @@ export default function ViewCertificateTemplate() {
   const { id } = useParams();
   const [tpl, setTpl]         = useState(null);
   const [loading, setLoading] = useState(true);
+  // Render the certificate at its own width and scale it to fit (like the edit page's preview)
+  // instead of squeezing the HTML into the card, which cut its text off on phones.
+  const { wrapRef, frameRef, handleLoad, wrapStyle, frameStyle } = useScaledIframePreview();
 
   useEffect(() => {
     if (!id) return;
@@ -71,12 +75,17 @@ export default function ViewCertificateTemplate() {
         {tpl.desc && (
           <div style={{ marginTop: 20 }}>
             <div className={s.viewLabel}>Template HTML</div>
-            <iframe
-              srcDoc={tpl.desc}
-              title="Certificate Preview"
-              sandbox="allow-same-origin"
-              style={{ width: '100%', height: 620, border: '1px solid #e5e7eb', borderRadius: 8, marginTop: 12, display: 'block' }}
-            />
+            <div className={s.previewPane} ref={wrapRef} style={wrapStyle}>
+              <iframe
+                ref={frameRef}
+                className={s.previewPaneFrame}
+                style={frameStyle}
+                srcDoc={tpl.desc}
+                title="Certificate Preview"
+                sandbox="allow-same-origin"
+                onLoad={handleLoad}
+              />
+            </div>
           </div>
         )}
       </div>

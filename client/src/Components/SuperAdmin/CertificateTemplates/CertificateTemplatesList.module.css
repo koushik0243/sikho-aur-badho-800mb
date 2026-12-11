@@ -1012,3 +1012,10 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Header buttons: wrap instead of overflowing; on phones the title takes its own line so the
+   buttons no longer squeeze it (the subtitle was hidden behind "Seed Templates"). */
+.headerActions { display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+@media (max-width: 640px) {
+  .pageHeader > div:first-child { flex: 1 1 100%; }
+}

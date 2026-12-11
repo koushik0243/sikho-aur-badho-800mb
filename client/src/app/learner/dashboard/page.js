@@ -7,6 +7,7 @@ import apiServiceHandler from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
 import { API_URL } from '../../../lib/constant';
 import CourseCard from '../../../Components/Learner/CourseCard/CourseCard';
+import { accessStatus } from '../../../lib/accessExpiry';
 import CourseFilters from '../../../Components/Learner/CourseCard/CourseFilters';
 import { STAGE_LABEL, STAGE_RANK, courseState } from '../../../Components/Learner/CourseCard/courseCardData';
 import s from "./Dashboard.module.css";
@@ -180,6 +181,7 @@ export default function LearnerDashboardPage() {
         return {
           _id: a._id, cid, courseId: course, courseName: course?.title, score: a.score, status: a.status,
           ...courseState(myProgress.get(cid)),
+          access: accessStatus(a.expiresAt), // expired: listed, not openable
         };
       }).filter(a => a.courseId && (a.courseId._id || a.courseId.title));
 
@@ -285,7 +287,8 @@ export default function LearnerDashboardPage() {
                       stage={ca.stage} started={ca.started} progress={ca.progress}
                       chapters={ca.chapters} chaptersDone={ca.chaptersDone} currentChapter={ca.currentChapter} certificate={ca.certificate}
                       deleted={isCourseDeleted(c)}
-                      onOpen={() => cId && router.push(`/learner/courses/${cId}`)} />
+                      access={ca.access}
+                      onOpen={() => cId && !ca.access?.expired && router.push(`/learner/courses/${cId}`)} />
                   );
                 })}
               </div>

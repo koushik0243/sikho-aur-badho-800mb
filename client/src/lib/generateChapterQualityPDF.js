@@ -13,11 +13,11 @@ const whyText = flags => Object.keys(FLAG_KIND)
   .map(([kind, list]) => `${FLAG_KIND[kind]}: ${list.join(', ')}.`).join(' ');
 
 /**
- * Downloads the Chapter Quality Alert report (the same data as the page) as an A4 PDF.
+ * Builds the Chapter Quality Alert report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /report/chapter-quality
  * @param {{ periodText: string, course: string, oneCourse: boolean }} opts
  */
-export async function generateChapterQualityPDF(report, { periodText, course, oneCourse }) {
+export async function generateChapterQualityPDF(report, { periodText, course, oneCourse, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Chapter Quality Alert',
     subtitle: `Quizzes taken ${periodText}   |   ${course}`,
@@ -86,5 +86,5 @@ export async function generateChapterQualityPDF(report, { periodText, course, on
   pdf.section('How alerts are decided', 24);
   pdf.note(rulesText(report.rules).map(t => `- ${t}`).join('\n'));
 
-  pdf.save(`chapter-quality-alert_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`chapter-quality-alert_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

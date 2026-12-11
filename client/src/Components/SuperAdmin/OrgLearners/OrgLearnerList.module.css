@@ -1,0 +1,122 @@
+/* Super admin → Organization Learner Lists. Table, badges, search and pagination come from
+   AdminKit; this file has the organization picker, the totals and the list heading. */
+
+/* ── Organization picker (top of the card) ── */
+.picker {
+  display: grid;
+  grid-template-columns: minmax(240px, 420px) 1fr;
+  grid-template-areas:
+    'label .'
+    'select stats';
+  align-items: center;
+  gap: 8px 20px;
+  padding: 18px 20px;
+  border-bottom: 1px solid #eef3f3;
+  background: linear-gradient(180deg, #f6fbfb 0%, #fff 100%);
+}
+
+.pickerLabel.pickerLabel {
+  grid-area: label;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: #12302f;
+  font-weight: 700;
+  font-size: 13.5px !important;
+}
+.pickerLabel svg { width: 16px; height: 16px; color: #0b7b7b; }
+
+.pickerSelect.pickerSelect {
+  grid-area: select;
+  width: 100%;
+  height: 42px;
+  padding: 0 36px 0 12px;
+  border: 1.5px solid #cfe1e1;
+  border-radius: 9px;
+  background-color: #fff;
+  color: #12302f;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.pickerSelect.pickerSelect:hover:not(:disabled) { border-color: #9cc9c9; }
+.pickerSelect.pickerSelect:focus { outline: none; border-color: #0b7b7b; box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.14); }
+.pickerSelect.pickerSelect:disabled { cursor: progress; color: #6b7d7d; background-color: #f6f9f9; }
+
+/* ── Totals for the chosen organization ── */
+.stats {
+  grid-area: stats;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+}
+.stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 104px;
+  padding: 7px 12px;
+  border: 1px solid #e3eded;
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: #fff;
+}
+.statLabel.statLabel {
+  margin: 0;
+  color: #6b7d7d;
+  font-weight: 600;
+  font-size: 11px !important;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.statValue.statValue {
+  margin: 0;
+  color: #12302f;
+  font-weight: 800;
+  font-size: 18px !important;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.statTotal { border-left-color: #0b7b7b; }
+.statGood { border-left-color: #16a34a; }
+.statBad { border-left-color: #dc2626; }
+.statInfo { border-left-color: #2563eb; }
+
+/* ── List heading + search ── */
+.filterBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #eef3f3;
+}
+.listTitle.listTitle {
+  margin: 0;
+  color: #12302f;
+  font-weight: 700;
+  font-size: 15px !important;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.listOrg { color: #0b6767; }
+.filterBar .searchWrap.searchWrap { padding: 0; border-bottom: none; flex: 0 1 360px; min-width: 0; }
+.filterBar .searchWrap.searchWrap > svg { left: 12px; }
+
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 900px) {
+  .picker {
+    grid-template-columns: 1fr;
+    grid-template-areas: 'label' 'select' 'stats';
+  }
+  .stats { justify-content: flex-start; }
+}
+
+@media (max-width: 640px) {
+  .filterBar { flex-wrap: wrap; }
+  .filterBar .searchWrap.searchWrap { flex-basis: 100%; }
+  .stat { flex: 1 1 calc(50% - 8px); min-width: 0; }
+}

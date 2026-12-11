@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, ReportTable, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { useReport, ReportTable, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { percentText } from '../../SuperAdmin/Reports/traineeData';
 import { PRIORITY, rulesText } from './weakAreasData';
 import s from '../../SuperAdmin/Reports/Report.module.css';
@@ -98,22 +98,14 @@ function PlanCard({ c, index }) {
 export default function MyWeakAreasReport() {
   const [courseId, setCourseId] = useState('');
   const [skipFilter, setSkipFilter] = useState('still');
-  const [exporting, setExporting] = useState(false);
   const state = useReport('weak-areas', { courseId }, 'all', 'my-report');
   const { report, loading, error, startLoading } = state;
   const courseName = courseId ? (report?.options.courses.find(c => c.id === courseId)?.title || 'Selected course') : 'All my courses';
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateMyWeakAreasPDF } = await import('../../../lib/generateMyWeakAreasPDF');
-      await generateMyWeakAreasPDF(report, { course: courseName });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateMyWeakAreasPDF } = await import('../../../lib/generateMyWeakAreasPDF');
+    return generateMyWeakAreasPDF(report, { course: courseName, output });
   }
 
   const t = report?.totals;
@@ -142,9 +134,7 @@ export default function MyWeakAreasReport() {
               {(report?.options.courses || []).map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
             </select>
           </label>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="My Weak Areas" build={buildPdf} disabled={!report || loading} />
         </div>
       </header>
       {error && <p className={s.errorText}>{error}</p>}

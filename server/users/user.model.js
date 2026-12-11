@@ -67,6 +67,14 @@ const Users = new Schema(
         resetPasswordExpires: { type: Date, required: false, default: null },
         isVerified: { type: Boolean, default: false },        
         lastLoginAt: { type: Date, default: null }, // set on each successful sign-in
+        // A learner's own email change waiting for the code sent to the new address
+        // (users/account_identity.js). The code is stored only as a keyed hash and never
+        // leaves the server (select: false keeps these out of every query by default).
+        pendingEmail: { type: String, default: null, select: false },
+        pendingEmailCodeHash: { type: String, default: null, select: false },
+        pendingEmailExpires: { type: Date, default: null, select: false },
+        pendingEmailSentAt: { type: Date, default: null, select: false },
+        pendingEmailAttempts: { type: Number, default: 0, select: false },
         deletedAt: { type: Date, default: null },        
         status: { type: String, enum: ['active', 'inactive', 'suspended', 'deleted'], default: 'active', required: true },        
     },

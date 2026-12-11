@@ -35,6 +35,17 @@ export default function useScaledIframePreview() {
     }
   }, [recomputeFor]);
 
+  // A server-rendered iframe can finish loading before React attaches onLoad (hydration),
+  // so its load event is missed and the preview never scales: measure it once on mount.
+  useEffect(() => {
+    const iframe = frameRef.current;
+    const hasDocument = iframe && (iframe.getAttribute('srcdoc') || iframe.getAttribute('src'));
+    if (hasDocument && iframe.contentDocument?.readyState === 'complete') {
+      const id = requestAnimationFrame(handleLoad);
+      return () => cancelAnimationFrame(id);
+    }
+  }, [handleLoad]);
+
   useEffect(() => {
     const onResize = () => recomputeFor(contentSize.width, contentSize.height);
     window.addEventListener('resize', onResize);

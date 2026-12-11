@@ -610,3 +610,13 @@
     white-space: nowrap;
 }
 }
+
+/* Even field spacing: the space between fields comes from the grid / stack gaps only.
+   (An older .formGroup rule above adds a 20px bottom margin, which doubled the gap between
+   stacked fields on phones and left extra space at the bottom of each card.) */
+.formGroup.formGroup { margin-bottom: 0; }
+.formRow.formRow { row-gap: 18px; }
+.formRow + .formRow { margin-top: 18px; }
+
+/* Show the whole logo in the preview box instead of cropping it */
+.imagePreview.imagePreview { object-fit: contain; background: #fff; }

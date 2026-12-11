@@ -8,6 +8,9 @@ import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import s from "./UserManagement.module.css";
 import { kit as k, PageHeader, KpiTiles, Card, Pill, Pager, SkeletonRows, KitIcon } from '../PageKit/PageKit';
+import { assignmentTiles } from '../../../lib/assignmentStats';
+
+const ASSIGNMENT_ICON = { assignments: KitIcon.layers, withCourses: KitIcon.check, withoutCourses: KitIcon.clock, forAll: KitIcon.users };
 
 const STATUS_OPTIONS = [
   { value: 'active',    label: 'Active' },
@@ -59,6 +62,8 @@ export default function UserManagementPage() {
   const [statusModalLearner, setStatusModalLearner] = useState(null);
   const [statusModalValue, setStatusModalValue] = useState('active');
   const [savingStatus, setSavingStatus] = useState(false);
+  // Course-assignment totals for the organization (null while loading).
+  const [assignStats, setAssignStats] = useState(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 350);
@@ -124,8 +129,19 @@ export default function UserManagementPage() {
 
   useEffect(() => { loadLearners(); }, [loadLearners]);
 
+  // The organization's learner / course-assignment totals (the server always uses the
+  // owner's own organization).
+  useEffect(() => {
+    if (!orgId) return undefined;
+    let cancelled = false;
+    apiServiceHandler('GET', `course-assignment/stats?t=${Date.now()}`)
+      .then(res => { if (!cancelled) setAssignStats(res?.data ?? null); })
+      .catch(() => { if (!cancelled) toast.warning('Could not load course assignment totals.'); });
+    return () => { cancelled = true; };
+  }, [orgId]);
+
   function formatLastActive(dateStr) {
-    if (!dateStr) return 'Today';
+    if (!dateStr) return 'Never'; // no sign-in recorded (was shown as "Today")
     const d = new Date(dateStr);
     const now = new Date();
     const diff = Math.floor((now - d) / 86400000);
@@ -195,6 +211,10 @@ export default function UserManagementPage() {
         { label: 'Deactivated', value: loading ? '—' : displayStats.deactivated, icon: KitIcon.x,     tone: displayStats.deactivated ? 'bad' : '', hint: loading ? '' : `${deactivatedPct}% of total` },
       ]} />
 
+      <KpiTiles label="Course assignments" items={assignmentTiles(assignStats).map(t => ({
+        label: t.label, value: t.value, hint: t.hint, tone: t.tone, icon: ASSIGNMENT_ICON[t.key],
+      }))} />
+
       <Card title="All learners" meta={!loading && <Pill tone="neutral">{matchCount} learner{matchCount !== 1 ? 's' : ''}</Pill>} flush>
         <div className={k.toolbar} role="search" aria-label="Search learners">
           <label className={k.search}>
@@ -236,7 +256,7 @@ export default function UserManagementPage() {
                     </td>
                     <td className={k.muted}>{learner.whatsapp_no || '—'}</td>
                     <td className={k.center}><span className={s.courseCount}>{learner.courseCount ?? 0}</span></td>
-                    <td className={k.muted}>{formatLastActive(learner.lastActive || learner.last_active)}</td>
+                    <td className={k.muted}>{formatLastActive(learner.lastActive || learner.last_active || learner.lastLoginAt)}</td>
                     <td>
                       <button type="button" className={s.statusBtn} onClick={() => openStatusModal(learner)}
                         title="Change status" aria-label={`Status: ${realStatus}. Change status for ${name}`}>

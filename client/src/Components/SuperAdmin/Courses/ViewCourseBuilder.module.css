@@ -633,6 +633,17 @@
 /* The title column no longer has to fill the page height — Options sits below it */
 .main:has(+ .sidePanel + .fullRow) { min-height: 0; }
 
+/* White page behind the view: bleeds over the shell's content padding (24px 28px, 16px at
+   ≤640px, 12px at ≤400px) so it must follow that padding, or it runs off the phone screen. */
+.viewWrap { background: #fff; margin: -24px -28px; min-height: calc(100vh - 58px); }
+@media (max-width: 640px) { .viewWrap { margin: -16px -16px; } }
+@media (max-width: 400px) { .viewWrap { margin: -16px -12px; } }
+
+/* The title/description column: drop the shell-style offsets (margin-left 64px, padding-top 58px)
+   left over from an older layout, and let the card use the whole column like Options below. */
+.builderBody > .main { margin-left: 0; padding-top: 0; min-height: 0; }
+.builderBody > .main .formCard.formCard { max-width: none; }
+
 /* Side panel → Categories: selected categories as a tree (parents shown for context) */
 .catTreeList, .catTreeChildren { list-style: none; margin: 0; padding: 0; }
 .catTreeList > li + li { margin-top: 6px; }
@@ -648,4 +659,12 @@
 .catTreeCheck.catTreeCheck {
   display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 4px;
   background: #0b7b7b; color: #fff; font-size: 10px !important; font-weight: 700; flex-shrink: 0;
+}
+
+/* Phones: the 3 step tabs share the row instead of "3 Additional" sitting off-screen */
+@media (max-width: 480px) {
+  .steps { overflow-x: visible; }
+  .stepSep { display: none; }
+  .steps > span { flex: 1 1 0; min-width: 0; }
+  .step { flex: 1 1 auto; min-width: 0; justify-content: center; gap: 6px; padding: 6px 4px; }
 }

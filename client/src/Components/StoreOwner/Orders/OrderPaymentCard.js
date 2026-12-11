@@ -27,7 +27,7 @@ export default function OrderPaymentCard({ order }) {
         {order.razorpay_order_id && (
           <PayRow label="Razorpay order ID"><CopyValue value={order.razorpay_order_id} name="Razorpay order ID" /></PayRow>
         )}
-        <PayRow label="Order reference"><CopyValue value={String(order._id)} name="order reference" /></PayRow>
+        <PayRow label="Order reference"><CopyValue value={order.order_no || String(order._id)} name="order reference" /></PayRow>
         {notes && <PayRow label="Notes"><span className={s.notes}>{notes}</span></PayRow>}
       </dl>
     </Card>

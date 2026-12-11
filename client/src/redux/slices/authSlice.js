@@ -193,6 +193,16 @@ const authSlice = createSlice({
       Object.assign(state, initialState);
     },
 
+    // The signed-in account changed its own details (e.g. a learner changed their sign-in
+    // email): keep the session with the new details. Store the fresh token first with
+    // renewStoredToken (utils/authSession.js), which also tells the session guard.
+    updateSession(state, action) {
+      const { user, token } = action.payload || {};
+      if (user) state.user = { ...(state.user || {}), ...user };
+      if (token) state.token = token;
+      if (user && typeof window !== 'undefined') localStorage.setItem('authUser', JSON.stringify(state.user));
+    },
+
     rehydrateAuth(state) {
       state.authReady = true; // Always mark ready, even when nothing is found
       if (typeof window === 'undefined') return;
@@ -399,7 +409,7 @@ const authSlice = createSlice({
 // ---------------------------------------------------------------------------
 // Actions & Selectors
 // ---------------------------------------------------------------------------
-export const { setAuthView, setWelcomeData, setResetToken, clearError, clearAuth, rehydrateAuth } =
+export const { setAuthView, setWelcomeData, setResetToken, clearError, clearAuth, rehydrateAuth, updateSession } =
   authSlice.actions;
 
 export const selectAuth = (state) => state.auth;

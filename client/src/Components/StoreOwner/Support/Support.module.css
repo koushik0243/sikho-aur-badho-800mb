@@ -1072,3 +1072,14 @@
   padding-top: 30px !important;
   overflow-y: auto;
 }
+
+/* globals.css already draws the down arrow on every <select>; this second, offset copy
+   overlapped it into a blurred double chevron. */
+.chevron.chevron { display: none; }
+
+/* Raise-a-ticket form: globals.css forces 15px on every element, which blew the small
+   uppercase section label up to a 15px letter-spaced heading — keep it a small label. */
+.formCardTitle.formCardTitle { font-size: 12px !important; }
+/* Cancel was the same filled teal as "Raise a Ticket"; outline it like the other forms' Cancel */
+.btnCancel.btnCancel { background: #fff; color: #2b4141; border: 1px solid #d7e2e2; font-weight: 600; }
+.btnCancel.btnCancel:hover { background: #f6f9f9; border-color: #b9cccc; }

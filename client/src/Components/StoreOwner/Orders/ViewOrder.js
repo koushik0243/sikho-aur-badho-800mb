@@ -6,9 +6,10 @@ import { useRouter, useParams } from 'next/navigation';
 import apiServiceHandler from '../../../service/apiService';
 import pageStyles from './ViewOrder.module.css';
 import { withDetailKit, kit as k, Pill, KitIcon } from '../PageKit/PageKit';
-import { isCourseOrder, orderCourseItems, orderLearnerCount } from '../../../lib/orderDisplay';
+import { isCourseOrder, orderCourseItems, orderLearnerCount, orderNumber, createdByText } from '../../../lib/orderDisplay';
 import OrderItemsCard from './OrderItemsCard';
 import OrderPaymentCard from './OrderPaymentCard';
+import OrderAddressCard from './OrderAddressCard';
 import { fmtAmount, fmtDateTime, orderStatus, plural } from './orderViewUtils';
 
 // Page styles + the shared store owner detail-page look (back button, breadcrumb).
@@ -52,7 +53,9 @@ export default function ViewOrder() {
   const { id } = useParams();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
-  const invoiceId = useOrderInvoiceId(order?._id);
+  // A numbered order records its invoice (invoice_id); orders from before numbering are looked up.
+  const foundInvoiceId = useOrderInvoiceId(order?.invoice_id || order?.order_no ? null : order?._id);
+  const invoiceId = order?.invoice_id || foundInvoiceId;
 
   useEffect(() => {
     if (!id) return;
@@ -72,18 +75,19 @@ export default function ViewOrder() {
     </>
   );
 
-  const shortId = String(order._id).slice(-8).toUpperCase();
+  const shortId = orderNumber(order);
   const status = orderStatus(order);
 
   return (
     <div className={s.page}>
-      <BackNav current={`#${shortId}`} onBack={goBack} />
+      <BackNav current={shortId} onBack={goBack} />
       <OrderSummary order={order} shortId={shortId} status={status} invoiceId={invoiceId} />
       {status.title && <StatusNotice status={status} />}
       <div className={s.layout}>
         <OrderItemsCard order={order} shortId={shortId} />
         <OrderPaymentCard order={order} />
       </div>
+      <OrderAddressCard order={order} />
     </div>
   );
 }
@@ -118,7 +122,7 @@ function OrderSummary({ order, shortId, status, invoiceId }) {
       <div className={s.summaryMain}>
         <p className={s.eyebrow}>{isCourseOrder(order) ? 'Course purchase' : 'Credit plan purchase'}</p>
         <div className={s.titleRow}>
-          <h1 id="order-title" className={s.title}>Order #{shortId}</h1>
+          <h1 id="order-title" className={s.title}>Order {shortId}</h1>
           <Pill tone={status.tone}>{status.label}</Pill>
         </div>
         <dl className={s.meta}>
@@ -130,6 +134,25 @@ function OrderSummary({ order, shortId, status, invoiceId }) {
             <dt className={s.metaLabel}>Purchased</dt>
             <dd className={s.metaValue}>{purchaseSummary(order)}</dd>
           </div>
+          <div className={s.metaItem}>
+            <dt className={s.metaLabel}>Invoice no</dt>
+            <dd className={s.metaValue}>
+              {invoiceId ? <Link href={`/storeowner/invoices/${invoiceId}`}>{order.invoice_no || 'View invoice'}</Link>
+                : order.invoice_no ? `${order.invoice_no} (after payment)` : '—'}
+            </dd>
+          </div>
+          {createdByText(order) && (
+            <div className={s.metaItem}>
+              <dt className={s.metaLabel}>Created by</dt>
+              <dd className={s.metaValue}>{createdByText(order)}</dd>
+            </div>
+          )}
+          {order.benefits_note && (
+            <div className={s.metaItem}>
+              <dt className={s.metaLabel}>Other benefits</dt>
+              <dd className={s.metaValue}>{order.benefits_note}</dd>
+            </div>
+          )}
         </dl>
       </div>
       <div className={s.amountBox}>

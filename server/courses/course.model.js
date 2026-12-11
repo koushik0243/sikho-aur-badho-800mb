@@ -17,13 +17,34 @@ const CourseSchema = new Schema({
   // is converted to a browser-safe MP4, then 'ready' (or 'failed'). null = no upload.
   introVideoStatus: { type: String, enum: ['processing', 'ready', 'failed', null], default: null },
   intro_video_url: { type: String, required: false, default: null },
+  // Supporting PDFs shown with the intro video (courses/course_intro_pdfs.js). Set only by
+  // the course controller from uploaded files, never taken from the request body.
+  intro_pdfs: {
+    type: [{
+      _id: false,
+      url: { type: String, required: true },
+      name: { type: String, required: true },
+      size: { type: Number, default: 0, min: 0 },
+    }],
+    default: [],
+  },
   course_price: { type: mongoose.Schema.Types.Decimal128, default: () => mongoose.Types.Decimal128.fromString("0.00") },
+  // Course builder → Options: how many days the learners an organization buys stay usable,
+  // counted from the moment of purchase (orders/order.course_purchase.js seatExpiry).
+  // null = they never expire.
+  expiration_days: { type: Number, default: null, min: 1 },
   duration_hr: { type: String, required: false, default: '0' },
   duration_min: { type: String, required: false, default: '0' },
+  // Total length of the lesson videos, in seconds — calculated and kept up to date by the
+  // server (courses/course_duration.js), never sent by the builder.
+  lessonDurationSec: { type: Number, default: 0, min: 0 },
   totalChapters: { type: Number, required: true, default: 0 },
   max_students: { type: Number, required: false, default: 0 },
   enable_review: { type: Boolean, default: true },
   qna_enabled: { type: Boolean, default: false },
+  // Learner player: when a lesson video ends, the next lesson opens and starts by itself
+  // (true, the default) or the learner stays on it and clicks Next ("normal", false).
+  autoplay_next: { type: Boolean, default: true },
   what_will_learn: { type: String, default: '' },
   target_audience: { type: String, default: '' },
   materials_included: { type: String, default: '' },

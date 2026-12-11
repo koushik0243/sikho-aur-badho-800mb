@@ -46,3 +46,14 @@
 @media (prefers-reduced-motion: reduce) {
   .usageFill { transition: none; }
 }
+
+/* Expires column: date of the soonest-expiring available learners, or the Expired state. */
+.expiry { white-space: nowrap; }
+.expiryDate { color: #1f3333; font-weight: 600; font-variant-numeric: tabular-nums; }
+.expiryMuted { color: #6b7f7f; }
+.expiryNote.expiryNote {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px !important;
+  color: #6b7f7f;
+}

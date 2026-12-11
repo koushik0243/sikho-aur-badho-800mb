@@ -118,7 +118,9 @@
   border-radius: 999px; background: #eef6f6; color: #0b6767; font-weight: 700;
 }
 .countPill.countPill { font-size: 12.5px !important; }
-.statusActive, .statusInactive { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; text-transform: capitalize; }
+/* Pill shape: the status colours below add a tinted background, which without padding/radius
+   looked like a highlighter mark behind the word */
+.statusActive, .statusInactive { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; text-transform: capitalize; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
 .statusActive.statusActive, .statusInactive.statusInactive { font-size: 13px !important; }
 .statusActive { color: #15803d; }
 .statusInactive { color: #6b7280; }
@@ -196,3 +198,7 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* globals.css already draws the down arrow on every <select>; this second, offset copy
+   overlapped it into a blurred double chevron. */
+.chevron.chevron { display: none; }

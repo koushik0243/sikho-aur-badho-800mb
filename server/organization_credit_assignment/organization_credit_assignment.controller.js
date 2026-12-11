@@ -1,12 +1,13 @@
 import express from 'express';
 import * as OrgCreditAssignmentHelper from './organization_credit_assignment.service.js';
+import { createdBySnapshot } from '../_helpers/createdBy.js';
 
 const Router = express.Router();
 
 const createOrgCreditAssignment = async (req, res, next) => {
     try {
         const assignedBy = req.user?._id || null;
-        const data = await OrgCreditAssignmentHelper.createOrgCreditAssignment(req.body, assignedBy);
+        const data = await OrgCreditAssignmentHelper.createOrgCreditAssignment(req.body, assignedBy, await createdBySnapshot(req));
         res.status(200).json({ status: 200, message: "Credit assigned.", data });
     } catch (error) {
         next(error);

@@ -7,8 +7,11 @@ import { generateInvoicePDF } from '../../../lib/generateInvoicePDF';
 import { usePaymentMethods } from '../../../lib/paymentMethods';
 import pageStyles from "./ViewInvoice.module.css";
 import { withDetailKit } from '../PageKit/PageKit';
-import { isCourseOrder } from '../../../lib/orderDisplay';
+import Link from 'next/link';
+import { isCourseOrder, orderNumber, createdByText } from '../../../lib/orderDisplay';
+import { invoiceGstLines, gstLineLabel } from '../../../lib/gstLines';
 import OrderCourseItems from '../../OrderCourseItems/OrderCourseItems';
+import { addressRows, invoiceAddress, sameAsBilling } from '../../../lib/addressDisplay';
 
 // Page styles + the shared store owner detail-page look.
 const vp = withDetailKit(pageStyles);
@@ -90,7 +93,9 @@ export default function ViewInvoice() {
     : '—';
 
   const credit = inv.order_id?.credit_id ?? {};
-  const hasBilling = inv.name || inv.email || inv.addr;
+  // Invoices store who they are billed / shipped to as bill_* and ship_* fields.
+  const billing = invoiceAddress(inv, 'bill');
+  const shipping = invoiceAddress(inv, 'ship');
 
   return (
     <>
@@ -127,6 +132,26 @@ export default function ViewInvoice() {
             <div className={vp.sectionTitle}>Invoice Details</div>
             <div className={vp.sectionRows}>
               <div className={vp.sectionRow}>
+                <span className={vp.sectionLabel}>Order No</span>
+                <span className={vp.sectionValueMono}>
+                  {inv.order_id?._id
+                    ? <Link href={`/storeowner/orders/${inv.order_id._id}`}>{inv.order_no || orderNumber(inv.order_id)}</Link>
+                    : (inv.order_no || '—')}
+                </span>
+              </div>
+              {createdByText(inv.order_id) && (
+                <div className={vp.sectionRow}>
+                  <span className={vp.sectionLabel}>Order Created By</span>
+                  <span className={vp.sectionValue}>{createdByText(inv.order_id)}</span>
+                </div>
+              )}
+              {(inv.benefits_note || inv.order_id?.benefits_note) && (
+                <div className={vp.sectionRow}>
+                  <span className={vp.sectionLabel}>Other Benefits</span>
+                  <span className={vp.sectionValue}>{inv.benefits_note || inv.order_id.benefits_note}</span>
+                </div>
+              )}
+              <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Payment Date</span>
                 <span className={vp.sectionValue}>{fmtDate(inv.payment_date || inv.createdAt)}</span>
               </div>
@@ -158,10 +183,18 @@ export default function ViewInvoice() {
                 <span className={vp.sectionLabel}>Discount</span>
                 <span className={vp.sectionValue}>{fmtAmount(inv.discount)}</span>
               </div>
-              <div className={vp.sectionRow}>
-                <span className={vp.sectionLabel}>Tax</span>
-                <span className={vp.sectionValue}>{fmtAmount(inv.tax)}</span>
-              </div>
+              {(inv.promo_code || inv.coupon_code) && (
+                <div className={vp.sectionRow}>
+                  <span className={vp.sectionLabel}>Promo Code</span>
+                  <span className={vp.sectionValue}>{inv.promo_code || inv.coupon_code}</span>
+                </div>
+              )}
+              {invoiceGstLines(inv).map((line) => (
+                <div className={vp.sectionRow} key={line.key}>
+                  <span className={vp.sectionLabel}>{gstLineLabel(line)}</span>
+                  <span className={vp.sectionValue}>{fmtAmount(line.amount)}</span>
+                </div>
+              ))}
               <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Total</span>
                 <span className={vp.sectionValueEmph}>{fmtAmount(inv.total_amount)}</span>
@@ -181,22 +214,10 @@ export default function ViewInvoice() {
             </div>
           )}
 
-          {hasBilling && (
-            <div className={vp.sectionBlock}>
-              <div className={vp.sectionTitle}>Billing Info</div>
-              <div className={vp.sectionRows}>
-                {inv.name  && <div className={vp.sectionRow}><span className={vp.sectionLabel}>Name</span><span className={vp.sectionValue}>{inv.name}</span></div>}
-                {inv.email && <div className={vp.sectionRow}><span className={vp.sectionLabel}>Email</span><span className={vp.sectionValue}>{inv.email}</span></div>}
-                {inv.phone && <div className={vp.sectionRow}><span className={vp.sectionLabel}>Phone</span><span className={vp.sectionValue}>{inv.phone}</span></div>}
-                {inv.gst_no && <div className={vp.sectionRow}><span className={vp.sectionLabel}>GST No</span><span className={vp.sectionValueMono}>{inv.gst_no}</span></div>}
-                {inv.addr  && (
-                  <div className={vp.sectionRow}>
-                    <span className={vp.sectionLabel}>Address</span>
-                    <span className={vp.sectionValue}>{[inv.addr, inv.city, inv.state, inv.country, inv.pincode].filter(Boolean).join(', ')}</span>
-                  </div>
-                )}
-              </div>
-            </div>
+          {billing && <AddressSection title="Billing Info" rows={addressRows(billing)} />}
+          {(billing || shipping) && (
+            <AddressSection title="Shipping Info"
+              rows={billing && sameAsBilling(billing, shipping) ? [['Address', 'Same as billing details']] : addressRows(shipping)} />
           )}
         </div>
       </div>
@@ -209,5 +230,22 @@ export default function ViewInvoice() {
       )}
       </div>
     </>
+  );
+}
+
+/** A billing / shipping box: one row per filled-in field. */
+function AddressSection({ title, rows }) {
+  return (
+    <div className={vp.sectionBlock}>
+      <div className={vp.sectionTitle}>{title}</div>
+      <div className={vp.sectionRows}>
+        {rows.map(([label, value]) => (
+          <div className={vp.sectionRow} key={label}>
+            <span className={vp.sectionLabel}>{label}</span>
+            <span className={label === 'GST No' ? vp.sectionValueMono : vp.sectionValue}>{value}</span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

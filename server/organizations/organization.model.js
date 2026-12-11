@@ -16,6 +16,8 @@ const OrganizationsSchema = new Schema({
   org_state: { type: String, required: false, default: null },
   org_country: { type: String, required: false, default: null },
   org_zipcode: { type: String, required: false, default: null },
+  // GSTIN, used on its invoices (saved from a super admin order's billing details).
+  org_gst_no: { type: String, required: false, default: null },
   org_website: { type: String, required: false, default: null },
   hr_manager_email: { type: String, required: false, default: null },
   hr_manager_no: { type: String, required: false, default: null },

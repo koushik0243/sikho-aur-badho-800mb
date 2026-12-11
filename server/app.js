@@ -3,6 +3,7 @@ dotenv.config();
 import './_helpers/db.js';
 import express from 'express';
 import cors from 'cors';
+import { toClientError } from './_helpers/friendlyError.js';
 import compression from 'compression';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -71,6 +72,10 @@ import orgDashboardRouter from './org_dashboard/org_dashboard.controller.js';
 import adminDashboardRouter from './admin_dashboard/admin_dashboard.controller.js';
 import activityLogRouter from './activity_log/activity_log.controller.js';
 import settingRouter from './settings/setting.controller.js';
+import auditLogRouter from './audit_log/audit_log.controller.js';
+import { auditTrail } from './audit_log/audit_log.middleware.js';
+import notificationRouter from './notifications/notification.controller.js';
+import { startNotificationScheduler } from './notifications/scheduler.js';
 
 const app = express();
 // Gzip/deflate every response above ~1KB (JSON list/pagination payloads are the main
@@ -82,6 +87,8 @@ app.use(compression());
 app.post('/razorpay/webhook', express.raw({ type: 'application/json', limit: '1mb' }), razorpayWebhook);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+// Audit log: every change and sign-in, recorded after the response (audit_log.middleware.js).
+app.use(auditTrail);
 
 const allowedOrigins = [
     'http://localhost:3000',
@@ -168,17 +175,20 @@ app.use('/speech', protect, allowAccounts({ read: ALL_ACCOUNTS, write: ALL_ACCOU
 app.use('/signup', organizationSignupRouter);
 app.use('/org-dashboard', protect, allowAccounts({ read: [SUPERADMIN, STORE_OWNER], write: [STORE_OWNER] }), orgDashboardRouter);
 app.use('/admin-dashboard', protect, requireSuperAdmin, adminDashboardRouter);
+app.use('/audit-log', protect, requireSuperAdmin, auditLogRouter);
 app.use('/activity-log', protect, allowAccounts({ read: ALL_ACCOUNTS, write: ALL_ACCOUNTS }), activityLogRouter);
-// Platform settings: GST % (store owners read it for the cart; super admin changes it on Edit User).
+// Platform settings: GST % (store owners read it for the cart; super admin changes it on Setting).
+// The signed-in user's bell notifications (always their own — notification.controller.js).
+app.use('/notification', protect, allowAccounts({ read: ALL_ACCOUNTS, write: ALL_ACCOUNTS }), notificationRouter);
 app.use('/setting', protect, allowAccounts({ read: [SUPERADMIN, STORE_OWNER], write: [SUPERADMIN] }), settingRouter);
 app.use('/user', userRouter);
 
+// Errors reach the page as plain messages; a technical one (e.g. the database can't be
+// reached) is replaced by a message anyone understands and its detail goes to the log.
 app.use((error, req, res, next) => {
-  const statusCode = error.statusCode || 500;
-  res.status(statusCode).json({
-    status: statusCode,
-    message: error.message || 'Internal server error'
-  });
+  const { statusCode, message, isTechnical } = toClientError(error);
+  if (isTechnical) console.error(`[${req.method} ${req.originalUrl}] ${error.name}: ${error.message}`);
+  res.status(statusCode).json({ status: statusCode, message });
 });
 
 // How many new connections may wait to be accepted. Node's default (511) refused
@@ -201,4 +211,7 @@ server.requestTimeout = LONG_REQUEST_TIMEOUT_MS;
 // Videos still being converted to browser-safe MP4 when the server last stopped.
 // Under cluster.js only worker 0 does this, so each video is converted once.
 if (!process.env.WORKER_INDEX || process.env.WORKER_INDEX === '0') resumeVideoConversionsOnStartup();
+
+// Daily course / learner expiry reminders — scheduled in worker 0 only (notifications/scheduler.js).
+startNotificationScheduler();
 

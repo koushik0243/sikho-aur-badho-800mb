@@ -1,10 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
 import SuperAdminShell from '../SuperAdminShell';
 import ColumnChart from './ColumnChart';
-import { DownloadIcon, useSize, useReport, PeriodFields, ReportTable, ShareCell } from './ReportParts';
+import { useSize, useReport, PeriodFields, ReportTable, ShareCell } from './ReportParts';
+import { PdfActions } from './ReportPdf';
 import { money, monthLabel, dateLabel, periodText } from './reportFormat';
 import { RANKINGS, TOP_N, ORG_STATUS_LABEL, locationOf, topOrganizations } from './storeOwnerData';
 import s from './Report.module.css';
@@ -24,7 +24,6 @@ function OrgName({ o }) {
 
 export default function StoreOwnerReport() {
   const [rankBy, setRankBy] = useState('revenue');
-  const [exporting, setExporting] = useState(false);
   const [showTable, setShowTable] = useState(false);
   // The chart fills its card so it lines up with the companies table beside it.
   const [chartRef, chartWidth, chartHeight] = useSize();
@@ -33,17 +32,10 @@ export default function StoreOwnerReport() {
   const periodDesc = periodText(range.from, range.to);
   const rankLabel = RANKINGS.find(r => r.value === rankBy)?.label;
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateStoreOwnerPDF } = await import('../../../lib/generateStoreOwnerPDF');
-      await generateStoreOwnerPDF(report, { periodText: periodDesc, rankBy });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateStoreOwnerPDF } = await import('../../../lib/generateStoreOwnerPDF');
+    return generateStoreOwnerPDF(report, { periodText: periodDesc, rankBy, output });
   }
 
   const t = report?.totals;
@@ -59,9 +51,7 @@ export default function StoreOwnerReport() {
             <h1 className={s.title}>Store Owners</h1>
             <p className={s.subtitle}>Organizations registered · {periodDesc}</p>
           </div>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="Store Owner Report" build={buildPdf} disabled={!report || loading} />
         </header>
 
         <div className={s.filters} role="group" aria-label="Report filters">

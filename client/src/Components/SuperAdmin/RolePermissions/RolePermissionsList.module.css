@@ -796,3 +796,15 @@
 .filterSelect.filterSelect.filterSelect::placeholder {
   font-size: 15px !important;
 }
+
+/* Narrow screens: the Permissions column keeps a readable width (the table scrolls sideways in
+   .tableWrap) instead of wrapping one word per line into very tall rows. */
+@media (max-width: 900px) {
+  .permCell { min-width: 280px; }
+}
+/* Phones: filter dropdown and search stack with the same left edge */
+@media (max-width: 640px) {
+  .toolbar { padding-top: 12px; padding-bottom: 12px; }
+  .toolbar > .searchWrap.searchWrap { flex: 1 1 100%; padding: 0; border-bottom: none; }
+  .toolbar > .searchWrap.searchWrap > svg { left: 12px; }
+}

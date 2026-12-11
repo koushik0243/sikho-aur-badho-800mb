@@ -58,7 +58,7 @@ export default function EditOrgCourseAssignment() {
   }, [id, router]);
 
   const goBack = () => { router.push(LIST_PATH); router.refresh(); };
-  const shortId = order ? String(order._id).slice(-8).toUpperCase() : '';
+  const shortId = order ? (order.order_no || String(order._id).slice(-8).toUpperCase()) : '';
   const items = Array.isArray(order?.items) ? order.items : [];
   const learners = items.reduce((n, it) => n + (Number(it.learners) || 0), 0);
 
@@ -67,7 +67,7 @@ export default function EditOrgCourseAssignment() {
       <button className={s.backBtn} onClick={goBack}>
         <BackIcon /> Back
       </button>
-      <h1 className={s.pageTitle}>Edit Organization Course{order ? ` — Order #${shortId}` : ''}</h1>
+      <h1 className={s.pageTitle}>Edit Organization Course{order ? ` — Order ${order.order_no ? '' : '#'}${shortId}` : ''}</h1>
       <p className={s.pageSubtitle}>The courses bought in this order. Only the payment details can be changed.</p>
 
       <FormCard>
@@ -82,7 +82,7 @@ export default function EditOrgCourseAssignment() {
             </OrgField>
 
             <SectionHead
-              title={`Order #${shortId}`}
+              title={`Order ${order.order_no ? '' : '#'}${shortId}`}
               meta={`${items.length} course${items.length !== 1 ? 's' : ''} · ${learners} learner${learners !== 1 ? 's' : ''}`}
               hint={`Purchased on ${fmtDate(order.purchase_date || order.createdAt)}`}
             />

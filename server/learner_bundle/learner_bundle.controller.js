@@ -1,7 +1,8 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import { requester } from '../middleware/accountAccess.js';
-import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
+import { assertLearnerCanAccessCourse, liveAssignmentFilter } from '../_helpers/learnerCourseAccess.js';
+import CourseAssignment from '../course_assignments/course_assignment.model.js';
 import { listCourseAssignment, countCourseLearners } from '../course_assignments/course_assignment.service.js';
 import { listCoursesFor, getCourseForViewer } from '../courses/course.controller.js';
 import { listOrganizationCourse } from '../organization_course/organization_course.service.js';
@@ -134,6 +135,7 @@ const needsAptitudeTest = course =>
  *   locks            → GET /quiz-attempt/lock?courseId=
  *   aptitudeAttempts → GET /aptitude-attempt/list?courseId=     (only when the course requires
  *                      the test — the page asked only then; otherwise null)
+ *   access           → { expiresAt } when this learner's access ends (null = never)
  */
 function coursePieces(userId, courseId) {
   const course = getCourseForViewer(courseId);
@@ -152,6 +154,9 @@ function coursePieces(userId, courseId) {
     aptitudeAttempts: course.catch(() => null).then(c => (
       needsAptitudeTest(c) ? listAptitudeAttempts({ userId, courseId }) : null
     )),
+    access: CourseAssignment.findOne({ userId, courseId, ...liveAssignmentFilter() })
+      .sort({ expiresAt: -1 }).select('expiresAt').lean()
+      .then(a => ({ expiresAt: a?.expiresAt || null })),
   };
 }
 

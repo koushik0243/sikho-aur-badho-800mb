@@ -1,0 +1,290 @@
+/* Super admin → Setting: platform-wide settings (CGST / SGST for now). The shared super
+   admin look (title, input, buttons, error text) comes from AdminKit via withAdminKit. */
+
+.pageHead { margin-bottom: 20px; }
+
+.panel {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  width: 100%;
+  overflow: hidden;
+}
+
+.panelHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 24px;
+  border-bottom: 1px solid #eef1f3;
+  background: linear-gradient(180deg, #f8fbfb 0%, #fff 100%);
+}
+
+.panelIcon {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: #e3f3f1;
+  color: #0b7b7b;
+}
+.panelIcon svg { width: 18px; height: 18px; }
+
+.panelTitle.panelTitle { margin: 0; font-size: 16px !important; font-weight: 700; color: #111827; }
+.panelSub.panelSub { margin: 3px 0 0; font-size: 13px !important; line-height: 1.45; color: #6b7280; }
+
+.panelBody { padding: 22px 24px 8px; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 20px;
+}
+
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field label { font-weight: 600; color: #374151; }
+
+/* One box: the number on the left, a fixed "%" segment on the right. The box (not the bare
+   input) carries the border, focus ring and error colour, so both parts read as one field. */
+.affix {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 44px;
+  border: 1.5px solid #e2e9ec;
+  border-radius: 9px;
+  background: #fff;
+  overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.affix:hover { border-color: #c5dcdc; }
+.affix:focus-within { border-color: #0b7b7b; box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.12); }
+.affixInvalid.affixInvalid { border-color: #dc2626; }
+.affixInvalid.affixInvalid:focus-within { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12); }
+.affixDisabled.affixDisabled { background: #f6f9f9; }
+
+.affix .input.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #12302f;
+  font-size: 15px !important;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.affix .input.input:focus { box-shadow: none; }
+.affix .input.input:disabled { background: transparent; color: #8a9a9a; }
+
+.affixText {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  border-left: 1.5px solid #e2e9ec;
+  background: #f3f7f7;
+  color: #4d6464;
+  font-weight: 700;
+  user-select: none;
+}
+
+.hint.hint { margin: 0; font-size: 12px !important; line-height: 1.4; color: #6b7280; }
+
+/* Total GST + an example, so the effect of the two rates is visible before saving */
+.total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin: 20px 0 0;
+  padding: 12px 14px;
+  border: 1px dashed #cfe7e4;
+  border-radius: 10px;
+  background: #f6fbfa;
+}
+.totalLabel { font-weight: 600; color: #0b6767; }
+.totalValue { font-weight: 800; color: #0b6767; }
+.example.example { flex-basis: 100%; font-size: 12px !important; color: #4b5563; }
+
+.panelActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 16px 24px;
+  border-top: 1px solid #eef1f3;
+  background: #fafbfc;
+}
+
+.loading { padding: 24px; color: #6b7280; }
+
+@media (max-width: 560px) {
+  .grid { grid-template-columns: 1fr; }
+  .panelHead, .panelBody, .panelActions { padding-left: 16px; padding-right: 16px; }
+}
+
+/* ── Invoice Details panel ── */
+.panelSpaced { margin-top: 24px; }
+.group { margin: 0; padding: 0; border: 0; min-width: 0; }
+.groupTitle.groupTitle {
+  float: none;
+  width: auto;
+  margin: 0 0 12px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid #eef1f3;
+  font-size: 12px !important;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #0b6767;
+}
+.fieldWide { grid-column: 1 / -1; }
+/* AdminKit styles the input's colours; its size is set here. */
+.field > .input.input {
+  width: 100%;
+  height: 42px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 12px;
+}
+.field > .textarea.textarea {
+  height: auto;
+  min-height: 0;
+  padding: 10px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.input.input[aria-invalid='true'] { border-color: #dc2626; }
+.mono.mono { font-family: var(--font-geist-mono), ui-monospace, monospace; letter-spacing: 0.04em; }
+
+/* ── Use the screen width ─────────────────────────────────────
+   GST: rates and the Total GST box side by side once there is room.
+   Invoice Details: sections one under another, then two across on wide screens
+   (Invoice Text always spans the full width). */
+.gstBody .total { margin-top: 20px; }
+.groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; padding-bottom: 22px; }
+.textarea.textarea { min-height: 112px; }
+
+@media (min-width: 1000px) {
+  .gstBody {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 24px;
+    align-items: start;
+    padding-bottom: 22px;
+  }
+  .gstBody .total { margin-top: 28px; }
+}
+
+@media (min-width: 1200px) {
+  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 40px; }
+  .groupWide { grid-column: 1 / -1; }
+  /* Full-width group: same column gap as .groups so its two fields line up with the columns above. */
+  .groupWide .grid { column-gap: 40px; }
+}
+
+@media (max-width: 560px) {
+  .groups { gap: 22px; }
+}
+
+/* ── Authorised signature (upload / preview) ── */
+.signature {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+}
+.sigDrop {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 140px;
+  padding: 12px;
+  border: 1.5px dashed #c5dcdc;
+  border-radius: 12px;
+  /* checkerboard, so the transparent background is visible */
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg, #eef3f3 25%, transparent 25%),
+    linear-gradient(-45deg, #eef3f3 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #eef3f3 75%),
+    linear-gradient(-45deg, transparent 75%, #eef3f3 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.sigDropActive { border-color: #0b7b7b; box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.14); }
+.sigDropInvalid { border-color: #dc2626; }
+.sigImage { max-width: 100%; max-height: 112px; object-fit: contain; }
+.sigEmpty { color: #6b7280; }
+/* Fills the drop box. Its aria-label also keeps it out of globals.css's 40px button height. */
+.sigEmptyBtn.sigEmptyBtn {
+  position: absolute;
+  inset: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.82);
+  color: #0b6767;
+  cursor: pointer;
+}
+.sigEmptyBtn.sigEmptyBtn:hover:not(:disabled) { background: rgba(240, 250, 248, 0.95); }
+.sigEmptyBtn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+.sigEmptyBtn svg { flex: none; width: 22px; height: 22px; }
+.sigEmptyTitle { font-weight: 700; }
+.sigEmptyText.sigEmptyText { font-size: 12.5px !important; color: #5f7777; text-align: center; }
+.sigSide { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sigTitle.sigTitle { margin: 0; font-weight: 700; color: #12302f; }
+.sigActions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.sigRemove.sigRemove {
+  height: 38px;
+  padding: 0 16px;
+  border: 1.5px solid #f3d0d0;
+  border-radius: 9px;
+  background: #fff;
+  color: #b91c1c;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sigRemove.sigRemove:hover:not(:disabled) { background: #fdf2f2; border-color: #dc2626; }
+.sigRemove.sigRemove:disabled { opacity: 0.5; cursor: not-allowed; }
+.srOnly {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+@media (max-width: 640px) {
+  .signature { grid-template-columns: 1fr; }
+}
+
+/* GST: CGST · SGST · IGST in one row on wide screens, then the two totals side by side. */
+.gstBody .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
+.totals .total { margin: 0; }
+@media (min-width: 1000px) {
+  .gstBody .totals { margin-top: 28px; grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .gstBody .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .totals { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .gstBody .grid { grid-template-columns: 1fr; }
+}

@@ -6,7 +6,7 @@ import axios from 'axios';
 import { API_URL } from '../lib/constant';
 import {
   ensureActiveSession, forceLogout, goToLogin, sessionProblem,
-  getStoredToken, tokenExpiresAt,
+  getStoredToken, tokenExpiresAt, TOKEN_RENEWED_EVENT,
 } from '../utils/authSession';
 
 // User actions checked before they run: clicks (buttons, links, menu items, icons — so
@@ -57,8 +57,9 @@ export default function useAuthGuard() {
   useEffect(() => { ensureActiveSession(); }, [pathname]);
 
   useEffect(() => {
-    // The login this page was opened with.
-    const startToken = getStoredToken();
+    // The login this page was opened with (or its renewal for the same account,
+    // see renewStoredToken).
+    let startToken = getStoredToken();
     if (!ensureActiveSession() || !startToken) return undefined;
 
     let ended = false;
@@ -99,16 +100,30 @@ export default function useAuthGuard() {
     };
 
     // Exactly when the token runs out (the interval below covers sleep/hibernate).
-    const expiresAt = tokenExpiresAt(startToken);
-    const expiryTimer = expiresAt
-      ? setTimeout(checkLocally, Math.min(MAX_TIMEOUT_MS, Math.max(0, expiresAt - Date.now())))
-      : null;
+    let expiryTimer = null;
+    const watchExpiry = () => {
+      if (expiryTimer) clearTimeout(expiryTimer);
+      const expiresAt = tokenExpiresAt(startToken);
+      expiryTimer = expiresAt
+        ? setTimeout(checkLocally, Math.min(MAX_TIMEOUT_MS, Math.max(0, expiresAt - Date.now())))
+        : null;
+    };
+    watchExpiry();
+
+    // This tab renewed its own token for the same account (renewStoredToken checked that):
+    // carry on with the new one instead of reading it as another login.
+    const handleRenewed = (e) => {
+      if (ended || e.detail?.from !== startToken || getStoredToken() !== e.detail?.to) return;
+      startToken = e.detail.to;
+      watchExpiry();
+    };
 
     ACTION_EVENTS.forEach((evt) => window.addEventListener(evt, guardAction, true));
     window.addEventListener('popstate', checkLocally);
     document.addEventListener('visibilitychange', handleReturn);
     window.addEventListener('focus', handleReturn);
     window.addEventListener('storage', handleStorage);
+    window.addEventListener(TOKEN_RENEWED_EVENT, handleRenewed);
     const localTimer = setInterval(checkLocally, CHECK_INTERVAL_MS);
     const serverTimer = setInterval(checkWithServer, SERVER_CHECK_INTERVAL_MS);
     checkWithServer(); // once on open: a page restored from cache may hold a dead login
@@ -120,6 +135,7 @@ export default function useAuthGuard() {
       document.removeEventListener('visibilitychange', handleReturn);
       window.removeEventListener('focus', handleReturn);
       window.removeEventListener('storage', handleStorage);
+      window.removeEventListener(TOKEN_RENEWED_EVENT, handleRenewed);
       clearInterval(localTimer);
       clearInterval(serverTimer);
       if (expiryTimer) clearTimeout(expiryTimer);

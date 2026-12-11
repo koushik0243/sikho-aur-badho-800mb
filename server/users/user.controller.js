@@ -9,6 +9,7 @@ import protect, { requireSuperAdmin } from '../middleware/authMiddleware.js';
 // Who may read / change / list / create which accounts: user.access.js
 import { canReadUser, canUpdateUser, scopeUserCreate, scopeUserList, superAdminOrStoreOwner } from './user.access.js';
 import { listOrgLearnersPage, listOrgLearnerOptions } from './org_learners.js';
+import { requestEmailChange, verifyEmailChange, changePhone, pendingEmailChange } from './account_identity.js';
 import RolePermission from '../role_permissions/role_permission.model.js';
 //import otpGenerator from 'otp-generator';
 import nodemailer from 'nodemailer';
@@ -1018,6 +1019,11 @@ Router.get('/admin/org-learners', protect, requireSuperAdmin, listOrgLearners);
 Router.get('/admin/org-learners/page', protect, listOrgLearnersPage);
 Router.get('/admin/org-learners/options', protect, listOrgLearnerOptions);
 Router.get('/admin/export', protect, requireSuperAdmin, exportUsers);
+// A learner's own sign-in details (account_identity.js): password re-check, code to a new email.
+Router.get('/me/email/pending', protect, pendingEmailChange);
+Router.post('/me/email/request', protect, requestEmailChange);
+Router.post('/me/email/verify', protect, verifyEmailChange);
+Router.put('/me/phone', protect, changePhone);
 Router.post('/register', registerUser);
 Router.post('/login', loginUser);
 Router.get('/session', protect, sessionCheck);

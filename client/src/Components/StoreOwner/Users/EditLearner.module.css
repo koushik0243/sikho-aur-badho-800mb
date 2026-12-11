@@ -155,8 +155,9 @@
 
 
 /* ─── Notification Preferences ──────────────────────────────────── */
+/* 16px top: FormKit zeroes the title's own top margin, which left it glued to the divider */
 .notifSection {
-  padding: 4px 20px 16px;
+  padding: 16px 20px 16px;
   border-top: 1px solid #edf0f3;
 }
 
@@ -271,3 +272,7 @@
   color: #4a6060;
   margin-bottom: 14px;
 }
+
+/* globals.css already draws the down arrow on every <select>; this second, offset copy
+   overlapped it into a blurred double chevron. */
+.selectChevron.selectChevron { display: none; }

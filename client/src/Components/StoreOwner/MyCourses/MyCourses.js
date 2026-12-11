@@ -7,6 +7,7 @@ import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import s from "./MyCourses.module.css";
 import StoreCourseCard from '../CourseTile/StoreCourseCard';
+import { formatSeatExpiry, seatStatus } from '../../../lib/seatExpiry';
 
 const Icon = {
   level:    <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M3 3a1 1 0 000 2v8a2 2 0 002 2h2.586l-1.293 1.293a1 1 0 101.414 1.414L10 15.414l2.293 2.293a1 1 0 001.414-1.414L12.414 15H15a2 2 0 002-2V5a1 1 0 100-2H3zm11.707 4.707a1 1 0 00-1.414-1.414L10 9.586 8.707 8.293a1 1 0 00-1.414 0l-2 2a1 1 0 101.414 1.414L8 10.414l1.293 1.293a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
@@ -34,6 +35,7 @@ export default function MyCoursesPage() {
 
   const [courses, setCourses]               = useState([]);
   const [learnerMap, setLearnerMap]         = useState({});
+  const [seatMap, setSeatMap]               = useState({}); // courseId → seat (available, expired, nextExpiry)
   const [categories, setCategories]         = useState([]);
   const [subCategories, setSubCategories]   = useState([]);
   const [loading, setLoading]               = useState(true);
@@ -61,13 +63,15 @@ export default function MyCoursesPage() {
       }
       if (!effectiveOrgId) { setCourses([]); setLoading(false); return; }
 
-      const [ocRes, courseRes, caRes, catRes, subRes] = await Promise.all([
+      const [ocRes, courseRes, caRes, catRes, subRes, seatRes] = await Promise.all([
         apiServiceHandler('GET', `organization-course/list?orgId=${effectiveOrgId}`),
         apiServiceHandler('GET', 'course/list'),
         // Learners per course, counted by the server (fresh: an assignment may have just been made).
         apiServiceHandler('GET', `course-assignment/learner-counts?orgId=${effectiveOrgId}&t=${Date.now()}`).catch(() => null),
         apiServiceHandler('GET', 'course-category/list').catch(() => null),
         apiServiceHandler('GET', 'course-subcategory/list').catch(() => null),
+        // Learners bought per course and when they expire (the signed-in store owner's organization).
+        apiServiceHandler('GET', `course-seat/list?t=${Date.now()}`).catch(() => null),
       ]);
 
       const orgCourses = Array.isArray(ocRes?.data)    ? ocRes.data    : (Array.isArray(ocRes)    ? ocRes    : []);
@@ -80,6 +84,8 @@ export default function MyCoursesPage() {
 
       // { courseId: learners } — a course nobody is assigned is absent and shows 0.
       setLearnerMap(caRes?.data?.counts ?? {});
+      const seatList = Array.isArray(seatRes?.data) ? seatRes.data : [];
+      setSeatMap(Object.fromEntries(seatList.map(st => [String(st.courseId), st])));
 
       const courseMap = {};
       allCourses.forEach(c => { if (c._id) courseMap[String(c._id)] = c; });
@@ -355,6 +361,8 @@ export default function MyCoursesPage() {
                 ? String(item.courseId._id)
                 : (item.courseId ? String(item.courseId) : null);
               const learnerCount = cId != null ? (learnerMap[cId] ?? 0) : 0;
+              const seatRow = cId != null ? seatMap[cId] : null;
+              const seat = seatStatus(seatRow);
               return (
                 <StoreCourseCard
                   key={item._id}
@@ -365,6 +373,14 @@ export default function MyCoursesPage() {
                         {Icon.learners}
                         <span>{learnerCount} Learner{learnerCount !== 1 ? 's' : ''}</span>
                       </span>
+                      {seat.state === 'expired' && (
+                        <span className={`${s.badge} ${s.badgeInactive}`} title={seat.label}>Learners expired</span>
+                      )}
+                      {seat.state === 'expires' && (
+                        <span className={s.learnerChip} title={`The next of the ${seat.available} available learners expire on ${seat.expiresAt}`}>
+                          Expires {formatSeatExpiry(seatRow.nextExpiry, { dateOnly: true })}
+                        </span>
+                      )}
                       {orgStatus === 'inactive' && (
                         <span className={`${s.badge} ${s.badgeInactive}`}>org inactive</span>
                       )}

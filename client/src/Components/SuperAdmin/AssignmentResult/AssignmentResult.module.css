@@ -21,3 +21,9 @@
 @media (max-width: 700px) {
   .arField { max-width: none; flex-basis: 100%; }
 }
+
+/* Phone: the table scrolls sideways, so the "select a course…" / empty message stays in
+   the visible part of the card instead of being centred across the whole (wider) table. */
+@media (max-width: 700px) {
+  .emptyCell > * { position: sticky; left: 0; width: min(100%, calc(100vw - 26px)); box-sizing: border-box; }
+}

@@ -10,11 +10,11 @@ const PASS_RGB = { Pass: [21, 128, 61], Fail: [185, 28, 28] };
 const chapterText = c => (c ? `${c.chapter} (${c.score}%)` : '-');
 
 /**
- * Downloads the Test Results report (the same data as the page) as an A4 PDF.
+ * Builds the Test Results report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /org-report/test-results
  * @param {{ periodText: string, employee: string, course: string }} opts
  */
-export async function generateTestResultsPDF(report, { periodText, employee, course }) {
+export async function generateTestResultsPDF(report, { periodText, employee, course, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Test Results',
     subtitle: `Taken ${periodText}   |   ${employee}   |   ${course}`,
@@ -77,5 +77,5 @@ export async function generateTestResultsPDF(report, { periodText, employee, cou
   pdf.section('How results are worked out', 24);
   pdf.note(rulesText(report.grades).map(x => `- ${x}`).join('\n'));
 
-  pdf.save(`test-results_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`test-results_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

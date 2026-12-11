@@ -29,7 +29,8 @@ const getOne = async (req, res, next) => {
     if (!mongoose.isValidObjectId(courseId)) {
       return res.status(400).json({ status: 400, message: 'Valid courseId is required.' });
     }
-    await assertLearnerCanAccessCourse(req, courseId);
+    // Certificates earned stay viewable after the access ended.
+    await assertLearnerCanAccessCourse(req, courseId, { allowExpired: true });
     const data = await Service.getCompletion({ userId: req.user._id, courseId });
     res.status(200).json({ status: 200, message: 'Success.', data: data || null });
   } catch (error) {
@@ -78,7 +79,7 @@ const learnerStatus = async (req, res, next) => {
     }
     // A learner asking about themselves must be assigned the course. (Org viewers looking at
     // one of their learners are already limited by canViewLearner.)
-    if (String(userId) === String(req.user._id)) await assertLearnerCanAccessCourse(req, courseId);
+    if (String(userId) === String(req.user._id)) await assertLearnerCanAccessCourse(req, courseId, { allowExpired: true });
     const data = await Service.getLearnerCourseStatus({ userId, courseId });
     res.status(200).json({ status: 200, message: 'Success.', data });
   } catch (error) {

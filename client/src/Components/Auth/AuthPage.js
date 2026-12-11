@@ -19,7 +19,7 @@ import SetNewPasswordForm from './SetNewPasswordForm';
 import WelcomeScreen from './WelcomeScreen';
 import styles from './Auth.module.css';
 import { toast } from 'sonner';
-import { LOGOUT_REASONS } from '../../utils/authSession';
+import { LOGOUT_REASONS, afterLoginPath } from '../../utils/authSession';
 
 export default function AuthPage() {
   const dispatch = useDispatch();
@@ -59,12 +59,14 @@ export default function AuthPage() {
     if (message) toast.info(message, { id: 'logout-reason', duration: 8000 });
   }, [searchParams]);
 
-  // Redirect authenticated users to their dashboard
+  // Signed in: back to the page they were opening (?next=, e.g. a link in an email) when
+  // it belongs to their own portal, otherwise their dashboard.
+  const next = searchParams.get('next');
   useEffect(() => {
     if (isAuthenticated) {
-      router.replace(dashboardRoute);
+      router.replace(afterLoginPath(next, dashboardRoute));
     }
-  }, [isAuthenticated, dashboardRoute, router]);
+  }, [isAuthenticated, dashboardRoute, next, router]);
 
   function renderForm() {
     switch (authView) {

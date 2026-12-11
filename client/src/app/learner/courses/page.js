@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { selectUser, selectAuthReady } from '../../../redux/slices/authSlice';
 import apiServiceHandler, { clearGetCache } from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
+import { accessStatus } from '../../../lib/accessExpiry';
 import CourseCard from '../../../Components/Learner/CourseCard/CourseCard';
 import CourseFilters from '../../../Components/Learner/CourseCard/CourseFilters';
 import { STAGE_LABEL, STAGE_RANK, courseState } from '../../../Components/Learner/CourseCard/courseCardData';
@@ -207,7 +208,8 @@ export default function LearnerCoursesPage() {
       }
 
       setItems(merged
-        .map(({ cid, ...rest }) => ({ ...rest, ...courseState(myProgress.get(cid)) }))
+        // access: validity of the learner's access (an expired course stays listed, not openable)
+        .map(({ cid, ...rest }) => ({ ...rest, ...courseState(myProgress.get(cid)), access: accessStatus(rest.assignment?.expiresAt) }))
         .sort((x, y) => STAGE_RANK[x.stage] - STAGE_RANK[y.stage] || Number(y.progress || 0) - Number(x.progress || 0)));
     } finally {
       setLoading(false);
@@ -302,7 +304,7 @@ export default function LearnerCoursesPage() {
                   {...state}
                   extra={<CourseMeta course={course}/>}
                   deleted={isCourseDeleted(course)}
-                  onOpen={() => handleResume(course)}
+                  onOpen={() => { if (!state.access?.expired) handleResume(course); }}
                 />
               ))}
             </div>

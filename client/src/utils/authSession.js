@@ -20,10 +20,14 @@ const EXPIRY_SKEW_MS = 5 * 1000;
 
 // Pages that need a login. Anything else (login, signup, impersonate hand-off, …) is public.
 const PORTAL_PATH = /^\/(superadmin|storeowner|learner|creator)(\/|$)/;
+// Public pages inside a portal folder (no login needed; see app/storeowner/layout.js).
+const PUBLIC_PORTAL_PATH = /^\/storeowner\/signup\/?$/;
 
 /** True on a page that needs a login (a portal page). */
 export function isPortalPage() {
-  return typeof window !== 'undefined' && PORTAL_PATH.test(window.location.pathname);
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname;
+  return PORTAL_PATH.test(path) && !PUBLIC_PORTAL_PATH.test(path);
 }
 
 /** This tab's stored login token (without "Bearer "), or null. */
@@ -45,6 +49,36 @@ export function tokenExpiresAt(token) {
   } catch {
     return null; // not a readable JWT — the server will judge it
   }
+}
+
+/** The account a token belongs to (its `_id` claim), or null. */
+function tokenAccount(token) {
+  try {
+    const part = String(token || '').split('.')[1];
+    const payload = part ? JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) : null;
+    return payload?._id ? String(payload._id) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fired on window when renewStoredToken replaces this tab's token: detail { from, to }. */
+export const TOKEN_RENEWED_EVENT = 'auth:token-renewed';
+
+/**
+ * Stores a fresh token the server issued for the SAME account (e.g. after a learner
+ * changed their sign-in email), and tells the session guard (hooks/useAuthGuard.js), which
+ * would otherwise read a changed token as "someone else signed in" and end the session.
+ * @returns {boolean} false (nothing stored) when the token is for another account
+ */
+export function renewStoredToken(token) {
+  if (typeof window === 'undefined') return false;
+  const from = getStoredToken();
+  const account = tokenAccount(token);
+  if (!token || !account || account !== tokenAccount(from)) return false;
+  localStorage.setItem('adminToken', token);
+  window.dispatchEvent(new CustomEvent(TOKEN_RENEWED_EVENT, { detail: { from, to: token } }));
+  return true;
 }
 
 /** True once the token's expiry time has passed (false if it has no expiry). */
@@ -109,7 +143,36 @@ export function signOut() {
  */
 export function goToLogin(reason) {
   if (typeof window === 'undefined' || window.location.pathname === '/login') return;
-  window.location.href = reason && LOGOUT_REASONS[reason] ? `/login?reason=${reason}` : '/login';
+  window.location.href = loginPath(reason);
+}
+
+/**
+ * The login page's address. From a portal page it carries ?next= (that page), so after
+ * signing in the user lands where they were going, e.g. a link in an email.
+ * @param {keyof LOGOUT_REASONS} [reason]  shown on the login page
+ */
+export function loginPath(reason) {
+  const params = new URLSearchParams();
+  if (reason && LOGOUT_REASONS[reason]) params.set('reason', reason);
+  if (typeof window !== 'undefined' && isPortalPage()) {
+    params.set('next', `${window.location.pathname}${window.location.search}`);
+  }
+  const query = params.toString();
+  return query ? `/login?${query}` : '/login';
+}
+
+/**
+ * Where to go after signing in: ?next= when it is a page of the signed-in account's own
+ * portal (same site only — never another site or another account type's pages), else
+ * that account's dashboard.
+ * @param {string|null} next         the ?next= value
+ * @param {string} dashboardRoute    e.g. '/learner/dashboard'
+ */
+export function afterLoginPath(next, dashboardRoute) {
+  const portal = /^\/[a-z]+\//.exec(String(dashboardRoute || ''))?.[0]; // '/learner/'
+  const target = String(next || '');
+  const sameSitePath = /^\/(?![\/\\])/.test(target) && !/[\r\n]/.test(target);
+  return portal && sameSitePath && target.startsWith(portal) ? target : dashboardRoute;
 }
 
 /**

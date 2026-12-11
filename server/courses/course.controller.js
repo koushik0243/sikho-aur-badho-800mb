@@ -14,9 +14,13 @@ import CourseAssignment from '../course_assignments/course_assignment.model.js';
 import { assertLearnerCanAccessCourse, learnerCourseIdFilter } from '../_helpers/learnerCourseAccess.js';
 import {
     initialVideoStatus, isLocalUploadPath, queueVideoConversion,
-    isAllowedVideoName, ALLOWED_VIDEO_FORMATS_LABEL, MAX_VIDEO_BYTES, MAX_VIDEO_LABEL,
+    isAllowedVideoName, ALLOWED_VIDEO_FORMATS_LABEL,
 } from '../_helpers/videoConvert.js';
 import { deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
+import {
+    MAX_INTRO_PDFS, MAX_INTRO_PDF_BYTES, MAX_INTRO_PDF_LABEL, isPdfName, assertValidIntroPdfs,
+    introPdfRecord, parseKeepList, mergeIntroPdfs, deleteIntroPdfFiles,
+} from './course_intro_pdfs.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -26,7 +30,7 @@ const Router = express.Router();
 // ── Multer configuration ──────────────────────────────────────────────────────
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        const subfolder = file.fieldname === 'intro_video' ? 'videos' : 'images';
+        const subfolder = { intro_video: 'videos', intro_pdfs: 'documents' }[file.fieldname] || 'images';
         const uploadDir = path.join(__dirname, '..', 'public', 'uploads', 'courses', subfolder);
         import('fs').then(({ default: fs }) => {
             fs.mkdirSync(uploadDir, { recursive: true });
@@ -39,8 +43,8 @@ const storage = multer.diskStorage({
     }
 });
 
-// Intro videos follow the app-wide video rule (videoConvert.js: MP4, WebM, MOV, AVI, MKV;
-// up to 2 GB). Files that don't play in every browser are converted to MP4 after upload.
+// Intro videos use the app-wide formats (videoConvert.js: MP4, WebM, MOV, AVI, MKV) with an
+// 800 MB cap. Files that don't play in every browser are converted to MP4 after upload.
 const badFile = (message) => Object.assign(new Error(message), { statusCode: 400 });
 
 const fileFilter = (req, file, cb) => {
@@ -54,41 +58,93 @@ const fileFilter = (req, file, cb) => {
             return cb(badFile(`Please upload a video in ${ALLOWED_VIDEO_FORMATS_LABEL} format.`));
         }
     }
+    if (file.fieldname === 'intro_pdfs' && !isPdfName(file.originalname)) {
+        return cb(badFile('Only PDF files can be attached to the intro video.'));
+    }
     cb(null, true);
 };
 
-// The intro video may be up to 2 GB, like lesson and assignment videos. The course
-// image keeps its 500 MB cap. multer's limit is one number for every field, so the
-// image cap is checked in rejectOversizedFiles once the files are on disk.
-const MAX_INTRO_VIDEO_BYTES = MAX_VIDEO_BYTES;
+// The intro video is capped at 800 MB = 838,860,800 bytes (the same cap as lesson videos;
+// must match INTRO_VIDEO_LIMIT in client/src/lib/videoUpload.js). The course image keeps
+// its 500 MB cap and each supporting PDF its 50 MB cap. multer's limit is one number for
+// every field (the largest), so the tighter caps are checked in rejectOversizedFiles.
+export const MAX_INTRO_VIDEO_BYTES = 800 * 1024 * 1024;
+export const MAX_INTRO_VIDEO_LABEL = '800 MB';
 const MAX_COURSE_IMAGE_BYTES = 500 * 1024 * 1024;
 
 const upload = multer({ storage, fileFilter, limits: { fileSize: MAX_INTRO_VIDEO_BYTES } });
 const courseUpload = upload.fields([
     { name: 'course_image', maxCount: 1 },
-    { name: 'intro_video', maxCount: 1 }
+    { name: 'intro_video', maxCount: 1 },
+    { name: 'intro_pdfs', maxCount: MAX_INTRO_PDFS },
 ]);
 
-// Deletes this request's uploads (a failed save would otherwise leave up to 2 GB behind).
+// Deletes this request's uploads (a failed save would otherwise leave up to 800 MB behind).
 const removeUploadedFiles = (files) => {
     Object.values(files || {}).flat().forEach(f => fs.unlink(f.path, () => {}));
 };
 
+const sizeLimitError = (fieldname, fileName) => {
+    if (fieldname === 'course_image') return 'Course image exceeds the 500 MB size limit.';
+    if (fieldname === 'intro_pdfs') {
+        return `${fileName ? `"${fileName}"` : 'A PDF'} exceeds the ${MAX_INTRO_PDF_LABEL} size limit for a PDF.`;
+    }
+    return `Intro video exceeds the ${MAX_INTRO_VIDEO_LABEL} size limit.`;
+};
+
 const rejectOversizedFiles = (files) => {
-    const image = files?.course_image?.[0];
-    if (!image || image.size <= MAX_COURSE_IMAGE_BYTES) return;
+    const cap = { course_image: MAX_COURSE_IMAGE_BYTES, intro_pdfs: MAX_INTRO_PDF_BYTES };
+    const tooLarge = Object.values(files || {}).flat()
+        .find(f => f.size > (cap[f.fieldname] ?? MAX_INTRO_VIDEO_BYTES));
+    if (!tooLarge) return;
     removeUploadedFiles(files);
-    const err = new Error('Course image exceeds the 500 MB size limit.');
+    const err = new Error(sizeLimitError(tooLarge.fieldname, tooLarge.originalname));
     err.statusCode = 400;
     throw err;
 };
 
-// multer reports a file over the 2 GB limit as LIMIT_FILE_SIZE; give it a clear message.
+// multer's own errors (file over 800 MB, more files than allowed) get a clear message.
 const uploadError = (err) => {
-    if (err?.code !== 'LIMIT_FILE_SIZE') return err;
-    const friendly = new Error(`Intro video exceeds the ${MAX_VIDEO_LABEL} size limit.`);
-    friendly.statusCode = 400;
-    return friendly;
+    let message = null;
+    if (err?.code === 'LIMIT_FILE_SIZE') message = sizeLimitError(err.field);
+    else if (err?.code === 'LIMIT_UNEXPECTED_FILE' && err.field === 'intro_video') {
+        message = 'Only one intro video can be uploaded.';
+    } else if (err?.code === 'LIMIT_UNEXPECTED_FILE' && err.field === 'intro_pdfs') {
+        message = `A course can have at most ${MAX_INTRO_PDFS} supporting PDFs.`;
+    }
+    if (!message) return err;
+    return Object.assign(new Error(message), { statusCode: 400 });
+};
+
+/**
+ * Checks this request's files before anything is saved: sizes, then that every PDF is a real
+ * PDF. On failure the uploads are deleted and the error is thrown.
+ */
+const checkUploadedFiles = async (files) => {
+    rejectOversizedFiles(files);
+    try {
+        await assertValidIntroPdfs(files?.intro_pdfs || []);
+    } catch (err) {
+        removeUploadedFiles(files);
+        throw err;
+    }
+};
+
+/**
+ * Sets body.intro_pdfs from this request: the course's existing PDFs that the builder still
+ * keeps (intro_pdfs_keep, a JSON list of their URLs; absent = keep them all), then the new
+ * uploads. Leaves body.intro_pdfs unset when nothing about the PDFs changed.
+ * @returns {string[]} URLs of the PDFs this save drops (deleted from disk once saved)
+ */
+const applyIntroPdfs = (body, files, existing = []) => {
+    const keepUrls = parseKeepList(body.intro_pdfs_keep);
+    delete body.intro_pdfs_keep;
+    delete body.intro_pdfs; // only ever set from uploaded files
+    const added = (files?.intro_pdfs || []).map(introPdfRecord);
+    if (!added.length && keepUrls === null) return [];
+    const { next, removed } = mergeIntroPdfs(existing, keepUrls, added);
+    body.intro_pdfs = next;
+    return removed;
 };
 
 // Helper: parse body + attach uploaded file paths
@@ -107,6 +163,7 @@ const parseBodyWithFiles = (req) => {
     // Boolean coercion from FormData strings
     if (body.enable_review !== undefined) body.enable_review = body.enable_review === 'true' || body.enable_review === true;
     if (body.qna_enabled !== undefined) body.qna_enabled = body.qna_enabled === 'true' || body.qna_enabled === true;
+    if (body.autoplay_next !== undefined) body.autoplay_next = body.autoplay_next === 'true' || body.autoplay_next === true;
     if (body.aptitudeEnabled !== undefined) body.aptitudeEnabled = body.aptitudeEnabled === 'true' || body.aptitudeEnabled === true;
     // Number coercion
     if (body.max_students !== undefined) body.max_students = Number(body.max_students) || 0;
@@ -153,9 +210,11 @@ const createCourse = async (req, res, next) => {
     courseUpload(req, res, async (err) => {
         if (err) return next(uploadError(err));
         try {
-            rejectOversizedFiles(req.files);
+            await checkUploadedFiles(req.files);
             const userId = req.user?._id || null;
-            const data = await CourseHelper.createCourse(await parseBodyWithIntroVideo(req), userId);
+            const body = await parseBodyWithIntroVideo(req);
+            applyIntroPdfs(body, req.files);
+            const data = await CourseHelper.createCourse(body, userId);
             if (req.files?.intro_video?.[0]) afterIntroVideoSaved(data);
             res.status(200).json({ status: 200, message: "Successfully added.", data });
         } catch (error) {
@@ -178,8 +237,9 @@ export async function getCourseForViewer(courseId) {
 
 const editCourse = async (req, res, next) => {
     try {
-        // A learner may open only a course assigned to them (404 otherwise).
-        await assertLearnerCanAccessCourse(req, req.params.id);
+        // A learner may open only a course assigned to them (404 otherwise). Its details stay
+        // readable after access ended (certificate page); the lessons don't (learner-bundle).
+        await assertLearnerCanAccessCourse(req, req.params.id, { allowExpired: true });
         const data = await getCourseForViewer(req.params.id);
         res.status(200).json({ status: 200, message: "Successfully fetched.", data });
     } catch (error) {
@@ -191,16 +251,24 @@ const updateCourse = async (req, res, next) => {
     courseUpload(req, res, async (err) => {
         if (err) return next(uploadError(err));
         try {
-            rejectOversizedFiles(req.files);
+            await checkUploadedFiles(req.files);
             const body = await parseBodyWithIntroVideo(req);
+            const current = mongoose.isValidObjectId(req.params.id)
+                ? await Course.findOne({ _id: req.params.id, deletedAt: null }).select('intro_pdfs').lean()
+                : null;
+            const droppedPdfs = applyIntroPdfs(body, req.files, current?.intro_pdfs || []);
             const data = await CourseHelper.updateCourse(req.params.id, body);
             if (!data) removeUploadedFiles(req.files); // no such course: nothing references the upload
             // updateCourse returns the course as it was *before* the update, so use what was saved.
-            else if (req.files?.intro_video?.[0]) {
-                afterIntroVideoSaved({ _id: data._id, ...body });
-                // The intro video it replaced (up to 2 GB) is no longer used: remove it from disk.
-                // deleteVideoFiles keeps a file another course or lesson still points at.
-                if (data.intro_video && data.intro_video !== body.intro_video) void deleteVideoFiles([data.intro_video]);
+            else {
+                if (req.files?.intro_video?.[0]) {
+                    afterIntroVideoSaved({ _id: data._id, ...body });
+                    // The intro video it replaced is no longer used: remove it from disk.
+                    // deleteVideoFiles keeps a file another course or lesson still points at.
+                    if (data.intro_video && data.intro_video !== body.intro_video) void deleteVideoFiles([data.intro_video]);
+                }
+                // PDFs the builder removed (kept on disk while another course still lists them).
+                if (droppedPdfs.length) void deleteIntroPdfFiles(droppedPdfs);
             }
             res.status(200).json({ status: 200, message: "Successfully updated.", data });
         } catch (error) {
@@ -295,7 +363,7 @@ const checkCourseTitle = async (req, res, next) => {
 };
 
 // Only super admins build courses. The guard runs before multer, so a non-admin's
-// upload (intro video up to 2 GB) is never written to disk.
+// upload (intro video up to 800 MB) is never written to disk.
 Router.post('/create', requireSuperAdmin, createCourse);
 Router.get('/list', listCourse);
 Router.get('/list-with-stats', listCoursesWithStats);

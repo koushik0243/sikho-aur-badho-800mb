@@ -306,15 +306,16 @@
   font-weight: 500;
 }
 
+/* In the row's flex flow (it used to be absolute with no positioned parent, so it
+   floated at the page's right edge, outside the card). */
 .chevron {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 15px;
-  height: 15px;
+  flex-shrink: 0;
+  display: flex;
+  width: 16px;
+  height: 16px;
   color: #9aadad;
   pointer-events: none;
+  transition: transform 0.15s;
 }
 
 .chevron svg {
@@ -592,6 +593,10 @@
   .sectionLabel {
     min-width: 0;
   }
+
+  /* Phone: less indent, and the quiz's question list goes under its label so it gets the full width */
+  .topicContent { padding-left: 20px; }
+  .contentRowQuiz { flex-direction: column; gap: 6px; }
 }
 
 /* ── Status colours (all accounts): active / published / success = green, inactive / draft / failed = red ── */

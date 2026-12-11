@@ -1,9 +1,8 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, PeriodFields, ReportTable, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { useReport, PeriodFields, ReportTable, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { money, monthLabel, dateLabel, periodText } from '../../SuperAdmin/Reports/reportFormat';
 import { ORDER_STATUS, PAYMENT_STATUS, STATUS_TONE, methodLabel, RULES_TEXT } from './purchasesData';
 import s from '../../SuperAdmin/Reports/Report.module.css';
@@ -13,22 +12,14 @@ const PAGE_SIZE = 20;
 const Person = ({ r }) => <><span className={s.nameCell}>{r.name}</span>{r.email && <span className={s.subText}>{r.email}</span>}</>;
 
 export default function PurchasesReport() {
-  const [exporting, setExporting] = useState(false);
   const state = useReport('purchases', {}, 'all', 'org-report');
   const { range, customInvalid, report, loading, error } = state;
   const periodDesc = periodText(range.from, range.to);
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generatePurchasesPDF } = await import('../../../lib/generatePurchasesPDF');
-      await generatePurchasesPDF(report, { periodText: periodDesc });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generatePurchasesPDF } = await import('../../../lib/generatePurchasesPDF');
+    return generatePurchasesPDF(report, { periodText: periodDesc, output });
   }
 
   const b = report?.balance, t = report?.totals;
@@ -42,9 +33,7 @@ export default function PurchasesReport() {
           <h1 className={s.title}>Purchases</h1>
           <p className={s.subtitle}>{report?.organization || 'My organization'} · credits and invoices · {periodDesc}</p>
         </div>
-        <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-          <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </button>
+        <PdfActions title="Purchases" build={buildPdf} disabled={!report || loading} />
       </header>
 
       <div className={s.filters} role="group" aria-label="Report filters">

@@ -8,11 +8,11 @@ const STATUS_RGB = new Map(Object.values(VIP_STATUS).map(v => [v.label, v.rgb]))
 const org = o => (o.location ? `${o.name} (${o.location})` : o.name);
 
 /**
- * Downloads the Top Organizations report (the same data as the page) as an A4 PDF.
+ * Builds the Top Organizations report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /report/top-organizations
  * @param {{ periodText: string }} opts
  */
-export async function generateTopOrganizationsPDF(report, { periodText }) {
+export async function generateTopOrganizationsPDF(report, { periodText, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Top Organizations',
     subtitle: `${periodText}   |   by revenue and enrollments`,
@@ -66,5 +66,5 @@ export async function generateTopOrganizationsPDF(report, { periodText }) {
   );
   pdf.note(vipRuleText(report.rules));
 
-  pdf.save(`top-organizations_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`top-organizations_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

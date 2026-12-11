@@ -1,9 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { toast } from 'sonner';
 import SuperAdminShell from '../SuperAdminShell';
-import { DownloadIcon, useReport, PeriodFields, ReportTable, ShareCell } from './ReportParts';
+import { useReport, PeriodFields, ReportTable, ShareCell } from './ReportParts';
+import { PdfActions } from './ReportPdf';
 import { money, dateLabel, periodText } from './reportFormat';
 import { percentText } from './traineeData';
 import { VIP_STATUS, vipRuleText, daysAgo } from './topOrganizationsData';
@@ -31,22 +30,14 @@ const OrgCell = ({ o }) => (
 );
 
 export default function TopOrganizationsReport() {
-  const [exporting, setExporting] = useState(false);
   const state = useReport('top-organizations', {}, 'this-year');
   const { range, customInvalid, report, loading, error } = state;
   const periodDesc = periodText(range.from, range.to);
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateTopOrganizationsPDF } = await import('../../../lib/generateTopOrganizationsPDF');
-      await generateTopOrganizationsPDF(report, { periodText: periodDesc });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateTopOrganizationsPDF } = await import('../../../lib/generateTopOrganizationsPDF');
+    return generateTopOrganizationsPDF(report, { periodText: periodDesc, output });
   }
 
   const t = report?.totals, vip = report?.vip, oth = report?.others;
@@ -60,9 +51,7 @@ export default function TopOrganizationsReport() {
             <h1 className={s.title}>Top Organizations</h1>
             <p className={s.subtitle}>{periodDesc} · ranked by revenue and enrollments</p>
           </div>
-          <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-            <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-          </button>
+          <PdfActions title="Top Organizations" build={buildPdf} disabled={!report || loading} />
         </header>
 
         <div className={s.filters} role="group" aria-label="Report filters">

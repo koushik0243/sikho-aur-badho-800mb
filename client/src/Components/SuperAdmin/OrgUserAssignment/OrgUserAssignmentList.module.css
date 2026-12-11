@@ -912,3 +912,19 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Phone: when the title block would be squeezed next to the buttons, the buttons move to
+   their own line instead of wrapping the title word by word. */
+@media (max-width: 640px) {
+  .pageHeader > div:first-child { flex: 1 1 220px; min-width: 0; }
+}
+
+/* Search inside the filter row: the row already has the padding and the line under it, so
+   the search box drops AdminKit's own padding and line (no stray second line, no extra indent). */
+.filterBar .searchWrap.searchWrap { padding: 0; border-bottom: none; flex: 1 1 240px; min-width: 0; }
+.filterBar .searchWrap.searchWrap > svg { left: 12px; }
+@media (max-width: 640px) {
+  .filterBar.filterBar { flex-wrap: wrap; }
+  .filterBar > select { flex: 1 1 100%; min-width: 0; }
+  .filterBar .searchWrap.searchWrap { flex-basis: 100%; }
+}

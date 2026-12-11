@@ -3,6 +3,8 @@ import CourseAssignment from './course_assignment.model.js';
 import User from '../users/user.model.js';
 import { assertCourseAvailable } from '../_helpers/deletedCourse.js';
 import { takeSeat, undoTakeSeat } from '../course_seats/course_seat.service.js';
+import Course from '../courses/course.model.js';
+import { assignmentExpiresAt } from '../_helpers/accessExpiry.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -48,9 +50,12 @@ const buildQuery = (filters = {}) => {
 };
 
 // Assigning a course to an organization's learner uses one of the learner seats the
-// organization bought for that course (course_seats). With no seat left it is refused.
-// The seat stays used even if the course is later removed from the learner.
-export const createCourseAssignment = async (data) => {
+// organization bought for that course (course_seats), from a purchase that hasn't expired.
+// With no seat left (or only expired ones) it is refused. The seat stays used even if the
+// course is later removed from the learner.
+// Course expiration limits only the store owner: with `ignoreExpiry` (a super admin
+// assigning) the unused learners of expired purchases can still be used.
+export const createCourseAssignment = async (data, { ignoreExpiry = false } = {}) => {
     if (!data.courseId || !ObjectId.isValid(data.courseId)) throw httpError(400, 'A valid course is required.');
     await assertCourseAvailable(data.courseId); // a deleted course can't be assigned
     const orgId = await learnerOrgId(data.userId, data.organizationId);
@@ -58,8 +63,13 @@ export const createCourseAssignment = async (data) => {
     const already = await CourseAssignment.exists({ userId: new ObjectId(String(data.userId)), courseId: new ObjectId(String(data.courseId)) });
     if (already) throw httpError(409, 'This course is already assigned to this learner.');
 
-    if (orgId) await takeSeat(orgId, data.courseId);
+    const seat = orgId ? await takeSeat(orgId, data.courseId, { ignoreExpiry }) : null;
     try {
+        // Access ends with the purchase the seat came from; without a seat or from a lapsed
+        // purchase (super admin), the course's expiration days from now (accessExpiry.js).
+        const now = new Date();
+        const course = await Course.findById(String(data.courseId)).select('expiration_days').lean();
+        const expiresAt = assignmentExpiresAt({ seat, now, expirationDays: course?.expiration_days ?? null });
         return await new CourseAssignment({
             organizationId: orgId,
             userId: data.userId,
@@ -68,10 +78,11 @@ export const createCourseAssignment = async (data) => {
             answers: data.answers || {},
             score: data.score || 0,
             passed: data.passed !== undefined ? data.passed : false,
-            attemptedAt: data.attemptedAt || new Date()
+            attemptedAt: data.attemptedAt || now,
+            expiresAt,
         }).save();
     } catch (error) {
-        if (orgId) await undoTakeSeat(orgId, data.courseId); // nothing was assigned
+        if (seat) await undoTakeSeat(orgId, data.courseId, seat.batchId); // nothing was assigned
         throw error;
     }
 };
@@ -146,7 +157,7 @@ export const listCourseAssignment = async (filters = {}, { slim = false } = {}) 
         // a fraction of the payload for an organization with hundreds of learners.
         if (slim) {
             return await CourseAssignment.find(query)
-                .select('organizationId userId courseId attemptedAt')
+                .select('organizationId userId courseId attemptedAt expiresAt')
                 .populate('userId', '_id name email')
                 .populate('courseId', '_id title status deletedAt')
                 .sort({ attemptedAt: -1 })

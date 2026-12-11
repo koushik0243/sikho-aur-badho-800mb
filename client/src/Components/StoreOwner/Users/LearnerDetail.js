@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import apiServiceHandler from '../../../service/apiService';
 import { API_URL } from '../../../lib/constant';
+import { accessStatus } from '../../../lib/accessExpiry';
 import ViewToolbar from '../../ViewToolbar/ViewToolbar';
 import AssignmentSubmissions from '../../AssignmentSubmissions/AssignmentSubmissions';
 import pageStyles from "./LearnerDetail.module.css";
@@ -49,7 +50,8 @@ export default function LearnerDetailPage() {
       if (!data?._id) { setNotFound(true); }
       else { setLearner(data); }
       const caList = Array.isArray(caRes?.data) ? caRes.data : (Array.isArray(caRes) ? caRes : []);
-      setAssignedCourses(caList);
+      // The learner's access per course (ends with the purchase; lib/accessExpiry.js).
+      setAssignedCourses(caList.map(a => ({ ...a, access: accessStatus(a.expiresAt) })));
     } catch {
       setNotFound(true);
     } finally {
@@ -238,7 +240,12 @@ export default function LearnerDetailPage() {
                                 {a.status || 'active'}
                               </span>
                               {duration && <span className={s.courseDurationBadge}>{duration}</span>}
-                              <span className={s.courseDetailDate}>Assigned {formatDate(a.createdAt) || '—'}</span>
+                              <span className={s.courseDetailDate}>Assigned {formatDate(a.attemptedAt || a.createdAt) || '—'}</span>
+                              {a.access?.label && (
+                                <span className={`${s.courseAccess} ${a.access.state === 'expired' ? s.courseAccessExpired : a.access.state === 'soon' ? s.courseAccessSoon : ''}`}>
+                                  {a.access.state === 'expired' ? `Access expired on ${a.access.date}` : `Access: ${a.access.label}`}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -249,8 +256,8 @@ export default function LearnerDetailPage() {
               )}
             </div>
 
-            {/* Notification Preferences */}
-            <div className={s.card}>
+            {/* Notification Preferences — full row, like Assigned Courses (half-width left an empty gap beside it) */}
+            <div className={`${s.card} ${s.cardFull}`}>
               <div className={s.cardTitle}>Notification Preferences</div>
               <div className={s.cardBody}>
                 <div className={s.notiList}>

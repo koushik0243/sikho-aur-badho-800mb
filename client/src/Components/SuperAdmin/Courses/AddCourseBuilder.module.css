@@ -84,6 +84,9 @@
 
 .modalClose:hover { background: #f3f4f6; color: #374151; }
 
+/* While × is saving the popup */
+.modalClose:disabled { opacity: 0.5; cursor: wait; background: none; }
+
 
 
 .modalBody {
@@ -1257,6 +1260,7 @@
 
 
 .btnSaveQA:hover { opacity: 0.88; }
+.btnSaveQA:disabled { opacity: 0.6; cursor: wait; }
 
 /* ── Close Aptitude Test modal button ── */
 .btnCloseAptitude {
@@ -1574,47 +1578,6 @@
   color: #9ca3af;
   padding: 2px 0;
 }
-
-
-
-/* ── Category tree nodes ─────────────────────────────────────────── */
-.catTreeRow {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-
-
-.catExpandBtn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  width: 16px;
-  height: 16px;
-  font-size: 10px;
-  color: #6b7280;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  line-height: 1;
-}
-
-
-.catExpandBtn:hover { color: #374151; }
-
-
-
-.catExpandBtnHidden {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-
-
-.catChildren { /* no extra indent — paddingLeft on catTreeRow handles it */ }
 
 
 
@@ -2052,7 +2015,7 @@
 
 .optionsGrid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px 16px;
   align-items: start;
 }
@@ -2093,7 +2056,7 @@
   color: #6b7280;
 }
 
-/* Input with a fixed prefix ("Rs.") or suffix ("hr") inside it */
+/* Input with a fixed prefix ("Rs.") inside it */
 .optionAffix {
   position: relative;
   min-width: 0;
@@ -2111,27 +2074,21 @@
   pointer-events: none;
 }
 
-.optionAffixTextEnd { left: auto; right: 12px; }
-
 .optionsCompact .optionAffix .input.optionAffixInputPrefix { padding-left: 38px; }
 
-.optionsCompact .optionAffix .input.optionAffixInputSuffix {
-  padding-right: 34px;
-  appearance: textfield;
-  -moz-appearance: textfield;
+/* Course Expiration: a short number box with "day(s)" after it */
+.optionSuffixRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
-
-.optionAffixInputSuffix::-webkit-inner-spin-button,
-.optionAffixInputSuffix::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-/* Hours + minutes side by side under one "Duration" label */
-.optionDuration {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
+.optionsCompact .input.optionDaysInput { width: 110px; flex: 0 0 auto; }
+.optionSuffixText.optionSuffixText {
+  font-size: 14px !important;
+  font-weight: 500;
+  color: #4b5563;
+  white-space: nowrap;
 }
 
 .optionToggles {
@@ -2178,11 +2135,29 @@
 
 .optionToggleTile .toggle { display: inline-block; }
 
+/* A tile across both columns (the third toggle, so the row doesn't end half empty). */
+.optionToggleWide { grid-column: 1 / -1; }
+
+/* "Autoplay" / "Normal": the mode the toggle is in. */
+.optionToggleState.optionToggleState {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eef2f4;
+  color: #4b5563;
+  font-size: 11px !important;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.optionToggleTile:has(input:checked) .optionToggleState { background: #dff3f1; color: #0b6b6b; }
+
 .optionToggleTile input:focus-visible + .toggleSlider {
   box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.25);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .optionsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -2782,38 +2757,6 @@
 }
 
 
-.durationRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-
-.durationInput {
-  width: 80px;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  padding: 7px 10px;
-  font-size: 13px;
-  color: #374151;
-  outline: none;
-  background: #fff;
-  text-align: center;
-}
-
-
-.durationInput:focus {
-  border-color: #0d9488;
-  box-shadow: 0 0 0 2px rgba(13,148,136,0.12);
-}
-
-
-.durationUnit {
-  font-size: 13px;
-  color: #6b7280;
-}
-
-
 
 /* Certificate card */
 .certTemplateRow {
@@ -2884,9 +2827,6 @@
 .addTextarea:-webkit-autofill,
 .addTextarea:-webkit-autofill:hover,
 .addTextarea:-webkit-autofill:focus,
-.durationInput:-webkit-autofill,
-.durationInput:-webkit-autofill:hover,
-.durationInput:-webkit-autofill:focus,
 .certTemplateSelect:-webkit-autofill,
 .certTemplateSelect:-webkit-autofill:hover,
 .certTemplateSelect:-webkit-autofill:focus {
@@ -3037,6 +2977,10 @@
   align-items: center;
   gap: 8px;
 }
+
+/* Save as Draft / Publish only on the last step. Hidden, not removed, so the step
+   tabs stay in the same place on every step (visibility also blocks click and Tab). */
+.topBarActionsHidden { visibility: hidden; }
 
 
 
@@ -3559,3 +3503,162 @@ select.select.select { padding-top: 0; padding-bottom: 0; }
   cursor: pointer;
 }
 .noChaptersNoticeLink:focus-visible { outline: 2px solid #047279; outline-offset: 2px; border-radius: 2px; }
+
+/* Selected Questions › edit (pencil): Question and Answer boxes, stacked */
+.qaEditBody { display: flex; flex-direction: column; gap: 4px; }
+.qaEditBody .quizQAAnswerLabel { align-self: flex-start; margin-bottom: 0; }
+.qaEditBody .quizQAAnswerLabel ~ .quizQAAnswerLabel { margin-top: 8px; }
+
+/* ── Categories / Tags: selected items under the list box, above "+ Add" ── */
+.catPanelFooter { border-top: 1px solid #eef3f3; }
+.selectedChips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.selectedChip {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0;
+  padding: 3px 3px 3px 10px; border-radius: 999px; border: 1px solid #cfe7e4; background: #eef8f7;
+}
+.selectedChipText.selectedChipText {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: #0b6767; font-weight: 600; line-height: 18px; font-size: 13px !important;
+}
+.selectedChipRemove.selectedChipRemove {
+  flex-shrink: 0; width: 20px; height: 20px; display: grid; place-items: center; padding: 0;
+  border: none; border-radius: 50%; background: transparent; color: #4d8a86; cursor: pointer;
+}
+.selectedChipRemove svg { width: 11px; height: 11px; }
+.selectedChipRemove.selectedChipRemove:hover { background: #d3ecea; color: #0b6767; }
+.selectedChipRemove.selectedChipRemove:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 1px; }
+
+
+/* Step 2: a chapter (before the Final Course Assignment) without its lesson video, after Next */
+.chCard.chCardError { border-color: #fca5a5; border-left-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.08); }
+.chVideoError {
+  display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 14px;
+  background: #fef2f2; border-top: 1px solid #fee2e2; color: #b91c1c;
+}
+.chVideoError svg { flex-shrink: 0; margin-top: 2px; }
+.chVideoErrorText.chVideoErrorText { font-size: 13px !important; font-weight: 600; line-height: 1.45; }
+
+/* Quiz popup: the picked lesson has no (usable) video — Generate looks disabled and only says why */
+.quizLessonHint.quizLessonError { color: #b91c1c; font-weight: 600; }
+.btnGenerate[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
+.btnGenerate[aria-disabled="true"]:hover { opacity: 0.6; }
+
+/* Lesson video length — read from the file when it is picked (lesson popup) and shown on the
+   lesson row in the Curriculum step */
+.modalDuration.modalDuration { font-size: 13px !important; color: #4b5563; }
+.modalDuration.modalDuration strong { font-size: 13px !important; color: #0f766e; font-variant-numeric: tabular-nums; }
+.lessonDuration.lessonDuration {
+  display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 1px 7px;
+  border-radius: 999px; background: #f0fdfa; color: #0f766e;
+  font-size: 11px !important; font-weight: 600; font-variant-numeric: tabular-nums; vertical-align: 1px;
+}
+.lessonDuration.lessonDuration svg { flex-shrink: 0; }
+
+/* ── Intro Video: size limit + supporting PDFs ─────────────────── */
+.introLimitNote.introLimitNote {
+  font-size: 12px !important;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+.introLimitNote.introLimitNote strong { font-size: 12px !important; color: #92400e; font-variant-numeric: tabular-nums; }
+.introPdfs.introPdfs {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.introPdfsHead.introPdfsHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.introPdfsTitle.introPdfsTitle { font-size: 13px !important; font-weight: 600; color: #374151; }
+.introPdfsAdd.introPdfsAdd {
+  font-weight: 600;
+  color: #0b7b7b;
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+.introPdfsAdd.introPdfsAdd:hover { background: #f0fdfa; }
+.introPdfsAdd.introPdfsAdd:focus-within { outline: 2px solid #0b7b7b; outline-offset: 1px; }
+.introPdfsEmpty.introPdfsEmpty { font-size: 12px !important; color: #9ca3af; font-style: italic; }
+.introPdfList.introPdfList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.introPdfItem.introPdfItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #fff;
+}
+.introPdfName.introPdfName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 15px like every admin button / label (globals.css), so saved and new names match. */
+  color: #1f2937;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+}
+button.introPdfName.introPdfName { color: #1d4ed8; cursor: pointer; }
+button.introPdfName.introPdfName:hover { text-decoration: underline; }
+.introPdfSize.introPdfSize { flex-shrink: 0; font-size: 11px !important; color: #6b7280; font-variant-numeric: tabular-nums; }
+.introPdfRemove.introPdfRemove {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: #9ca3af;
+  font-size: 16px !important;
+  line-height: 1;
+  cursor: pointer;
+}
+.introPdfRemove.introPdfRemove:hover { background: #fef2f2; color: #dc2626; }
+
+/* ── Phones: no blank row for the hidden Save/Publish buttons (they only exist on step 3),
+   and the 3 steps share the width instead of step 3 running off the right edge. ── */
+@media (max-width: 768px) {
+  .topBarActionsHidden { display: none; }
+}
+@media (max-width: 480px) {
+  .steps { overflow-x: visible; }
+  .stepSep { display: none; }
+  .steps > span { flex: 1 1 0; min-width: 0; }
+  .step { flex: 1 1 auto; min-width: 0; justify-content: center; gap: 6px; padding: 6px 4px; }
+}
+
+/* "N questions selected": on each quiz row (Curriculum step) and the Aptitude Test card (step 1) */
+.qaCount.qaCount {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f5f3ff;
+  color: #6d28d9;
+  font-size: 11px !important;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.qaCountAptitude.qaCountAptitude { margin-left: 0; background: #f0fdfa; color: #0f766e; }
+.qaCountRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+/* Phones: let the item name wrap so the duration / question-count pills drop to the next line instead of being cut off by the ellipsis. */
+@media (max-width: 560px) {
+  .lessonName { white-space: normal; overflow-wrap: anywhere; }
+  .lessonDuration.lessonDuration { white-space: nowrap; }
+}
+/* "N in pool" goes before "N questions selected": neutral grey, since pool questions aren't in the test yet. */
+.qaCountPool.qaCountPool { background: #f3f4f6; color: #4b5563; }
+.qaCounts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.qaCounts > .qaCount.qaCount { margin-left: 0; }

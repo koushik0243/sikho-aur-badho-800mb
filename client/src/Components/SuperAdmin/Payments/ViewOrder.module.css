@@ -356,3 +356,14 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Order / invoice numbers (Order & Invoice section). */
+.sectionValueMono {
+  font-size: 12.5px;
+  color: #374151;
+  font-family: ui-monospace, monospace;
+  word-break: break-all;
+}
+
+/* Under a purchased course: when its learners expire (PurchasedCoursesBlock showExpiry). */
+.itemExpiry.itemExpiry { display: block; margin-top: 2px; color: #6b7280; font-weight: 500; font-size: 12.5px !important; }

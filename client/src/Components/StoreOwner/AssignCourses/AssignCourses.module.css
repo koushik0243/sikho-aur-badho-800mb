@@ -908,6 +908,12 @@
     flex-basis: 100%;
     max-width: 100%;
   }
+
+  /* Card + body padding stacked to 48px a side; keep the body's 20px only */
+  .formCard.formCard { padding: 4px 0 8px; }
+
+  /* Scroll the assignments table sideways instead of squeezing course names to a word per line */
+  .table.table { min-width: 620px; }
 }
 
 

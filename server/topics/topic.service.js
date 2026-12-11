@@ -4,6 +4,7 @@ import QuizQuestion from '../quiz_questions/quiz_question.model.js';
 import { CLEARED_LESSON_VIDEO, deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
 import { isCourseDeleted, isChapterOfDeletedCourse } from '../_helpers/deletedCourse.js';
 import { unpublishIfIncomplete } from '../_helpers/coursePublishable.js';
+import { refreshCourseDurationQuietly } from '../courses/course_duration.js';
 
 // What a course needs to stay published: a chapter with a lesson and a quiz.
 const COUNTS_FOR_PUBLISHING = new Set(['lesson', 'quiz']);
@@ -25,6 +26,15 @@ const buildQuery = (filters = {}) => {
     }
     return query;
 };
+
+// A lesson video's length is stored as hours / minutes / seconds (strings of whole numbers).
+// Anything else sent in (negative, fractional, text) is stored as '0'.
+const DURATION_FIELDS = ['duration_hr', 'duration_min', 'duration_sec'];
+const MAX_DURATION_PART = 9999;
+function cleanDurationPart(value) {
+    const n = Number(value);
+    return Number.isInteger(n) && n >= 0 && n <= MAX_DURATION_PART ? String(n) : '0';
+}
 
 // "How many videos can upload?" on an assignment: a whole number from 1 to 50.
 const MAX_VIDEOS_LIMIT = 50;
@@ -94,7 +104,7 @@ export const createTopic = async (data) => {
     try {
         if (data.video_type === 'quiz') await assertChapterHasNoQuiz(data.chapterId);
         if (data.video_type === 'lesson') await assertChapterHasNoLesson(data.chapterId);
-        return await new Topic({
+        const created = await new Topic({
             courseId: data.courseId,
             chapterId: data.chapterId,
             title: data.title,
@@ -104,8 +114,9 @@ export const createTopic = async (data) => {
             videoUrl: data.videoUrl || null,
             videoStatus: data.videoStatus || null, // set by the controller, never from the request
             ...Object.fromEntries(COMPRESSED_FIELDS.filter(f => data[f] !== undefined).map(f => [f, data[f]])),
-            duration_hr: data.duration_hr || '0',
-            duration_min: data.duration_min || '0',
+            duration_hr: cleanDurationPart(data.duration_hr),
+            duration_min: cleanDurationPart(data.duration_min),
+            duration_sec: cleanDurationPart(data.duration_sec),
             attachments: data.attachments || [],
             maxVideos: data.video_type === 'assignment' ? (cleanMaxVideos(data.maxVideos) ?? null) : null,
             quizSettings: data.quizSettings || null,
@@ -114,6 +125,9 @@ export const createTopic = async (data) => {
             isPublished: data.isPublished !== undefined ? data.isPublished : true,
             status: data.status || 'active'
         }).save();
+        // A new lesson video adds to its course's stored length.
+        await refreshCourseDurationQuietly(created.courseId);
+        return created;
     } catch (error) {
         throw error;
     }
@@ -131,7 +145,7 @@ export const updateTopic = async (updateId, data) => {
     try {
         const fields = [
             'courseId', 'chapterId', 'title', 'desc', 'video_type',
-            'imageUrl', 'videoUrl', 'duration_hr', 'duration_min', 'attachments',
+            'imageUrl', 'videoUrl', 'duration_hr', 'duration_min', 'duration_sec', 'attachments',
             'quizSettings', 'order', 'isPreview', 'isPublished', 'status', 'maxVideos',
             'videoStatus', ...COMPRESSED_FIELDS // set by the controller, never from the request
         ];
@@ -150,6 +164,9 @@ export const updateTopic = async (updateId, data) => {
         for (const field of fields) {
             if (data[field] !== undefined) updateFields[field] = data[field];
         }
+        for (const field of DURATION_FIELDS) {
+            if (updateFields[field] !== undefined) updateFields[field] = cleanDurationPart(updateFields[field]);
+        }
 
         if (Object.keys(updateFields).length === 0) {
             return await Topic.findOne({ _id: updateId, deletedAt: null }).lean();
@@ -157,6 +174,10 @@ export const updateTopic = async (updateId, data) => {
 
         updateFields.updatedAt = new Date();
 
+        // The course it belonged to, in case this update moves it to another course.
+        const previousCourseId = updateFields.courseId !== undefined
+            ? (await Topic.findOne({ _id: updateId }).select('courseId').lean())?.courseId
+            : null;
         const saved = await Topic.findOneAndUpdate(
             { _id: updateId, deletedAt: null },
             { $set: updateFields },
@@ -168,6 +189,8 @@ export const updateTopic = async (updateId, data) => {
         if (saved && (updateFields.chapterId !== undefined || updateFields.video_type !== undefined || updateFields.courseId !== undefined)) {
             await unpublishIfIncomplete(saved.courseId);
         }
+        // Its course's stored lesson-video length (and the old course's, if it moved).
+        if (saved) await refreshCourseDurationQuietly(saved.courseId, previousCourseId);
         return saved;
     } catch (error) {
         throw error;
@@ -243,6 +266,7 @@ export const deleteTopic = async (delId) => {
             : [];
         // Without a chapter that has a lesson and a quiz the course is a draft again.
         if (COUNTS_FOR_PUBLISHING.has(deleted.video_type)) await unpublishIfIncomplete(deleted.courseId);
+        await refreshCourseDurationQuietly(deleted.courseId);
         return { ...deleted, removedQuizIds };
     } catch (error) {
         throw error;

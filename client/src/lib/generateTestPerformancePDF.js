@@ -7,11 +7,11 @@ const pc = v => percentText(v).replace('—', '-');
 const days = v => daysText(v).replace('—', '-');
 
 /**
- * Downloads the Test Performance report (the same data as the page) as an A4 PDF.
+ * Builds the Test Performance report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
  * @param {object} report response of GET /report/test-performance
  * @param {{ periodText: string, organization: string, course: string, oneCourse: boolean }} opts
  */
-export async function generateTestPerformancePDF(report, { periodText, organization, course, oneCourse }) {
+export async function generateTestPerformancePDF(report, { periodText, organization, course, oneCourse, output } = {}) {
   const pdf = await createReportPdf({
     title: 'Test Performance Report',
     subtitle: `Taken ${periodText}   |   ${organization}   |   ${course}`,
@@ -110,5 +110,5 @@ export async function generateTestPerformancePDF(report, { periodText, organizat
     if (cp.count > cp.list.length) pdf.tableNote(`Showing the latest ${cp.list.length} of ${cp.count} completions.`);
   }
 
-  pdf.save(`test-performance-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`);
+  return pdf.save(`test-performance-report_${report.period?.from || 'all-time'}_to_${report.period?.to || todayYMD()}.pdf`, output);
 }

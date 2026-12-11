@@ -1,23 +1,22 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
-import { DownloadIcon, useReport, PeriodFields, SplitBar, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { LearnerName, useReport, PeriodFields, SplitBar, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { dateLabel, ymdLabel, periodText } from '../../SuperAdmin/Reports/reportFormat';
 import { TRAINEE_STATUS } from '../../SuperAdmin/Reports/traineeData';
 import { SEVERITY, ACTIVITY, ACCOUNT_LABEL, EMPLOYEE_FILTERS, rulesText } from './orgEmployeesData';
-import { PagedTable, useTablePages, fetchFullReport } from './PagedTable';
+import { PagedTable, useTablePages, fetchFullReport, learnerHref } from './PagedTable';
 import s from '../../SuperAdmin/Reports/Report.module.css';
 
 /** Time of day in India time, e.g. "12:22 pm". */
 const timeOf = (v) => new Date(v).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 
 const Person = ({ p }) => (
-  <><span className={s.nameCell}>{p.name}</span>{(p.email || p.empId) && <span className={s.subText}>{[p.empId, p.email].filter(Boolean).join(' · ')}</span>}</>
+  <><LearnerName name={p.name} href={learnerHref(p.learnerId)} />{(p.email || p.empId) && <span className={s.subText}>{[p.empId, p.email].filter(Boolean).join(' · ')}</span>}</>
 );
 
 export default function OrgEmployeesReport() {
-  const [exporting, setExporting] = useState(false);
   const [filter, setFilter] = useState('all');
   const { pageParams, setPage, resetPages } = useTablePages();
   const state = useReport('employees', { employeesFilter: filter, ...pageParams }, 'all', 'org-report');
@@ -32,19 +31,12 @@ export default function OrgEmployeesReport() {
   };
   const periodDesc = periodText(range.from, range.to);
 
-  async function exportPdf() {
-    if (!report) return;
-    setExporting(true);
-    try {
-      const { generateOrgEmployeesPDF } = await import('../../../lib/generateOrgEmployeesPDF');
-      // The page holds one page of each table; the PDF lists every row.
-      const full = await fetchFullReport('employees', { from: range.from, to: range.to });
-      await generateOrgEmployeesPDF(full, { periodText: periodDesc });
-    } catch {
-      toast.warning('Could not create the PDF. Please try again.');
-    } finally {
-      setExporting(false);
-    }
+  // View PDF / Export PDF build the same file (output 'blob' for the preview, 'save' to download).
+  async function buildPdf(output) {
+    const { generateOrgEmployeesPDF } = await import('../../../lib/generateOrgEmployeesPDF');
+    // The page holds one page of each table; the PDF lists every row.
+    const full = await fetchFullReport('employees', { from: range.from, to: range.to });
+    return generateOrgEmployeesPDF(full, { periodText: periodDesc, output });
   }
 
   const t = report?.totals;
@@ -57,9 +49,7 @@ export default function OrgEmployeesReport() {
           <h1 className={s.title}>My Organization Employees</h1>
           <p className={s.subtitle}>{report?.organization || 'My organization'} · courses enrolled {periodDesc}</p>
         </div>
-        <button type="button" className={s.exportBtn} onClick={exportPdf} disabled={!report || exporting || loading}>
-          <DownloadIcon /> {exporting ? 'Preparing PDF…' : 'Export PDF'}
-        </button>
+        <PdfActions title="My Organization Employees" build={buildPdf} disabled={!report || loading} />
       </header>
 
       <div className={s.filters} role="group" aria-label="Report filters">

@@ -188,7 +188,7 @@ export default function PermissionsList() {
           <h1 className={s.pageTitle}>Permissions</h1>
           <p className={s.pageSubtitle}>Manage system permissions</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className={s.headerActions}>
           <button
             className={s.btnAdd}
             style={{ background: '#0b7b7b' }}

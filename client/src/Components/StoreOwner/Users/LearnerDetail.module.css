@@ -598,3 +598,8 @@
   color: #b91c1c !important;
   background-color: #fdecec !important;
 }
+
+/* Learner's access to a course (ends with the purchase): "Access: Valid till …" */
+.courseAccess.courseAccess { font-size: 12px !important; font-weight: 600; color: #0b6767; }
+.courseAccessSoon.courseAccessSoon { color: #b45309; }
+.courseAccessExpired.courseAccessExpired { color: #b91c1c; }
