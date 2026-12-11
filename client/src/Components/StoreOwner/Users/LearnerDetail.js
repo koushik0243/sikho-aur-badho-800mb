@@ -7,6 +7,7 @@ import { API_URL } from '../../../lib/constant';
 import { accessStatus } from '../../../lib/accessExpiry';
 import ViewToolbar from '../../ViewToolbar/ViewToolbar';
 import AssignmentSubmissions from '../../AssignmentSubmissions/AssignmentSubmissions';
+import ExpiredCoursesTable from '../../ExpiredCourses/ExpiredCoursesTable';
 import pageStyles from "./LearnerDetail.module.css";
 import { withDetailKit } from '../PageKit/PageKit';
 
@@ -284,6 +285,9 @@ export default function LearnerDetailPage() {
             </div>
 
           </div>
+
+          {/* Earlier runs of courses whose access ended (kept when bought and assigned again) */}
+          <ExpiredCoursesTable userId={id} flush />
 
           {/* Homework videos this learner submitted (watchable here) */}
           <AssignmentSubmissions userId={id} showLearner={false} showOrganization={false}

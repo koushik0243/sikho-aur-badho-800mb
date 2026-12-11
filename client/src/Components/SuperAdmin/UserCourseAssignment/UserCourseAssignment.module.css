@@ -204,3 +204,26 @@
   .courseGrid { grid-template-columns: minmax(0, 1fr); }
   .courseOption:nth-child(odd) { border-right: none; }
 }
+
+/* A course whose access ended for this learner: assigning it again restarts it. */
+.endedTag.endedTag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3f2;
+  color: #b42318;
+  font-size: 11.5px !important;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.restartNote.restartNote {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid #f79009;
+  border-radius: 6px;
+  background: #fffaeb;
+  color: #7a2e0e;
+  font-size: 13px !important;
+  line-height: 1.5;
+}

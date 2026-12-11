@@ -16,12 +16,14 @@ export default function CourseFilters({ id, title, as: Heading = 'h2', courses, 
         {showControls && courses.length > 0 && (
           <p className={s.coursesSub}>
             {courses.length} course{courses.length === 1 ? '' : 's'} · {count('completed')} completed · {count('in_progress')} in progress
+            {count('expired') > 0 && ` · ${count('expired')} expired`}
           </p>
         )}
       </div>
       {showControls && courses.length > 0 && (
         <div className={s.courseTabs} role="group" aria-label="Show courses">
-          {[{ key: 'all', label: 'All' }, ...STAGES].map(t => (
+          {/* "Expired" only when there is one (or it is the filter in use) */}
+          {[{ key: 'all', label: 'All' }, ...STAGES.filter(t => t.key !== 'expired' || value === 'expired' || count('expired') > 0)].map(t => (
             <button key={t.key} type="button" className={s.courseTab} aria-pressed={value === t.key} onClick={() => onChange(t.key)}>
               {t.label} <span className={s.courseTabCount}>{count(t.key)}</span>
             </button>

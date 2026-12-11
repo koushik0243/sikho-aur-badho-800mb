@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { requester } from '../middleware/accountAccess.js';
 import { assertLearnerCanAccessCourse, liveAssignmentFilter } from '../_helpers/learnerCourseAccess.js';
 import CourseAssignment from '../course_assignments/course_assignment.model.js';
-import { listCourseAssignment, countCourseLearners } from '../course_assignments/course_assignment.service.js';
+import { listCourseAssignment, countCourseLearners, listExpiredCourses } from '../course_assignments/course_assignment.service.js';
 import { listCoursesFor, getCourseForViewer } from '../courses/course.controller.js';
 import { listOrganizationCourse } from '../organization_course/organization_course.service.js';
 import { listActivity } from '../activity_log/activity_log.service.js';
@@ -89,6 +89,7 @@ const unauthorized = res => res.status(401).json({ status: 401, message: 'Please
  *   orgCourses  → GET /organization-course/list?orgId=<own org>  (null without an org, as the page did)
  *   activity    → GET /activity-log/list?userId=<own id>
  *   progress    → GET /my-report/progress       (shares that endpoint's short-lived cache)
+ *   expiredCourses → GET /course-assignment/expired  (earlier runs of courses whose access ended)
  */
 function dashboardPieces(me) {
   const userId = String(me._id);
@@ -98,6 +99,7 @@ function dashboardPieces(me) {
     orgCourses: me.orgId ? orgCoursesShared({ orgId: String(me.orgId) }) : Promise.resolve(null),
     activity: listActivity(userId),
     progress: getMyProgressReport({ userId }),
+    expiredCourses: listExpiredCourses(userId),
   };
 }
 

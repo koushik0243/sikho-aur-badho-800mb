@@ -31,6 +31,26 @@ async function canSeeAssignment(req, rec) {
     return false;
 }
 
+// GET /expired?userId= — a learner's expired courses (earlier runs kept when a course was
+// assigned again or removed after its access ended). A learner always gets their own; a store
+// owner only the runs of their own organization; the super admin any learner's.
+const listExpiredCourses = async (req, res, next) => {
+    try {
+        const me = await requester(req);
+        if (![SUPERADMIN, STORE_OWNER, LEARNER].includes(me?.user_type)) {
+            return res.status(403).json({ status: 403, message: "Your account does not have access to this." });
+        }
+        const userId = me.user_type === LEARNER ? String(me._id) : req.query.userId;
+        const runs = await CourseAssignmentHelper.listExpiredCourses(userId);
+        const data = me.user_type === STORE_OWNER
+            ? runs.filter(r => Boolean(me.orgId) && String(r.organizationId || '') === String(me.orgId))
+            : runs;
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // GET /count?courseId= — how many learners the course is assigned to (the course player's
 // "Students Enrolled"), without sending the learners themselves.
 const countCourseLearners = async (req, res, next) => {
@@ -298,6 +318,7 @@ Router.get('/count', countCourseLearners);
 Router.get('/grouped', listGroupedByLearner);
 Router.get('/stats', assignmentStats);
 Router.get('/check', checkAssigned);
+Router.get('/expired', listExpiredCourses);
 Router.get('/learner-counts', learnerCountsPerCourse);
 Router.get('/list', listCourseAssignment);
 Router.get('/list-pagination', listCourseAssignmentPagination);

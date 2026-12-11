@@ -24,11 +24,16 @@ const Icon = {
  *   deleted?: boolean,                   // course deleted by the super admin: shown as inactive, can't be opened
  *   access?: { state: 'none'|'active'|'soon'|'expired', label: string, date: string } | null,
  *                                        // validity (lib/accessExpiry.js accessStatus); expired = can't be opened
+ *   earlierRun?: boolean,                // an earlier run of a course assigned again (or removed) after it
+ *                                        // expired: its progress as it was then (courseCardData.expiredRunCardState)
  * }} props
  */
-export default function CourseCard({ title, category, desc, stage, started, progress, chapters, chaptersDone, currentChapter, certificate, extra, onOpen, deleted = false, access = null }) {
+export default function CourseCard({ title, category, desc, stage, started, progress, chapters, chaptersDone, currentChapter, certificate, extra, onOpen, deleted = false, access = null, earlierRun = false }) {
   const pct = Math.max(0, Math.min(100, Number(progress || 0)));
-  const expired = !deleted && access?.state === 'expired';
+  const expired = earlierRun || (!deleted && access?.state === 'expired');
+  const expiredNote = earlierRun
+    ? `${accessEndedNote(access)} This shows your progress when it ended.${certificate ? ' You earned its certificate in this run.' : ''}`
+    : `${accessEndedNote(access)}${certificate ? ' Your certificate is still available.' : ''}`;
   return (
     <CourseCardFrame
       className={s[`stage_${stage}`] || ''}
@@ -36,7 +41,7 @@ export default function CourseCard({ title, category, desc, stage, started, prog
       category={category}
       desc={desc}
       chipLeft={deleted || expired
-        ? <span className={`${s.stageChip} ${s.chip_inactive}`}>{deleted ? COURSE_DELETED_LABEL : 'Expired'}</span>
+        ? <span className={`${s.stageChip} ${expired ? s.chip_expired : s.chip_inactive}`}>{expired ? 'Expired Course' : COURSE_DELETED_LABEL}</span>
         : (
           <span className={`${s.stageChip} ${s[`chip_${stage}`]}`}>
             {stage === 'completed' ? Icon.check : stage === 'in_progress' ? Icon.trend : Icon.clock}
@@ -46,7 +51,7 @@ export default function CourseCard({ title, category, desc, stage, started, prog
       chipRight={certificate && <span className={s.certChip} title="Certificate earned">{Icon.cert}<span className={s.certText}>Certificate</span></span>}
       beforeTitle={extra}
       actions={deleted || expired
-        ? <button type="button" className={s.btnResume} disabled aria-disabled="true">{deleted ? COURSE_UNAVAILABLE_ACTION : 'Access ended'}</button>
+        ? <button type="button" className={s.btnResume} disabled aria-disabled="true">{expired ? 'Access ended' : COURSE_UNAVAILABLE_ACTION}</button>
         : <button type="button" className={s.btnResume} onClick={onOpen}>{started ? 'Resume' : 'Start'}</button>}
     >
       <div className={s.courseProgress}>
@@ -57,9 +62,9 @@ export default function CourseCard({ title, category, desc, stage, started, prog
         <div className={s.courseBar} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${title} progress`}>
           <span style={{ width: `${pct}%` }}/>
         </div>
-        {!deleted && stage === 'in_progress' && currentChapter && <p className={s.courseNext}>Up next: {currentChapter}</p>}
-        {deleted && <p className={s.deletedNote} role="note">{COURSE_DELETED_NOTE}</p>}
-        {expired && <p className={s.deletedNote} role="note">{accessEndedNote(access)}{certificate ? ' Your certificate is still available.' : ''}</p>}
+        {!deleted && !expired && stage === 'in_progress' && currentChapter && <p className={s.courseNext}>Up next: {currentChapter}</p>}
+        {deleted && !expired && <p className={s.deletedNote} role="note">{COURSE_DELETED_NOTE}</p>}
+        {expired && <p className={s.deletedNote} role="note">{expiredNote}</p>}
         {!deleted && !expired && access?.label && (
           <p className={`${s.accessLine} ${access.state === 'soon' ? s.accessSoon : ''}`}>{access.label}</p>
         )}

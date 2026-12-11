@@ -7,6 +7,7 @@ import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import { ReportTable, ShareCell, Badge } from './ReportParts';
 import { PdfActions } from './ReportPdf';
+import ExpiredCoursesTable from '../../ExpiredCourses/ExpiredCoursesTable';
 import { dateLabel } from './reportFormat';
 import { TRAINEE_STATUS, percentText } from './traineeData';
 import { CHAPTER_STATUS, QUIZ_RESULT } from '../../StoreOwner/Reports/employeeProgressData';
@@ -124,6 +125,9 @@ export default function TraineeDetailReport() {
                 { label: 'Completed on', className: s.nowrap, render: c => (c.completedAt ? <>{dateLabel(c.completedAt)}{c.certificate && <span className={s.subText}>Certificate</span>}</> : '—') },
                 { label: 'Last activity', className: s.nowrap, render: c => (c.lastActivity ? dateLabel(c.lastActivity) : 'Never') },
               ]} />
+
+            {/* Earlier runs of courses whose access ended (kept when bought and assigned again) */}
+            <ExpiredCoursesTable userId={learnerId} flush />
 
             <ReportTable id="chp-h" title="Chapter-wise progress" rows={report.chapters} rowKey={c => `${c.courseId}-${c.chapterId}`} pageSize={25}
               empty="No chapters in the enrolled courses."

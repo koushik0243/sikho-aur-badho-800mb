@@ -1,0 +1,69 @@
+/* A learner's expired courses (store owner learner page, super admin learner pages). */
+.card {
+  margin-top: 20px;
+  background: #fff;
+  border: 1px solid #e4ecec;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.head { padding: 16px 20px 12px; border-bottom: 1px solid #eef3f3; }
+.title.title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px !important;
+  font-weight: 700;
+  color: #0f1f1f;
+}
+.count.count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3f2;
+  color: #b42318;
+  font-size: 12px !important;
+  font-weight: 700;
+}
+.sub.sub { margin: 4px 0 0; color: #5b6f6f; font-size: 13px !important; line-height: 1.45; }
+
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; min-width: 760px; }
+.table th {
+  padding: 10px 14px;
+  background: #f7fafa;
+  color: #5b6f6f;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-align: left;
+  white-space: nowrap;
+}
+.table td {
+  padding: 12px 14px;
+  border-top: 1px solid #eef3f3;
+  color: #2b3b3b;
+  font-size: 13.5px;
+  vertical-align: middle;
+}
+.nowrap { white-space: nowrap; }
+
+.course { font-weight: 600; color: #0f1f1f; }
+.tag.tag {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3f2;
+  color: #b42318;
+  font-size: 11.5px !important;
+  font-weight: 600;
+}
+
+/* Progress when the access ended: muted, it isn't live progress. */
+.progress { display: flex; align-items: center; gap: 8px; min-width: 120px; }
+.bar { flex: 1; height: 6px; border-radius: 999px; background: #eef2f2; overflow: hidden; }
+.bar span { display: block; height: 100%; border-radius: inherit; background: #98a2b3; }
+
+.flush { margin-top: 0; }

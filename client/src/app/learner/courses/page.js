@@ -5,10 +5,9 @@ import { useRouter } from 'next/navigation';
 import { selectUser, selectAuthReady } from '../../../redux/slices/authSlice';
 import apiServiceHandler, { clearGetCache } from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
-import { accessStatus } from '../../../lib/accessExpiry';
 import CourseCard from '../../../Components/Learner/CourseCard/CourseCard';
 import CourseFilters from '../../../Components/Learner/CourseCard/CourseFilters';
-import { STAGE_LABEL, STAGE_RANK, courseState } from '../../../Components/Learner/CourseCard/courseCardData';
+import { STAGE_LABEL, STAGE_RANK, assignedCardState, expiredRunCardState } from '../../../Components/Learner/CourseCard/courseCardData';
 import s from "./Courses.module.css";
 
 const PAGE_SIZE = 12; // two full rows of six
@@ -133,11 +132,12 @@ export default function LearnerCoursesPage() {
         return String(raw);
       })();
 
-      const [caRes, courseRes, ocRes, myProgRes] = await Promise.all([
+      const [caRes, courseRes, ocRes, myProgRes, expiredRes] = await Promise.all([
         apiServiceHandler('GET', `course-assignment/list?userId=${userId}`).catch(() => null),
         apiServiceHandler('GET', 'course/list').catch(() => null),
         orgId ? apiServiceHandler('GET', `organization-course/list?orgId=${orgId}`).catch(() => null) : Promise.resolve(null),
         apiServiceHandler('GET', `my-report/progress?t=${Date.now()}`).catch(() => null),
+        apiServiceHandler('GET', `course-assignment/expired?t=${Date.now()}`).catch(() => null),
       ]);
       // Real progress per course (as on the dashboard): stage, %, chapters, certificate.
       const myProgress = new Map((myProgRes?.data?.courses || []).map(c => [String(c.courseId), c]));
@@ -207,10 +207,19 @@ export default function LearnerCoursesPage() {
         }));
       }
 
-      setItems(merged
+      const now = new Date();
+      // Earlier runs of courses whose access ended: separate "Expired Course" cards, beside the
+      // course's current assignment when it was bought and assigned again.
+      const earlierRuns = toArray(expiredRes).map(run => {
+        const cid = String(run.courseId?._id ?? run.courseId ?? '');
+        const course = { ...(typeof run.courseId === 'object' ? run.courseId : {}), ...courseMap[cid] };
+        return { id: `expired-${run._id}`, course: { ...course, title: course.title || run.courseTitle }, ...expiredRunCardState(run, now) };
+      });
+      setItems([
         // access: validity of the learner's access (an expired course stays listed, not openable)
-        .map(({ cid, ...rest }) => ({ ...rest, ...courseState(myProgress.get(cid)), access: accessStatus(rest.assignment?.expiresAt) }))
-        .sort((x, y) => STAGE_RANK[x.stage] - STAGE_RANK[y.stage] || Number(y.progress || 0) - Number(x.progress || 0)));
+        ...merged.map(({ cid, ...rest }) => ({ ...rest, ...assignedCardState(myProgress.get(cid), rest.assignment?.expiresAt, now) })),
+        ...earlierRuns,
+      ].sort((x, y) => STAGE_RANK[x.stage] - STAGE_RANK[y.stage] || Number(y.progress || 0) - Number(x.progress || 0)));
     } finally {
       setLoading(false);
     }

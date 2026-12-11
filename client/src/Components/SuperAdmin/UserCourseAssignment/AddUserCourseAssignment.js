@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
 import { seatStatus } from '../../../lib/seatExpiry';
+import { accessStatus } from '../../../lib/accessExpiry';
 import SuperAdminShell from '../SuperAdminShell';
 import fPage from '../OrgCourseAssignment/AddOrgCourseAssignment.module.css';
 import sPage from './UserCourseAssignment.module.css';
@@ -65,7 +66,8 @@ export default function AddUserCourseAssignment() {
   const [orgId, setOrgId] = useState(urlOrgId);
   const [learners, setLearners] = useState([]);
   const [courses, setCourses] = useState([]);          // the organization's courses: [{ id, title }]
-  const [assignedByUser, setAssignedByUser] = useState(new Map()); // userId → Set(courseId)
+  const [assignedByUser, setAssignedByUser] = useState(new Map()); // userId → Set(courseId), access running
+  const [endedByUser, setEndedByUser] = useState(new Map());       // userId → Set(courseId), access ended
   // Learner seats per course: { purchased, used, available, expired, nextExpiry, batches } (server/course_seats).
   const [seats, setSeats] = useState(new Map());
   const [loadingOrg, setLoadingOrg] = useState(!!urlOrgId);
@@ -104,14 +106,24 @@ export default function AddUserCourseAssignment() {
         .filter(oc => !isCourseDeleted(oc.courseId)) // a deleted course can't be assigned
         .map(oc => ({ id: idOf(oc.courseId), title: oc.courseId?.title || '—' }))
         .filter(c => c.id && !seen.has(c.id) && seen.add(c.id));
+      // Access still running → locked as assigned; access ended → can be assigned again (restarts).
+      const now = new Date();
       const assigned = new Map();
+      const ended = new Map();
+      const add = (map, uid, cid) => map.set(uid, new Set([...(map.get(uid) || []), cid]));
       for (const a of listOf(assignRes)) {
         const uid = idOf(a.userId);
-        assigned.set(uid, new Set([...(assigned.get(uid) || []), idOf(a.courseId)]));
+        const cid = idOf(a.courseId);
+        if (accessStatus(a.expiresAt, now).expired) add(ended, uid, cid); else add(assigned, uid, cid);
+      }
+      for (const [uid, set] of ended) { // a duplicate still running wins
+        const active = assigned.get(uid);
+        if (active) ended.set(uid, new Set([...set].filter(cid => !active.has(cid))));
       }
       setLearners(learnerList);
       setCourses(courseList);
       setAssignedByUser(assigned);
+      setEndedByUser(ended);
       setSeats(new Map(listOf(seatRes).map(st => [String(st.courseId), st])));
       setRows([newRow()]);
     }).catch(() => {
@@ -128,6 +140,7 @@ export default function AddUserCourseAssignment() {
     setLearners([]);
     setCourses([]);
     setAssignedByUser(new Map());
+    setEndedByUser(new Map());
     setSeats(new Map());
     setRows([newRow()]);
     setLoadingOrg(!!nextOrgId);
@@ -233,6 +246,8 @@ export default function AddUserCourseAssignment() {
           <div className={s.rowsBlock}>
             {rows.map((row, idx) => {
               const assigned = assignedByUser.get(row.userId) || new Set();
+              const ended = endedByUser.get(row.userId) || new Set();
+              const restarting = courses.filter(c => ended.has(c.id) && row.courseIds.has(c.id)).map(c => c.title);
               return (
               <div key={row.key} className={s.learnerRow}>
                 <div className={s.learnerHead}>
@@ -277,6 +292,7 @@ export default function AddUserCourseAssignment() {
                   <div className={`${s.courseGrid}${errors[row.key] ? ` ${s.inputError}` : ''}`}>
                     {courses.map(c => {
                       const isAssigned = assigned.has(c.id);
+                      const isEnded = ended.has(c.id);
                       const ticked = row.courseIds.has(c.id);
                       const seat = seats.get(c.id) || { purchased: 0, available: 0 };
                       const left = Math.max(0, seatsLeft(c.id));
@@ -291,7 +307,7 @@ export default function AddUserCourseAssignment() {
                             ? 'Already assigned to this learner'
                             : noSeats
                               ? noSeatsTitle(seat)
-                              : availableSeatsTitle(seat, left)}
+                              : `${isEnded ? 'Access ended — assigning it again restarts the course. ' : ''}${availableSeatsTitle(seat, left)}`}
                         >
                           <input
                             type="checkbox"
@@ -300,6 +316,7 @@ export default function AddUserCourseAssignment() {
                             onChange={() => toggleCourse(row.key, c.id)}
                           />
                           <span className={s.courseOptionTitle}>{c.title}</span>
+                          {isEnded && !isAssigned && <span className={s.endedTag}>Access ended</span>}
                           {isAssigned
                             ? <span className={s.assignedTag}>Assigned</span>
                             : <span className={`${s.seatTag}${left <= 0 ? ` ${s.seatTagEmpty}` : ''}`}>{seatText}</span>}
@@ -307,6 +324,12 @@ export default function AddUserCourseAssignment() {
                       );
                     })}
                   </div>
+                )}
+                {restarting.length > 0 && (
+                  <p className={s.restartNote} role="status">
+                    {restarting.join(', ')} will start over from the beginning: the learner’s earlier progress,
+                    quiz results, homework and certificate for {restarting.length === 1 ? 'it' : 'them'} are removed.
+                  </p>
                 )}
                 {errors[row.key] && <p className={f.errorMsg}>{errors[row.key]}</p>}
               </div>

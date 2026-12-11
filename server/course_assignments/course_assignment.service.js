@@ -4,9 +4,12 @@ import User from '../users/user.model.js';
 import { assertCourseAvailable } from '../_helpers/deletedCourse.js';
 import { takeSeat, undoTakeSeat } from '../course_seats/course_seat.service.js';
 import Course from '../courses/course.model.js';
-import { assignmentExpiresAt } from '../_helpers/accessExpiry.js';
+import { assignmentExpiresAt, reassignPlan } from '../_helpers/accessExpiry.js';
+import { captureEndedRun, saveEndedRun, clearLearnerCourseProgress } from './course_restart.js';
+import ExpiredCourse from './expired_course.model.js';
 
 const { ObjectId } = mongoose.Types;
+const ALREADY_ASSIGNED_MESSAGE = 'This course is already assigned to this learner.';
 
 function httpError(statusCode, message) {
     const err = new Error(message);
@@ -55,16 +58,34 @@ const buildQuery = (filters = {}) => {
 // course is later removed from the learner.
 // Course expiration limits only the store owner: with `ignoreExpiry` (a super admin
 // assigning) the unused learners of expired purchases can still be used.
+// A course whose access has ended can be assigned again (after buying it again): the learner
+// starts it over. The earlier run is kept as an expired course (with what it achieved), and
+// its assignment and progress records are removed (course_restart.js).
+// It is a new assignment record, so expiry reminders are sent again for the new end date.
 export const createCourseAssignment = async (data, { ignoreExpiry = false } = {}) => {
     if (!data.courseId || !ObjectId.isValid(data.courseId)) throw httpError(400, 'A valid course is required.');
     await assertCourseAvailable(data.courseId); // a deleted course can't be assigned
     const orgId = await learnerOrgId(data.userId, data.organizationId);
 
-    const already = await CourseAssignment.exists({ userId: new ObjectId(String(data.userId)), courseId: new ObjectId(String(data.courseId)) });
-    if (already) throw httpError(409, 'This course is already assigned to this learner.');
+    const learnerCourse = { userId: new ObjectId(String(data.userId)), courseId: new ObjectId(String(data.courseId)) };
+    const previous = await CourseAssignment.find(learnerCourse).lean();
+    const plan = reassignPlan(previous);
+    if (plan === 'active') throw httpError(409, ALREADY_ASSIGNED_MESSAGE);
 
     const seat = orgId ? await takeSeat(orgId, data.courseId, { ignoreExpiry }) : null;
+    let claimed = false;    // the ended assignment was removed by this call
+    let history = null;     // the expired course record saved for it
     try {
+        if (plan === 'restart') {
+            // Read what the run achieved while its records still exist.
+            const captured = await captureEndedRun({ ...learnerCourse, assignments: previous });
+            // Of two re-assignments made at the same moment, only one removes the old assignment.
+            const removed = await CourseAssignment.deleteMany({ _id: { $in: previous.map(a => a._id) } });
+            if (removed.deletedCount === 0) throw httpError(409, ALREADY_ASSIGNED_MESSAGE);
+            claimed = true;
+            history = await saveEndedRun(captured, 'reassigned');
+            await clearLearnerCourseProgress(learnerCourse);
+        }
         // Access ends with the purchase the seat came from; without a seat or from a lapsed
         // purchase (super admin), the course's expiration days from now (accessExpiry.js).
         const now = new Date();
@@ -83,13 +104,24 @@ export const createCourseAssignment = async (data, { ignoreExpiry = false } = {}
         }).save();
     } catch (error) {
         if (seat) await undoTakeSeat(orgId, data.courseId, seat.batchId); // nothing was assigned
+        // Put the ended assignment back, so the learner still sees the course as ended.
+        if (claimed) {
+            await CourseAssignment.insertMany(previous)
+                .catch(err => console.error('[assign] could not restore an ended assignment:', err.message));
+        }
+        if (history) {
+            await ExpiredCourse.deleteOne({ _id: history._id })
+                .catch(err => console.error('[assign] could not undo an expired course record:', err.message));
+        }
         throw error;
     }
 };
 
 /**
- * Which of `courseIds` the learner is already assigned: { assigned: [courseId] }.
- * With `orgId`, the learner must belong to that organization (else 404).
+ * Which of `courseIds` the learner has: { assigned: [courseId], ended: [courseId] }.
+ * `assigned` — access still running (can't be assigned again); `ended` — access has ended
+ * (assigning it again restarts the course). With `orgId`, the learner must belong to that
+ * organization (else 404).
  */
 export const findAssignedCourses = async ({ userId, courseIds, orgId = null }) => {
     if (!userId || !ObjectId.isValid(String(userId))) throw httpError(400, 'A valid learner is required.');
@@ -97,11 +129,19 @@ export const findAssignedCourses = async ({ userId, courseIds, orgId = null }) =
     if (!ids.length || ids.length !== courseIds.length) throw httpError(400, 'Valid courses are required.');
     const learner = await User.findOne({ _id: new ObjectId(String(userId)), deletedAt: null }).select('orgId').lean();
     if (!learner || (orgId && String(learner.orgId || '') !== String(orgId))) throw httpError(404, 'Learner not found.');
-    const assigned = await CourseAssignment.distinct('courseId', {
+    const rows = await CourseAssignment.find({
         userId: learner._id,
         courseId: { $in: ids.map(id => new ObjectId(String(id))) },
-    });
-    return { assigned: assigned.map(String) };
+    }).select('courseId expiresAt').lean();
+    const byCourse = new Map();
+    for (const r of rows) byCourse.set(String(r.courseId), [...(byCourse.get(String(r.courseId)) || []), r]);
+    const now = new Date();
+    const assigned = [];
+    const ended = [];
+    for (const [courseId, list] of byCourse) {
+        (reassignPlan(list, now) === 'restart' ? ended : assigned).push(courseId);
+    }
+    return { assigned, ended };
 };
 
 export const editCourseAssignment = async (editId) => {
@@ -239,10 +279,33 @@ export const getCourseAssignmentCount = async (filters = {}) => {
     }
 };
 
+// Removing an assignment whose access had ended (the learner's only one of that course) keeps
+// the run as an expired course and removes its progress, so removing and assigning it again
+// starts the course over, the same as assigning it again directly.
 export const deleteCourseAssignment = async (delId) => {
-    try {
-        return await CourseAssignment.findByIdAndDelete(delId).lean();
-    } catch (error) {
-        throw error;
+    const target = ObjectId.isValid(String(delId)) ? await CourseAssignment.findById(delId).lean() : null;
+    if (!target) return null;
+    const learnerCourse = { userId: target.userId, courseId: target.courseId };
+    const others = await CourseAssignment.exists({ ...learnerCourse, _id: { $ne: target._id } });
+    const endsRun = reassignPlan([target]) === 'restart' && !others;
+    const captured = endsRun ? await captureEndedRun({ ...learnerCourse, assignments: [target] }) : null;
+
+    const removed = await CourseAssignment.findByIdAndDelete(target._id).lean();
+    if (removed && captured) {
+        await saveEndedRun(captured, 'removed');
+        await clearLearnerCourseProgress(learnerCourse);
     }
+    return removed;
+};
+
+/**
+ * A learner's expired courses (earlier runs, newest first) with the course's current details.
+ * @param {string} userId
+ */
+export const listExpiredCourses = async (userId) => {
+    if (!userId || !ObjectId.isValid(String(userId))) throw httpError(400, 'A valid learner is required.');
+    return ExpiredCourse.find({ userId: new ObjectId(String(userId)) })
+        .sort({ endedAt: -1 })
+        .populate('courseId', '_id title desc course_image catId duration_hr duration_min status deletedAt')
+        .lean();
 };

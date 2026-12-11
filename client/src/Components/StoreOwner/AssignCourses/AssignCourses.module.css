@@ -944,3 +944,11 @@
 
 /* A course with no learner left (Select Course(s) dropdown). */
 .multiSelectBadgeNone.multiSelectBadgeNone { color: #b42318; background: #fdecec; }
+
+/* A course whose access ended — assigning it again restarts it. */
+.accessEnded {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b42318;
+}

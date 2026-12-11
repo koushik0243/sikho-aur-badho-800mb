@@ -7,9 +7,8 @@ import apiServiceHandler from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
 import { API_URL } from '../../../lib/constant';
 import CourseCard from '../../../Components/Learner/CourseCard/CourseCard';
-import { accessStatus } from '../../../lib/accessExpiry';
 import CourseFilters from '../../../Components/Learner/CourseCard/CourseFilters';
-import { STAGE_LABEL, STAGE_RANK, courseState } from '../../../Components/Learner/CourseCard/courseCardData';
+import { STAGE_LABEL, STAGE_RANK, assignedCardState, expiredRunCardState } from '../../../Components/Learner/CourseCard/courseCardData';
 import s from "./Dashboard.module.css";
 
 // Slim progress bar for a stat tile (0–100).
@@ -66,7 +65,7 @@ function timeAgo(d) {
  */
 function dashboardResponses(bundle) {
   const piece = (key) => (bundle?.[key] != null ? { data: bundle[key] } : null);
-  return [piece('assignments'), piece('courses'), piece('orgCourses'), null, piece('activity'), piece('progress')];
+  return [piece('assignments'), piece('courses'), piece('orgCourses'), null, piece('activity'), piece('progress'), piece('expiredCourses')];
 }
 
 const COURSES_PER_PAGE  = 4; // one row of cards on a desktop screen
@@ -124,7 +123,7 @@ export default function LearnerDashboardPage() {
       // apiServiceHandler's 60s GET cache — the progress report must be live.
       // (Live sessions: there is no live-session API yet, so none are requested.)
       const bundleRes = await apiServiceHandler('GET', `learner-bundle/dashboard?t=${Date.now()}`).catch(() => null);
-      const [caRes, courseRes, ocRes, sessRes, actRes, myProgRes] = dashboardResponses(bundleRes?.data);
+      const [caRes, courseRes, ocRes, sessRes, actRes, myProgRes, expiredRes] = dashboardResponses(bundleRes?.data);
       // Real progress per course (lessons watched + quizzes passed), to show Start vs Resume.
       const myProgress = new Map((myProgRes?.data?.courses || []).map(c => [String(c.courseId), c]));
 
@@ -175,13 +174,13 @@ export default function LearnerDashboardPage() {
       }
 
       // Build assignments array with enriched course data
+      const now = new Date();
       let assignments = Array.from(seen.entries()).map(([cid, a]) => {
         const course = courseMap[cid]
           || (typeof a.courseId === 'object' ? a.courseId : {});
         return {
           _id: a._id, cid, courseId: course, courseName: course?.title, score: a.score, status: a.status,
-          ...courseState(myProgress.get(cid)),
-          access: accessStatus(a.expiresAt), // expired: listed, not openable
+          ...assignedCardState(myProgress.get(cid), a.expiresAt, now), // expired: listed, not openable
         };
       }).filter(a => a.courseId && (a.courseId._id || a.courseId.title));
 
@@ -207,7 +206,15 @@ export default function LearnerDashboardPage() {
         }));
       }
 
-      setCourses([...assignments].sort((x, y) => STAGE_RANK[x.stage] - STAGE_RANK[y.stage] || Number(y.progress || 0) - Number(x.progress || 0)));
+      // Earlier runs of courses whose access ended: separate "Expired Course" cards, beside the
+      // course's current assignment when it was bought and assigned again.
+      const earlierRuns = toArr(expiredRes).map(run => {
+        const cid = String(run.courseId?._id ?? run.courseId ?? '');
+        const course = { ...(typeof run.courseId === 'object' ? run.courseId : {}), ...courseMap[cid] };
+        return { _id: `expired-${run._id}`, cid, courseId: course, courseName: course.title || run.courseTitle, ...expiredRunCardState(run, now) };
+      });
+
+      setCourses([...assignments, ...earlierRuns].sort((x, y) => STAGE_RANK[x.stage] - STAGE_RANK[y.stage] || Number(y.progress || 0) - Number(x.progress || 0)));
       setSessions(liveSessions.slice(0, 3));
       setActivities(activityList);
 
@@ -287,7 +294,7 @@ export default function LearnerDashboardPage() {
                       stage={ca.stage} started={ca.started} progress={ca.progress}
                       chapters={ca.chapters} chaptersDone={ca.chaptersDone} currentChapter={ca.currentChapter} certificate={ca.certificate}
                       deleted={isCourseDeleted(c)}
-                      access={ca.access}
+                      access={ca.access} earlierRun={ca.earlierRun}
                       onOpen={() => cId && !ca.access?.expired && router.push(`/learner/courses/${cId}`)} />
                   );
                 })}

@@ -223,3 +223,11 @@
 /* Learner course validity under the progress bar ("Valid till …" / "Expires in N days") */
 .accessLine.accessLine { margin: 8px 0 0; color: #4a6060; font-weight: 600; font-size: 13px !important; line-height: 1.4; }
 .accessSoon.accessSoon { color: #b45309; }
+
+/* "Expired Course" chip: access ended (an earlier run, or a course not bought again yet) */
+.chip_expired.chip_expired.chip_expired:not(#_) {
+  color: #b42318 !important;
+  background-color: #fef3f2 !important;
+}
+/* An expired course's bar is muted: it shows where the learner stopped, not live progress. */
+.stage_expired .courseBar span { background: #98a2b3; }

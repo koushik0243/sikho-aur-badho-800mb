@@ -1,10 +1,15 @@
 // Shared by the learner dashboard and the My Courses page.
 
+import { accessStatus } from '../../../lib/accessExpiry';
+
 /** Course stages, in display order (in progress first). */
 export const STAGES = [
   { key: 'in_progress', label: 'In progress' },
   { key: 'not_started', label: 'Not started' },
   { key: 'completed',   label: 'Completed' },
+  // Access ended: the course as it was when it ended (an earlier run, or a current assignment
+  // not bought again yet). Can't be opened.
+  { key: 'expired',     label: 'Expired' },
 ];
 export const STAGE_LABEL = Object.fromEntries(STAGES.map(st => [st.key, st.label]));
 export const STAGE_RANK  = Object.fromEntries(STAGES.map((st, i) => [st.key, i]));
@@ -47,4 +52,31 @@ export function courseState(mine) {
     currentChapter: mine?.currentChapter?.title || null,
     certificate: Boolean(mine?.phases?.completion?.certificate),
   };
+}
+
+/**
+ * A course card for an assignment: its progress (courseState) plus its access. A course whose
+ * access ended is in the 'expired' stage — listed as an "Expired Course", not openable.
+ * @param {object|undefined} mine  the course's row from GET /my-report/progress
+ * @param {any} expiresAt          the assignment's access end (null = never)
+ * @param {Date} now               read once when the data loads (not during render)
+ */
+export function assignedCardState(mine, expiresAt, now) {
+  const state = courseState(mine);
+  const access = accessStatus(expiresAt, now);
+  return { ...state, stage: access.expired ? 'expired' : state.stage, access };
+}
+
+/**
+ * A card for an earlier run of a course (GET /course-assignment/expired): what the run had
+ * achieved when its access ended, shown as an "Expired Course".
+ * @param {{ _id: string, expiresAt?: any, endedAt?: any, snapshot?: object, certificateAt?: any }} run
+ * @param {Date} now
+ */
+export function expiredRunCardState(run, now) {
+  const state = courseState(run?.snapshot);
+  const ended = accessStatus(run?.expiresAt || run?.endedAt, now);
+  // A run is only kept once its access ended; a missing end date still shows as ended.
+  const access = ended.expired ? ended : { ...accessStatus(run?.endedAt, now), state: 'expired', expired: true };
+  return { ...state, stage: 'expired', certificate: Boolean(run?.certificateAt), access, earlierRun: true };
 }

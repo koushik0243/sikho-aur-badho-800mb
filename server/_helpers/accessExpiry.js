@@ -44,6 +44,20 @@ export function isAccessExpired(expiresAt, now = new Date()) {
     return Boolean(d) && d <= now;
 }
 
+/**
+ * What assigning a course does, given the learner's current assignments of that course:
+ *  - 'new'     → none yet: a plain assignment.
+ *  - 'restart' → every one has ended: the course was bought again, so the learner starts it
+ *                over (the old assignment and all progress in it are removed).
+ *  - 'active'  → one still gives access: refused as already assigned.
+ * @param {Array<{ expiresAt?: Date|string|null }>} assignments
+ * @returns {'new'|'restart'|'active'}
+ */
+export function reassignPlan(assignments = [], now = new Date()) {
+    if (!assignments.length) return 'new';
+    return assignments.every(a => isAccessExpired(a.expiresAt, now)) ? 'restart' : 'active';
+}
+
 /** "11 Dec 2026"; '' for no / bad date. */
 export function formatAccessDate(value) {
     const d = toDate(value);

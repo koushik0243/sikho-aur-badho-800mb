@@ -5,6 +5,8 @@ import { useRouter, useParams } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
+import { accessStatus } from '../../../lib/accessExpiry';
+import ExpiredCoursesTable from '../../ExpiredCourses/ExpiredCoursesTable';
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from '../OrgCourseAssignment/EditOrgCourseAssignment.module.css';
 import { withAdminKit } from '../AdminKit/AdminKit';
@@ -36,6 +38,7 @@ export default function EditUserCourseAssignment() {
   const [courses, setCourses] = useState([]);          // [{ id, title }]
   const [assignments, setAssignments] = useState([]);  // this learner's course_assignments in this org
   const [checked, setChecked] = useState(new Set());
+  const [ended, setEnded] = useState(new Set());        // assigned courses whose access has ended
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -65,6 +68,8 @@ export default function EditUserCourseAssignment() {
       setCourses([...byId].filter(([id]) => id).map(([id, title]) => ({ id, title })));
       setAssignments(mine);
       setChecked(new Set(mine.map(a => idOf(a.courseId))));
+      const now = new Date();
+      setEnded(new Set(mine.filter(a => accessStatus(a.expiresAt, now).expired).map(a => idOf(a.courseId))));
     }).catch(() => {
       if (!cancelled) setLoadError('Failed to load this learner’s courses. Please try again.');
     }).finally(() => {
@@ -162,9 +167,16 @@ export default function EditUserCourseAssignment() {
                 <label key={c.id} className={s.courseItem}>
                   <input type="checkbox" checked={checked.has(c.id)} onChange={() => toggleCourse(c.id)} disabled={submitting} />
                   <span className={s.courseItemTitle}>{c.title}</span>
+                  {ended.has(c.id) && <span className={s.endedTag}>Access ended</span>}
                 </label>
               ))}
             </div>
+          )}
+          {ended.size > 0 && (
+            <p className={s.emptyHint}>
+              Unticking a course whose access ended moves it to Expired Courses below, with the learner’s progress as it was then.
+              Ticking it again later starts the course over and uses a learner from the organization’s purchase.
+            </p>
           )}
         </div>
 
@@ -177,6 +189,9 @@ export default function EditUserCourseAssignment() {
           </button>
         </div>
       </div>
+
+      {/* Earlier runs of courses whose access ended (kept when bought and assigned again) */}
+      <ExpiredCoursesTable userId={userId} flush />
     </SuperAdminShell>
   );
 }

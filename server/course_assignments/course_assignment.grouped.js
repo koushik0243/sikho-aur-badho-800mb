@@ -34,7 +34,7 @@ export async function listAssignmentsByLearner({ orgId, search, sort, dir, page 
     {
       $group: {
         _id: { o: '$organizationId', u: '$userId' },
-        records: { $push: { recordId: '$_id', courseId: '$courseId', assignedOn: '$attemptedAt' } },
+        records: { $push: { recordId: '$_id', courseId: '$courseId', assignedOn: '$attemptedAt', expiresAt: '$expiresAt' } },
         latest: { $max: '$attemptedAt' },
       },
     },
@@ -54,6 +54,7 @@ export async function listAssignmentsByLearner({ orgId, search, sort, dir, page 
               recordId: '$$r.recordId',
               courseId: '$$r.courseId',
               assignedOn: '$$r.assignedOn',
+              expiresAt: { $ifNull: ['$$r.expiresAt', null] }, // when access ends (null = never)
               title: {
                 $ifNull: [{
                   $first: {

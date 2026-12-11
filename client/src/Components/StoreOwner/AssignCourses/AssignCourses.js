@@ -7,6 +7,7 @@ import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import { isCourseDeleted } from '../../../lib/courseAvailability';
 import { SEATS_EXPIRED_MESSAGE, isSeatExpired, seatStatus } from '../../../lib/seatExpiry';
+import { accessStatus } from '../../../lib/accessExpiry';
 import pageStyles from "./AssignCourses.module.css";
 import { withFormKit } from '../PageKit/PageKit';
 
@@ -73,6 +74,8 @@ export default function AssignCoursesPage() {
   const [saving,          setSaving]          = useState(false);
   const [orgId,           setOrgId]           = useState(null);
   const [confirmItem,     setConfirmItem]     = useState(null); // { recordId, title, learnerName }
+  // Re-assigning courses whose access ended: { courseIds, ended, learnerName } (they restart).
+  const [confirmRestart,  setConfirmRestart]  = useState(null);
   const [notifyMethod,    setNotifyMethod]    = useState('email');
   // Current Assignments: one page of learners (with their courses) from the server.
   const [groups,          setGroups]          = useState([]);
@@ -113,7 +116,13 @@ export default function AssignCoursesPage() {
       if (debouncedAssignmentSearch) params.set('search', debouncedAssignmentSearch);
       const res = await apiServiceHandler('GET', `course-assignment/grouped?${params.toString()}`);
       if (seq !== tableSeq.current) return;
-      setGroups(Array.isArray(res?.data?.groups) ? res.data.groups : []);
+      // Each course's access status (ended → assigning it again restarts it).
+      const now = new Date();
+      const rows = Array.isArray(res?.data?.groups) ? res.data.groups : [];
+      setGroups(rows.map(g => ({
+        ...g,
+        courses: (g.courses || []).map(c => ({ ...c, access: accessStatus(c.expiresAt, now) })),
+      })));
       setGroupTotal(Number(res?.data?.total) || 0);
     } catch {
       if (seq !== tableSeq.current) return;
@@ -245,28 +254,53 @@ export default function AssignCoursesPage() {
       const alreadyAssigned = new Set((check?.data?.assigned || []).map(String));
       const already = chosen.filter(cid => alreadyAssigned.has(cid));
       const toAssign = chosen.filter(cid => !alreadyAssigned.has(cid));
+      // Courses whose access ended: assigning them again restarts them — ask first.
+      const endedSet = new Set((check?.data?.ended || []).map(String));
+      const ended = toAssign.filter(cid => endedSet.has(cid));
 
       if (already.length) {
         toast.warning(`${learnerName} is already assigned ${joinTitles(already.map(courseTitle))}.`);
       }
       if (toAssign.length === 0) return;
-
-      const { done, failed } = await assignEach(toAssign);
-      if (done.length) {
-        toast.success(`${joinTitles(done.map(courseTitle))} assigned to ${learnerName} — email notification sent.`);
+      if (ended.length) {
+        setConfirmRestart({ courseIds: toAssign, ended, learnerName });
+        return;
       }
-      failed.forEach(f => toast.warning(`${courseTitle(f.courseId)}: ${f.message}`));
-
-      if (done.length) {
-        setSelectedUserId('');
-        setSelectedCourseIds(new Set());
-      }
-      await Promise.all([refreshAvailable().catch(() => {}), loadAssignments()]);
+      await assignAndRefresh(toAssign, learnerName);
     } catch (err) {
       toast.warning(err?.message || 'Failed to assign course(s)');
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleConfirmRestart() {
+    const pending = confirmRestart;
+    setConfirmRestart(null);
+    if (!pending) return;
+    setSaving(true);
+    try {
+      await assignAndRefresh(pending.courseIds, pending.learnerName);
+    } catch (err) {
+      toast.warning(err?.message || 'Failed to assign course(s)');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /** Assigns the courses, reports the outcome and reloads the seats and the assignments table. */
+  async function assignAndRefresh(toAssign, learnerName) {
+    const { done, failed } = await assignEach(toAssign);
+    if (done.length) {
+      toast.success(`${joinTitles(done.map(courseTitle))} assigned to ${learnerName} — email notification sent.`);
+    }
+    failed.forEach(f => toast.warning(`${courseTitle(f.courseId)}: ${f.message}`));
+
+    if (done.length) {
+      setSelectedUserId('');
+      setSelectedCourseIds(new Set());
+    }
+    await Promise.all([refreshAvailable().catch(() => {}), loadAssignments()]);
   }
 
   async function handleRemove(item) {
@@ -525,10 +559,17 @@ export default function AssignCoursesPage() {
                       </td>
                     </>
                   )}
-                  <td className={s.td}>{a.title || '—'}</td>
+                  <td className={s.td}>
+                    {a.title || '—'}
+                    {a.access?.state === 'expired' && (
+                      <div className={s.accessEnded} title="Assign the course again to let the learner start it over">
+                        Access ended {a.access.date}
+                      </div>
+                    )}
+                  </td>
                   <td className={s.td}>{formatDate(a.assignedOn)}</td>
                   <td className={s.tdAction}>
-                    <button data-action="delete" className={s.trashBtn} title="Remove assignment" onClick={() => setConfirmItem({ recordId: String(a.recordId), title: a.title, learnerName })}>
+                    <button data-action="delete" className={s.trashBtn} title="Remove assignment" onClick={() => setConfirmItem({ recordId: String(a.recordId), title: a.title, learnerName, ended: Boolean(a.access?.expired) })}>
                       {Icon.trash}
                     </button>
                   </td>
@@ -590,6 +631,26 @@ export default function AssignCoursesPage() {
         </div>
       )}
 
+      {/* ── Re-assign an ended course: it starts over ── */}
+      {confirmRestart && (
+        <div className={s.modalOverlay} onClick={() => setConfirmRestart(null)}>
+          <div className={s.modalBox} role="dialog" aria-modal="true" aria-labelledby="restart-title" onClick={e => e.stopPropagation()}>
+            <div id="restart-title" className={s.modalTitle}>Start the course again?</div>
+            <p className={s.modalBody}>
+              <strong>{confirmRestart.learnerName}</strong>’s access to{' '}
+              <strong>{joinTitles(confirmRestart.ended.map(courseTitle))}</strong> has ended.{' '}
+              {confirmRestart.ended.length === 1
+                ? 'Assigning it again starts the course from the beginning: the earlier progress, quiz results, homework and certificate for it are removed. It uses 1 of the learners you bought for the course.'
+                : 'Assigning them again starts each course from the beginning: the earlier progress, quiz results, homework and certificates for them are removed. Each uses 1 of the learners you bought for it.'}
+            </p>
+            <div className={s.modalActions}>
+              <button className={s.modalBtnCancel} onClick={() => setConfirmRestart(null)}>Cancel</button>
+              <button className={s.modalBtnDelete} onClick={handleConfirmRestart}>Assign again</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Confirm delete dialog ── */}
       {confirmItem && (
         <div className={s.modalOverlay} onClick={() => setConfirmItem(null)}>
@@ -598,6 +659,7 @@ export default function AssignCoursesPage() {
             <p className={s.modalBody}>
               Remove <strong>{confirmItem.title || 'this course'}</strong> from{' '}
               <strong>{confirmItem.learnerName || 'this learner'}</strong>?
+              {confirmItem.ended && <><br/>Access to this course has ended, so the learner’s progress in it is removed too.</>}
               <br/>This action cannot be undone.
             </p>
             <div className={s.modalActions}>
