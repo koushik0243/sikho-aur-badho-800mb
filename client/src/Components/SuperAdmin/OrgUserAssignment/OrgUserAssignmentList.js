@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
@@ -203,6 +204,10 @@ export default function OrgUserAssignmentList() {
   const sortArrow = key => <SortArrow active={sortKey === key} dir={sortDir} />;
   const sortableTh = { cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' };
 
+  // This list's URL with its filters, so "Edit" → Back / Save comes back to the same view.
+  const listQuery = searchParams.toString();
+  const listHref = `/superadmin/organization-user-assignment${listQuery ? `?${listQuery}` : ''}`;
+
   function renderGroup(g, idx) {
     const orgKey    = orgKeyOf(g, idx);
     const orgTicked = bulk.isSelected(orgKey);
@@ -229,7 +234,17 @@ export default function OrgUserAssignmentList() {
             </td>
           </>
         )}
-        <td>{displayName(u)}</td>
+        <td>
+          <span className={s.userCell}>
+            <span>{displayName(u)}</span>
+            {/* Edit the learner's details (same form as Users → Edit); Back returns to this list as it is */}
+            <Link className={s.userEditLink}
+              href={`/superadmin/organization-user-assignment/learner/${u._id}/edit?back=${encodeURIComponent(listHref)}`}
+              title="Edit learner details" aria-label={`Edit ${displayName(u)}`}>
+              <EditIcon /> Edit
+            </Link>
+          </span>
+        </td>
         <td>{u.email || '—'}</td>
         <td>
           {u.status === 'active'

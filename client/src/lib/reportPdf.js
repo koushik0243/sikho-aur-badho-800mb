@@ -31,6 +31,9 @@ const isLatin = (t) => !/[^\x00-\xFF]/.test(t);
 export async function createReportPdf({ title, subtitle, rightLines = [] }) {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  // The report's name in the PDF viewer (View PDF) instead of the preview's random file id.
+  doc.setProperties({ title: String(title || 'Report') });
+  doc.viewerPreferences({ DisplayDocTitle: true });
   let y = 0;
 
   // ── Text layer ────────────────────────────────────────

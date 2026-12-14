@@ -11,6 +11,7 @@ import useAuthGuard from '../../hooks/useAuthGuard';
 import { signOut, loginPath } from '../../utils/authSession';
 import NotificationBell from '../NotificationBell/NotificationBell';
 import useStoreProfileGate from '../../hooks/useStoreProfileGate';
+import useStoreName from './useStoreName';
 import { useStoreCart } from '../../lib/storeCart';
 import { CART_PATH } from './Cart/cartFormat';
 import s from "./StoreOwnerShell.module.css";
@@ -42,8 +43,10 @@ const SECTIONS = [
       // Also opened from the top-bar Cart button; listed here so the sidebar shows this section on the Cart page.
       { id: 'cart', label: 'Cart', path: CART_PATH, icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 1a1 1 0 000 2h1.22l.305 1.222a.997.997 0 00.01.042l1.358 5.43-.893.892C3.74 11.846 4.632 14 6.414 14H15a1 1 0 000-2H6.414l1-1H14a1 1 0 00.894-.553l3-6A1 1 0 0017 3H6.28l-.31-1.243A1 1 0 005 1H3zm12 16a1 1 0 100-2 1 1 0 000 2zM7 17a1 1 0 100-2 1 1 0 000 2z" /></svg> },
       { id: 'my-courses', label: 'My Courses', path: '/storeowner/my-courses', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 4.804A7.968 7.968 0 005.5 4c-1.255 0-2.443.29-3.5.804v10A7.969 7.969 0 015.5 14c1.669 0 3.218.51 4.5 1.385A7.962 7.962 0 0114.5 14c1.255 0 2.443.29 3.5.804v-10A7.968 7.968 0 0014.5 4 7.962 7.962 0 009 5.189V4.804z" /></svg> },
-      { id: 'quiz-result', label: 'Quiz Result', path: '/storeowner/quiz-result', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg> },
-      { id: 'assignment-result', label: 'Assignment Result', path: '/storeowner/assignment-result', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V6zM14.553 7.106A1 1 0 0014 8v4a1 1 0 00.553.894l2 1A1 1 0 0018 13V7a1 1 0 00-1.447-.894l-2 1z" /></svg> },
+      { id: 'content-separator-1', separator: true },
+      { id: 'aptitude-result', label: 'Aptitude Results', path: '/storeowner/aptitude-result', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 11-4 0zM12 14c.015-.34.208-.646.477-.859a4 4 0 10-4.954 0c.27.213.462.519.476.859h4.002z" /></svg> },
+      { id: 'quiz-result', label: 'Quiz Results', path: '/storeowner/quiz-result', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg> },
+      { id: 'assignment-result', label: 'Assignment Results', path: '/storeowner/assignment-result', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V6zM14.553 7.106A1 1 0 0014 8v4a1 1 0 00.553.894l2 1A1 1 0 0018 13V7a1 1 0 00-1.447-.894l-2 1z" /></svg> },
       { id: 'course-certificate', label: 'Course Certificate', path: '/storeowner/course-certificate', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M6 2a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V6.414A2 2 0 0015.414 5L13 2.586A2 2 0 0011.586 2H6zm4 12a2 2 0 100-4 2 2 0 000 4zm-1 1.5v3.5l1-1 1 1v-3.5a3.5 3.5 0 01-2 0z" clipRule="evenodd" /></svg> },
     ],
   },
@@ -61,6 +64,7 @@ const SECTIONS = [
     // Report pages aren't built yet — these items have no path (no navigation).
     items: [
       { id: 'report-employees', label: 'My Organization Employees', path: '/storeowner/reports/my-organization-employees', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z" /></svg> },
+      { id: 'report-learners', label: 'Learners', path: '/storeowner/reports/learners', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" /></svg> },
       { id: 'report-employee-progress', label: 'Employee Progress', path: '/storeowner/reports/employee-progress', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M12 7a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0V8.414l-4.293 4.293a1 1 0 01-1.414 0L8 10.414l-4.293 4.293a1 1 0 01-1.414-1.414l5-5a1 1 0 011.414 0L11 10.586 14.586 7H12z" clipRule="evenodd" /></svg> },
       { id: 'report-test-results', label: 'Test Results', path: '/storeowner/reports/test-results', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg> },
       { id: 'report-purchases', label: 'Purchases', path: '/storeowner/reports/purchases', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 1a1 1 0 000 2h1.22l.305 1.222a.997.997 0 00.01.042l1.358 5.43-.893.892C3.74 11.846 4.632 14 6.414 14H15a1 1 0 000-2H6.414l1-1H14a1 1 0 00.894-.553l3-6A1 1 0 0017 3H6.28l-.31-1.243A1 1 0 005 1H3zm12 16a1 1 0 100-2 1 1 0 000 2zM7 17a1 1 0 100-2 1 1 0 000 2z" /></svg> },
@@ -120,6 +124,7 @@ export default function StoreOwnerShell({ children }) {
   useAuthGuard(); // every action / page change checks the login token
   useStoreProfileGate();
   const cart = useStoreCart(user?._id);
+  const storeName = useStoreName(user);
 
   // Actual gate: once rehydration has run and there's still no valid session (never
   // logged in, or rehydrateAuth rejected a stale/expired token), stop rendering this
@@ -251,7 +256,9 @@ export default function StoreOwnerShell({ children }) {
             <span className={s.navPanelTitle}>{openSection.label}</span>
           </div>
           <div className={s.navList}>
-            {openSection.items.map(item => (
+            {openSection.items.map(item => item.separator ? (
+              <div key={item.id} className={s.navSeparator} role="separator" />
+            ) : (
               <button key={item.id}
                       className={`${s.navItem} ${activeItemId === item.id ? s.navItemActive : ''}`}
                       // Items without a path (Report) are placeholders: no navigation.
@@ -293,7 +300,8 @@ export default function StoreOwnerShell({ children }) {
             <img src="/logo.png" alt="sikhoaurbadho" className={s.logoImg} />
           </div>
           <div className={s.breadcrumb}>
-            Store Owner / <strong>{pageLabel}</strong>
+            {/* The store's name (else the signed-in user's; "Store Owner" until known, to match the server render) */}
+            <span className={s.crumbUser} title={(mounted && storeName) || userName}>{(mounted && storeName) || userName}</span> / <strong>{pageLabel}</strong>
           </div>
         </div>
         <div className={s.topbarActions}>
@@ -333,8 +341,9 @@ export default function StoreOwnerShell({ children }) {
                 <div className={s.userMenuHeader}>
                   <div className={s.userMenuAvatar}>{initials}</div>
                   <div className={s.userMenuInfo}>
-                    <div className={s.userMenuName}>{userName}</div>
-                    {user?.email && <div className={s.userMenuEmail}>{user.email}</div>}
+                    {/* Store name first (else the account name), then the signed-in owner's email */}
+                    <div className={s.userMenuName} title={storeName || userName}>{storeName || userName}</div>
+                    {user?.email && <div className={s.userMenuEmail} title={user.email}>{user.email}</div>}
                   </div>
                 </div>
                 <div className={s.userMenuDivider} />

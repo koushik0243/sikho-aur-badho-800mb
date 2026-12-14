@@ -13,6 +13,7 @@ import PasswordInput from '../../PasswordInput/PasswordInput';
 import pageStyles from "./AddLearner.module.css";
 import { withFormKit } from '../PageKit/PageKit';
 import { orDash } from '../../../lib/displayValue';
+import { whatsappProblem, phoneInput } from '../../../lib/phone';
 
 // Page styles + the shared store owner form look.
 const s = withFormKit(pageStyles);
@@ -92,6 +93,8 @@ export default function AddLearnerPage() {
   const [available, setAvailable] = useState(null);
   const [saving, setSaving] = useState(false);
   const [checkingDup, setCheckingDup] = useState(false);
+  // Shown under the WhatsApp No field when its format is wrong (cleared when it is edited).
+  const [whatsappError, setWhatsappError] = useState('');
   const [notifyPrefs, setNotifyPrefs] = useState({ email: true, alert: true, digest: false });
 
   const [orgEmpCount, setOrgEmpCount]     = useState(null);
@@ -180,6 +183,8 @@ export default function AddLearnerPage() {
     if (checkingDup) return;
     if (!form.firstName.trim()) { toast.warning('Name is required.'); return; }
     if (!form.email.trim())     { toast.warning('Email is required.'); return; }
+    const whatsappIssue = whatsappProblem(form.whatsapp_no, { required: true });
+    if (whatsappIssue) { setWhatsappError(whatsappIssue); toast.warning(whatsappIssue); return; }
     if (!form.tempPassword.trim()) { toast.warning('Temporary password is required.'); return; }
     if (form.tempPassword.length < 6) { toast.warning('Temporary password must be at least 6 characters.'); return; }
     if (!form.confirmTempPassword) { toast.warning('Please confirm the temporary password.'); return; }
@@ -243,7 +248,7 @@ export default function AddLearnerPage() {
         name: `${form.firstName} ${form.lastName}`.trim() || form.firstName,
         email: form.email,
         password: form.tempPassword,
-        whatsapp_no: form.whatsapp_no,
+        whatsapp_no: form.whatsapp_no.trim(),
         emp_id: form.employeeId,
         department: form.department,
         designation: form.designation,
@@ -382,8 +387,11 @@ export default function AddLearnerPage() {
                 </div>
                 <div className={s.fieldGroup}>
                   <label className={s.label}>WhatsApp No <span className={s.req}>*</span></label>
-                  <input className={s.input} placeholder="e.g. +91 98765 43210" value={form.whatsapp_no} onChange={set('whatsapp_no')} />
-                  <div className={s.fieldHint}>Used for course reminders and alerts</div>
+                  <input className={s.input} type="tel" inputMode="tel" placeholder="e.g. +91 9876543210" value={form.whatsapp_no}
+                    onChange={e => { setWhatsappError(''); setForm(prev => ({ ...prev, whatsapp_no: phoneInput(e.target.value) })); }} />
+                  {whatsappError
+                    ? <div className={s.fieldHint} style={{ color: '#b91c1c' }} role="alert">{whatsappError}</div>
+                    : <div className={s.fieldHint}>Used for course reminders and alerts</div>}
                 </div>
                 <div className={s.fieldGroup}>
                   <label className={s.label}>Employee ID</label>

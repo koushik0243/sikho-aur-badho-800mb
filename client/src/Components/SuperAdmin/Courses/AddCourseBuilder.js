@@ -964,6 +964,9 @@ export default function AddCourseBuilder({ editId } = {}) {
         setFinalAsg(prev => (prev?.settings?.selectedQuestionIds
           ? { ...prev, settings: { ...prev.settings, selectedQuestionIds: keepIds(prev.settings.selectedQuestionIds) } }
           : prev));
+        // Final Course Assignment questions are the chapter quizzes' own questions.
+        setFinalPool(keep);
+        setFinalSelected(keep);
       }
       setQaCheckedMany(ids, false);
       toast.error(`${ids.length} question${ids.length === 1 ? '' : 's'} deleted.`);
@@ -1116,6 +1119,16 @@ export default function AddCourseBuilder({ editId } = {}) {
         if (!created?._id) throw new Error('Failed to add question.');
         setAptitudeQAPool(prev => sortByDifficulty([...prev, created]));
         setAptitudeQAHasGenerated(true);
+      } else if (kind === 'final') {
+        // Created QA of the Final Course Assignment belongs to its own quiz (not to a chapter quiz).
+        if (!finalAsg?.topicServerId) { toast.warning('Please save the Final Course Assignment first.'); return; }
+        const res = await apiServiceHandler('POST', 'quiz-questions/create', {
+          courseId, chapterId: finalAsg.chapterServerId, quizId: finalAsg.topicServerId,
+          question, answer, difficulty: manualQA.difficulty,
+        });
+        created = res?.data;
+        if (!created?._id) throw new Error('Failed to add question.');
+        setFinalPool(prev => sortByDifficulty([...prev, created]));
       } else {
         const chIdx = quizModal.chIdx;
         const chServerId = chapters[chIdx]?.serverId;
@@ -1157,7 +1170,7 @@ export default function AddCourseBuilder({ editId } = {}) {
     const answer = editingAnswerText.trim();
     if (!question) { toast.warning('Question cannot be empty.'); return; }
     if (!answer) { toast.warning('Answer cannot be empty.'); return; }
-    const list = kind === 'aptitude' ? aptitudeQASelected : quizQASelected;
+    const list = kind === 'aptitude' ? aptitudeQASelected : kind === 'final' ? finalSelected : quizQASelected;
     const current = list.find(q => String(q._id) === id);
     if (current && (current.question || '').trim() === question && (current.answer || '').trim() === answer) {
       setEditingAnswerId(null); // nothing changed
@@ -1169,6 +1182,7 @@ export default function AddCourseBuilder({ editId } = {}) {
       await apiServiceHandler('PUT', `${endpoint}/update/${id}`, { question, answer });
       const patch = qs => qs.map(q => (String(q._id) === id ? { ...q, question, answer } : q));
       if (kind === 'aptitude') setAptitudeQASelected(patch);
+      else if (kind === 'final') setFinalSelected(patch);
       else setQuizQASelected(patch);
       setEditingAnswerId(null);
       toast.success('Question updated.');
@@ -1220,6 +1234,43 @@ export default function AddCourseBuilder({ editId } = {}) {
           <button type="button" className={s.manualQASave}
             disabled={savingAnswer} onClick={() => saveEditedQA(kind)}>
             {savingAnswer ? 'Updating…' : 'Update Question'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // "+ Add Question" form at the top of a Generated QA list (Quiz, Aptitude Test and Final Course Assignment).
+  function ManualQAForm(kind) {
+    return (
+      <div className={s.manualQAForm}>
+        <label className={s.manualQALabel}>Question</label>
+        <textarea className={s.manualQAInput} rows={2}
+          ref={manualQuestionRef}
+          placeholder="Type your question"
+          value={manualQA.question}
+          onChange={e => setManualQA(p => ({ ...p, question: e.target.value }))} />
+        <label className={s.manualQALabel}>Answer</label>
+        <textarea className={s.manualQAInput} rows={3}
+          placeholder="Type the expected answer"
+          value={manualQA.answer}
+          onChange={e => setManualQA(p => ({ ...p, answer: e.target.value }))} />
+        <label className={s.manualQALabel}>Difficulty</label>
+        <select className={s.manualQAInput}
+          value={manualQA.difficulty}
+          onChange={e => setManualQA(p => ({ ...p, difficulty: e.target.value }))}>
+          {Object.entries(DIFF_LABEL).map(([val, label]) => (
+            <option key={val} value={val}>{label}</option>
+          ))}
+        </select>
+        <div className={s.manualQAActions}>
+          <button type="button" className={s.manualQACancel}
+            onClick={() => { setManualQAOpen(false); setManualQA(EMPTY_MANUAL_QA); }}>
+            Cancel
+          </button>
+          <button type="button" className={s.manualQASave}
+            disabled={savingManualQA} onClick={() => saveManualQA(kind)}>
+            {savingManualQA ? 'Adding…' : 'Add Question'}
           </button>
         </div>
       </div>
@@ -1395,7 +1446,8 @@ export default function AddCourseBuilder({ editId } = {}) {
     }
   }
 
-  // Pool = every question of the chapter quizzes; Selected = the saved Final selection.
+  // Pool = every question of the chapter quizzes plus the Final Course Assignment's own
+  // Created QA; Selected = the saved Final selection.
   async function openFinalModal() {
     if (!finalAsg) return;
     resetQAPanelState();
@@ -1407,8 +1459,9 @@ export default function AddCourseBuilder({ editId } = {}) {
     setFinalModalOpen(true);
     setFinalLoading(true);
     try {
-      const lists = await Promise.all(chapterQuizzes().map(q =>
-        apiServiceHandler('GET', `quiz-questions/list?quizId=${q.serverId}`)
+      const quizIds = [...chapterQuizzes().map(q => q.serverId), finalAsg.topicServerId].filter(Boolean);
+      const lists = await Promise.all(quizIds.map(id =>
+        apiServiceHandler('GET', `quiz-questions/list?quizId=${id}&t=${Date.now()}`)
           .then(res => (Array.isArray(res?.data) ? res.data : []))
           .catch(() => []),
       ));
@@ -3218,7 +3271,6 @@ export default function AddCourseBuilder({ editId } = {}) {
     const lessonPool = quizQAPool.filter(q => lessonKeyOf(q, lessonIds) === activeLessonKey);
     const visiblePool = filterByOrigin(lessonPool, qaOriginFilter.pool);
     const lessonHasQA = [...quizQAPool, ...quizQASelected].some(q => lessonKeyOf(q, lessonIds) === activeLessonKey);
-    const lessonLabelOf = (q) => lessonNameById.get(lessonKeyOf(q, lessonIds)) || 'Other questions';
 
     /* ── Settings tab content ───────────────────── */
 
@@ -3306,39 +3358,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                   {lessonPool.length > 0 && visiblePool.length === 0 && (
                     <div className={s.quizQAEmpty}>No {qaOriginFilter.pool} questions here.</div>
                   )}
-                  {manualQAOpen && (
-                    <div className={s.manualQAForm}>
-                      <label className={s.manualQALabel}>Question</label>
-                      <textarea className={s.manualQAInput} rows={2}
-                        ref={manualQuestionRef}
-                        placeholder="Type your question"
-                        value={manualQA.question}
-                        onChange={e => setManualQA(p => ({ ...p, question: e.target.value }))} />
-                      <label className={s.manualQALabel}>Answer</label>
-                      <textarea className={s.manualQAInput} rows={3}
-                        placeholder="Type the expected answer"
-                        value={manualQA.answer}
-                        onChange={e => setManualQA(p => ({ ...p, answer: e.target.value }))} />
-                      <label className={s.manualQALabel}>Difficulty</label>
-                      <select className={s.manualQAInput}
-                        value={manualQA.difficulty}
-                        onChange={e => setManualQA(p => ({ ...p, difficulty: e.target.value }))}>
-                        {Object.entries(DIFF_LABEL).map(([val, label]) => (
-                          <option key={val} value={val}>{label}</option>
-                        ))}
-                      </select>
-                      <div className={s.manualQAActions}>
-                        <button type="button" className={s.manualQACancel}
-                          onClick={() => { setManualQAOpen(false); setManualQA(EMPTY_MANUAL_QA); }}>
-                          Cancel
-                        </button>
-                        <button type="button" className={s.manualQASave}
-                          disabled={savingManualQA} onClick={() => saveManualQA('quiz')}>
-                          {savingManualQA ? 'Adding…' : 'Add Question'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  {manualQAOpen && ManualQAForm('quiz')}
                   {quizQALoading ? (
                     <div className={s.quizQAEmpty}>Loading questions…</div>
                   ) : lessonPool.length === 0 ? (
@@ -3479,9 +3499,6 @@ export default function AddCourseBuilder({ editId } = {}) {
                                   <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/>
                                 </svg>
                               </button>
-                              <span className={s.quizQALessonTag} title="Lesson this question came from">
-                                {lessonLabelOf(q)}
-                              </span>
                             </span>
                             <span className={`${s.quizQADiff} ${s[`quizQADiff_${q.difficulty}`]}`}>
                               {DIFF_LABEL[q.difficulty] || 'B'}
@@ -3719,39 +3736,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 {aptitudeQAPool.length > 0 && filterByOrigin(aptitudeQAPool, qaOriginFilter.pool).length === 0 && (
                   <div className={s.quizQAEmpty}>No {qaOriginFilter.pool} questions here.</div>
                 )}
-                {manualQAOpen && (
-                  <div className={s.manualQAForm}>
-                    <label className={s.manualQALabel}>Question</label>
-                    <textarea className={s.manualQAInput} rows={2}
-                      ref={manualQuestionRef}
-                      placeholder="Type your question"
-                      value={manualQA.question}
-                      onChange={e => setManualQA(p => ({ ...p, question: e.target.value }))} />
-                    <label className={s.manualQALabel}>Answer</label>
-                    <textarea className={s.manualQAInput} rows={3}
-                      placeholder="Type the expected answer"
-                      value={manualQA.answer}
-                      onChange={e => setManualQA(p => ({ ...p, answer: e.target.value }))} />
-                    <label className={s.manualQALabel}>Difficulty</label>
-                    <select className={s.manualQAInput}
-                      value={manualQA.difficulty}
-                      onChange={e => setManualQA(p => ({ ...p, difficulty: e.target.value }))}>
-                      {Object.entries(DIFF_LABEL).map(([val, label]) => (
-                        <option key={val} value={val}>{label}</option>
-                      ))}
-                    </select>
-                    <div className={s.manualQAActions}>
-                      <button type="button" className={s.manualQACancel}
-                        onClick={() => { setManualQAOpen(false); setManualQA(EMPTY_MANUAL_QA); }}>
-                        Cancel
-                      </button>
-                      <button type="button" className={s.manualQASave}
-                        disabled={savingManualQA} onClick={() => saveManualQA('aptitude')}>
-                        {savingManualQA ? 'Adding…' : 'Add Question'}
-                      </button>
-                    </div>
-                  </div>
-                )}
+                {manualQAOpen && ManualQAForm('aptitude')}
                 {aptitudeQALoading ? (
                   <div className={s.quizQAEmpty}>Loading questions…</div>
                 ) : aptitudeQAPool.length === 0 ? (
@@ -4048,6 +4033,11 @@ export default function AddCourseBuilder({ editId } = {}) {
               <div className={s.quizColHeader}>
                 <span className={s.quizColTitle}>Generated QA</span>
                 <div className={s.quizColHeaderRight}>
+                  <button type="button" className={s.quizExpandLink}
+                    disabled={finalLoading}
+                    onClick={() => setManualQAOpen(o => !o)}>
+                    {manualQAOpen ? 'Cancel' : '+ Add Question'}
+                  </button>
                   {(finalPool.length > 0 || quizQAExpandedCol === 'pool') && (
                     <button type="button" className={s.quizExpandIconBtn}
                       onClick={() => toggleQuizQAExpand('pool')}
@@ -4067,18 +4057,20 @@ export default function AddCourseBuilder({ editId } = {}) {
                 moveTitle="Move the ticked questions to Selected Questions"
                 onToggleAll={on => setQaCheckedMany(poolShown.map(q => String(q._id)), on)}
                 onMove={() => select(finalPool.filter(q => qaChecked.has(String(q._id))))}
+                onDelete={() => setQaBulkDelete({ kind: 'final', from: 'pool', qs: tickedInPool(finalPool) })}
               />
               <div className={s.quizQAList} ref={poolListRef}>
                 {finalPool.length > 0 && poolShown.length === 0 && (
                   <div className={s.quizQAEmpty}>No {qaOriginFilter.pool} questions here.</div>
                 )}
+                {manualQAOpen && ManualQAForm('final')}
                 {finalLoading ? (
                   <div className={s.quizQAEmpty}>Loading questions…</div>
                 ) : finalPool.length === 0 ? (
                   <div className={s.quizQAEmpty}>
                     {finalSelected.length > 0
                       ? 'All chapter quiz questions are selected.'
-                      : 'No quiz questions yet — generate questions in the chapter quizzes first.'}
+                      : 'No quiz questions yet — generate questions in the chapter quizzes, or add your own with "+ Add Question".'}
                   </div>
                 ) : (
                   poolShown.map((q, i) => {
@@ -4147,6 +4139,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                   const qs = finalSelected.filter(q => qaChecked.has(String(q._id)));
                   if (qs.length) setQaToUnselect({ qs, kind: 'final' });
                 }}
+                onDelete={() => setQaBulkDelete({ kind: 'final', from: 'selected', qs: tickedInSelected(finalSelected) })}
               />
               <div className={s.quizQAList}>
                 {finalSelected.length > 0 && selShown.length === 0 && (
@@ -4170,13 +4163,25 @@ export default function AddCourseBuilder({ editId } = {}) {
                     const open = quizQAExpandedCol === 'selected' || expandedFinalQIds.has(id);
                     return (
                       <div key={id} className={`${s.quizQAAccordion} ${s.quizQAAccordionSel}`}>
-                        <div className={s.quizQAAccordionHead} onClick={() => setQaToUnselect({ qs: [q], kind: 'final' })}>
+                        <div className={s.quizQAAccordionHead}
+                          onClick={() => {
+                            if (editingAnswerId === id) return; // don't drop a question mid-edit
+                            setQaToUnselect({ qs: [q], kind: 'final' });
+                          }}>
                           <input type="checkbox" className={s.qaRowCheck} aria-label="Select question"
                             checked={qaChecked.has(id)}
                             onClick={e => e.stopPropagation()}
                             onChange={() => toggleQaChecked(id)} />
                           <span className={s.quizQANum}>{i + 1}</span>
-                          <span className={s.quizQAText}>{q.question}</span>
+                          <span className={s.quizQAText}>
+                            {q.question}
+                            <button type="button" className={s.quizQAEditBtn} title="Edit question and answer" aria-label="Edit question and answer"
+                              onClick={e => { e.stopPropagation(); startEditQA(q); }}>
+                              <svg viewBox="0 0 20 20" fill="currentColor" width="12" height="12">
+                                <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"/>
+                              </svg>
+                            </button>
+                          </span>
                           <span className={`${s.quizQADiff} ${s[`quizQADiff_${q.difficulty}`]}`}>
                             {DIFF_LABEL[q.difficulty] || 'B'}
                           </span>
@@ -4189,7 +4194,9 @@ export default function AddCourseBuilder({ editId } = {}) {
                             </svg>
                           </button>
                         </div>
-                        {open && q.answer && (
+                        {editingAnswerId === id ? (
+                          QAEditForm('final')
+                        ) : open && q.answer && (
                           <div className={s.quizQAAccordionBody}>
                             <span className={s.quizQAAnswerLabel}>Answer</span>
                             <p className={s.quizQAAnswer}>{q.answer}</p>
@@ -4207,7 +4214,7 @@ export default function AddCourseBuilder({ editId } = {}) {
             <div className={s.quizModalRight}>
               <div className={`${s.quizRightForm} ${s.quizRightFormFill}`}>
                 <p className={s.finalQAInfo}>
-                  The questions come from the quiz QA of this course&apos;s chapters. What you select here is saved only for the {FINAL_TITLE}{' '}— the chapter quizzes don&apos;t change.
+                  The questions come from the quiz QA of this course&apos;s chapters, plus the ones you add here with &quot;+ Add Question&quot; (Created). What you select here is saved only for the {FINAL_TITLE}{' '}— the chapter quizzes don&apos;t change. Editing or deleting a chapter quiz question changes it in its chapter quiz too.
                 </p>
                 <div className={s.quizRightStats}>
                   <div className={s.quizRightStatRow}><span>Pool</span><strong>{finalPool.length}</strong></div>
@@ -5424,24 +5431,25 @@ export default function AddCourseBuilder({ editId } = {}) {
           title={qaBulkDelete.qs.length === 1 ? 'Delete Question' : 'Delete Questions'}
           message={`Permanently delete ${qaBulkDelete.qs.length === 1 ? 'this question' : `these ${qaBulkDelete.qs.length} questions`} from ${
             qaBulkDelete.from === 'selected'
-              ? `Selected Questions? ${qaBulkDelete.qs.length === 1 ? 'It' : 'They'} will also be removed from this ${qaBulkDelete.kind === 'aptitude' ? 'aptitude test' : 'quiz'}.`
+              ? `Selected Questions? ${qaBulkDelete.qs.length === 1 ? 'It' : 'They'} will also be removed from this ${
+                qaBulkDelete.kind === 'aptitude' ? 'aptitude test' : qaBulkDelete.kind === 'final' ? 'assignment' : 'quiz'}.`
               : 'Generated QA?'
-          } This can't be undone.`}
+          }${qaBulkDelete.kind === 'final' ? ' Questions taken from a chapter quiz are deleted from that chapter quiz too.' : ''} This can't be undone.`}
           confirmLabel={deletingQA ? 'Deleting…' : `Delete ${qaBulkDelete.qs.length}`}
           onConfirm={() => { if (!deletingQA) deletePoolQuestions(qaBulkDelete); }}
           onCancel={() => { if (!deletingQA) setQaBulkDelete(null); }}
         />
       )}
 
-      {/* Remove a question from the quiz's Selected Questions */}
+      {/* Move questions from Selected Questions back to Generated QA */}
       {qaToUnselect && (
         <ConfirmModal
           show={true}
-          title={qaToUnselect.qs.length > 1 ? 'Move Questions' : 'Remove Question'}
+          title={qaToUnselect.qs.length > 1 ? 'Move Questions' : 'Move Question'}
           message={qaToUnselect.qs.length > 1
             ? `Move ${qaToUnselect.qs.length} selected questions back to Generated QA?`
-            : `Remove "${qaToUnselect.qs[0].question}" from Selected Questions? It will be moved back to Generated QA.`}
-          confirmLabel={qaToUnselect.qs.length > 1 ? 'Move' : 'Remove'}
+            : `Move "${qaToUnselect.qs[0].question}" back to Generated QA?`}
+          confirmLabel="Move"
           onConfirm={() => {
             const { qs, kind } = qaToUnselect;
             const ids = new Set(qs.map(q => String(q._id)));

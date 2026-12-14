@@ -2,7 +2,7 @@
 
 import s from './ListFilterBar.module.css';
 
-// SuperAdmin list pages (Orders, Invoices, Credit Assignments): Organization /
+// List pages (super admin Orders, Invoices, Credit Assignments; store owner Orders): Organization /
 // date range / Status filter bar, plus its query-string helpers.
 
 export const EMPTY_LIST_FILTERS = Object.freeze({ orgId: '', status: '', dateFrom: '', dateTo: '' });
@@ -29,9 +29,10 @@ export function listFilterParams(filters, { orgParam, statusParam }) {
 }
 
 /**
- * Organization / Date From / Date To / Status + Clear.
+ * Organization / Date From / Date To / Status + Clear. Pass no `orgs` to leave out Organization
+ * (a store owner only ever sees their own organization).
  * @param {{
- *   orgs: Array<{ _id: string, org_name: string }>,
+ *   orgs?: Array<{ _id: string, org_name: string }> | null,
  *   statuses: Array<{ value: string, label: string }>,
  *   statusLabel?: string,
  *   filters: typeof EMPTY_LIST_FILTERS,
@@ -40,17 +41,19 @@ export function listFilterParams(filters, { orgParam, statusParam }) {
  *   label: string,                       // aria-label, e.g. "Filter orders"
  * }} props
  */
-export default function ListFilterBar({ orgs, statuses, statusLabel = 'Status', filters, onFilter, onClear, canClear, label }) {
+export default function ListFilterBar({ orgs = null, statuses, statusLabel = 'Status', filters, onFilter, onClear, canClear, label }) {
   return (
     <>
-      <div className={s.filterBar} role="search" aria-label={label}>
-        <label className={s.filterField}>
-          <span className={s.filterLabel}>Organization</span>
-          <select className={s.filterControl} value={filters.orgId} onChange={e => onFilter('orgId', e.target.value)}>
-            <option value="">All Organizations</option>
-            {orgs.map(o => <option key={o._id} value={o._id}>{o.org_name}</option>)}
-          </select>
-        </label>
+      <div className={s.filterBar} role="search" aria-label={label} style={orgs ? undefined : { '--filter-cols': 3 }}>
+        {orgs && (
+          <label className={s.filterField}>
+            <span className={s.filterLabel}>Organization</span>
+            <select className={s.filterControl} value={filters.orgId} onChange={e => onFilter('orgId', e.target.value)}>
+              <option value="">All Organizations</option>
+              {orgs.map(o => <option key={o._id} value={o._id}>{o.org_name}</option>)}
+            </select>
+          </label>
+        )}
         <label className={s.filterField}>
           <span className={s.filterLabel}>Date From</span>
           <input type="date" className={s.filterControl} value={filters.dateFrom} max={filters.dateTo || undefined}

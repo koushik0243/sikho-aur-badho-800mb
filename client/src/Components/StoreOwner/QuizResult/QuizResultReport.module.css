@@ -22,6 +22,8 @@
 }
 .ringPass { --ring: #16a34a; }
 .ringFail { --ring: #dc2626; }
+.ringInfo { --ring: #2563eb; }
+.ringWarn { --ring: #d97706; }
 .ringInner {
   width: 104px; height: 104px; border-radius: 50%; background: #fff;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
@@ -32,6 +34,8 @@
 .ringLbl.ringLbl { font-size: 11px !important; }
 .ringPass .ringLbl { color: #15803d; }
 .ringFail .ringLbl { color: #b91c1c; }
+.ringInfo .ringLbl { color: #1d4ed8; }
+.ringWarn .ringLbl { color: #b45309; }
 
 .summaryMain { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .summaryHead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
@@ -47,6 +51,8 @@
 .resultPill.resultPill { font-size: 13px !important; }
 .pillPass { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
 .pillFail { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.pillInfo { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+.pillWarn { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
 
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .tile {

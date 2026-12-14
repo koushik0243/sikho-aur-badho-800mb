@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import IndustryTypeTree from './IndustryTypeTree';
+import OrgAddressFields, { EMPTY_ORG_ADDRESS, addressErrors, appendAddress } from './OrgAddressFields';
 import sPage from "./AddOrganization.module.css";
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { withAdminKit } from '../AdminKit/AdminKit';
@@ -25,6 +26,12 @@ const BackArrow = (
 const OrgInfoIcon = (
   <svg viewBox="0 0 20 20" fill="#2563eb">
     <path fillRule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a1 1 0 110 2h-3a1 1 0 01-1-1v-2a1 1 0 00-1-1H9a1 1 0 00-1 1v2a1 1 0 01-1 1H4a1 1 0 110-2V4zm3 1h2v2H7V5zm2 4H7v2h2V9zm2-4h2v2h-2V5zm2 4h-2v2h2V9z" clipRule="evenodd" />
+  </svg>
+);
+
+const AddressIcon = (
+  <svg viewBox="0 0 20 20" fill="#b45309">
+    <path fillRule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clipRule="evenodd" />
   </svg>
 );
 
@@ -53,6 +60,7 @@ export default function AddOrganization() {
   const [ownerConfirmPassword, setOwnerConfirmPassword] = useState('');
   const [pwReadOnly, setPwReadOnly]             = useState(true);
   const [confirmPwReadOnly, setConfirmPwReadOnly] = useState(true);
+  const [address, setAddress]                   = useState(EMPTY_ORG_ADDRESS);
   const [errors, setErrors]                     = useState({});
   const [submitting, setSubmitting]             = useState(false);
 
@@ -90,7 +98,7 @@ export default function AddOrganization() {
     else if (ownerPassword.length < 6) e.owner_password = 'Password must be at least 6 characters.';
     if (ownerPassword !== ownerConfirmPassword)
       e.owner_confirm = 'Passwords do not match.';
-    return e;
+    return { ...e, ...addressErrors(address) };
   }
 
   async function handleSubmit(e) {
@@ -106,6 +114,7 @@ export default function AddOrganization() {
       fd.append('industryTypeIds', JSON.stringify(industryTypeIds));
       fd.append('status', 'active');
       if (logoFile) fd.append('org_logo', logoFile);
+      appendAddress(fd, address);
       const orgRes = await apiServiceHandler('POST', 'organization/create', fd);
       const orgId = orgRes?.data?._id ?? orgRes?.data?.id ?? orgRes?._id ?? orgRes?.id ?? null;
 
@@ -205,6 +214,16 @@ export default function AddOrganization() {
                 />
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* ── Address ── */}
+        <div className={s.sectionCard}>
+          <div className={s.sectionHeader}>
+            <div className={s.sectionHeaderLeft}>{AddressIcon} Address</div>
+          </div>
+          <div className={s.sectionBody}>
+            <OrgAddressFields address={address} setAddress={setAddress} errors={errors} s={s} />
           </div>
         </div>
 

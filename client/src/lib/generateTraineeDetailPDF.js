@@ -1,23 +1,26 @@
 import { dateLabel, todayYMD } from '../Components/SuperAdmin/Reports/reportFormat';
 import { TRAINEE_STATUS, percentText } from '../Components/SuperAdmin/Reports/traineeData';
 import { CHAPTER_STATUS, QUIZ_RESULT } from '../Components/StoreOwner/Reports/employeeProgressData';
+import { ASSIGNMENT_STATUS } from '../Components/SuperAdmin/Reports/LearnerReportView';
 import { createReportPdf } from './reportPdf';
 
 const pr = v => percentText(v).replace('—', '-');
 const STATUS_RGB = new Map(Object.values(TRAINEE_STATUS).map(v => [v.label, v.rgb]));
 const RESULT_RGB = new Map(Object.values(QUIZ_RESULT).map(v => [v.label, v.rgb]));
+const ASSIGNMENT_RGB = new Map(Object.values(ASSIGNMENT_STATUS).map(v => [v.label, v.rgb]));
 const slug = (v) => String(v || 'learner').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'learner';
 
 /**
  * Builds the one-learner Trainee report (the same data as the page) as an A4 PDF; output 'save' (default) downloads it, 'blob' returns { blob, filename }.
- * @param {object} report response of GET /report/trainees/:learnerId
- * @param {{ output?: 'save' | 'blob' }} opts
+ * @param {object} report response of GET /report/trainees/:learnerId (with ?courseId=: one course, report.course set)
+ * @param {{ output?: 'save' | 'blob', label?: string }} opts  label: what the learner is called in the title and file name
  */
-export async function generateTraineeDetailPDF(report, { output } = {}) {
+export async function generateTraineeDetailPDF(report, { output, label = 'Trainee' } = {}) {
   const { learner: l, totals: t } = report;
+  const course = report.course || null;
   const pdf = await createReportPdf({
-    title: `Trainee: ${l.name}`,
-    subtitle: [l.email, l.organization].filter(Boolean).join('   |   ') || 'Learner',
+    title: `${label}: ${l.name}`,
+    subtitle: [course && `Course: ${course.title}`, l.email, l.organization].filter(Boolean).join('   |   ') || 'Learner',
     rightLines: [`Generated ${dateLabel(report.generatedAt || new Date())}`, `Last activity ${l.lastActivity ? dateLabel(l.lastActivity) : 'never'}`],
   });
 
@@ -40,6 +43,16 @@ export async function generateTraineeDetailPDF(report, { output } = {}) {
     'Not enrolled in any course.',
   );
   pdf.note(`Dropout = not completed and no learning activity for ${report.dropoutDays}+ days. Quizzes = chapter quizzes passed of all chapter quizzes.`);
+  if (course) {
+    const row = report.courses.find(c => c.courseId === course.courseId);
+    const ended = course.expiresAt && new Date(course.expiresAt) < new Date();
+    pdf.note([
+      `Assigned ${course.assignedAt ? dateLabel(course.assignedAt) : '-'}`,
+      `${ended ? 'Access ended' : 'Access until'} ${course.expiresAt ? dateLabel(course.expiresAt) : 'no expiry'}`,
+      `Aptitude ${row?.aptitude ? `${row.aptitude.level}${row.aptitude.score !== null ? ` ${row.aptitude.score}%` : ''}` : 'not taken'}`,
+      `Certificate ${row?.certificate ? 'earned' : 'not yet'}`,
+    ].join('   |   '));
+  }
 
   const oneCourse = report.courses.length <= 1;
   pdf.section('Chapter-wise progress');
@@ -62,5 +75,17 @@ export async function generateTraineeDetailPDF(report, { output } = {}) {
     'No quiz attempts yet.',
   );
 
-  return pdf.save(`trainee_${slug(l.name)}_${todayYMD()}.pdf`, output);
+  if (course) {
+    pdf.section('Assignments');
+    pdf.table(
+      [{ label: 'Assignment', width: 46, wrap: true }, { label: 'Chapter', width: 38, wrap: true }, { label: 'Videos', width: 15, align: 'right' },
+        { label: 'Approved / rejected', width: 30 }, { label: 'Result', width: 30, color: v => ASSIGNMENT_RGB.get(v) }, { label: 'Last upload' }],
+      course.assignments.map(a => [a.title, a.chapter, a.videos ? String(a.videos) : '-', a.videos ? `${a.videosApproved} / ${a.videosRejected}` : '-',
+        ASSIGNMENT_STATUS[a.status]?.label || a.status, a.lastUploadAt ? dateLabel(a.lastUploadAt) : '-']),
+      'This course has no homework assignments.',
+    );
+  }
+
+  const courseSlug = course ? `_${slug(course.title)}` : '';
+  return pdf.save(`${label.toLowerCase()}_${slug(l.name)}${courseSlug}_${todayYMD()}.pdf`, output);
 }

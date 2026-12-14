@@ -10,6 +10,7 @@ const ACCOUNT_TYPE = 'employee';
 import useAuthGuard from '../../hooks/useAuthGuard';
 import { signOut, loginPath } from '../../utils/authSession';
 import NotificationBell from '../NotificationBell/NotificationBell';
+import { LearnerCrumbContext } from './learnerCrumb';
 import s from "./LearnerShell.module.css";
 
 // ── Section / nav data ──────────────────────────────────────────
@@ -34,13 +35,15 @@ const SECTIONS = [
     icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
     items: [
       { id: 'aptitude-results', label: 'Aptitude Results', path: '/learner/aptitude-results', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg> },
+      { id: 'quiz-results', label: 'Quiz Results', path: '/learner/quiz-results', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z" /><path fillRule="evenodd" d="M4 5a2 2 0 012-2 3 3 0 003 3h2a3 3 0 003-3 2 2 0 012 2v11a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm9.707 5.707a1 1 0 00-1.414-1.414L9 12.586l-1.293-1.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg> },
+      { id: 'assignment-results', label: 'Assignment Results', path: '/learner/assignment-results', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V6zM14.553 7.106A1 1 0 0014 8v4a1 1 0 00.553.894l2 1A1 1 0 0018 13V7a1 1 0 00-1.447-.894l-2 1z" /></svg> },
+      { id: 'certificate', label: 'Certificate', path: '/learner/certificate', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M6 2a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V6.414A2 2 0 0015.414 5L13 2.586A2 2 0 0011.586 2H6zm4 12a2 2 0 100-4 2 2 0 000 4zm-1 1.5v3.5l1-1 1 1v-3.5a3.5 3.5 0 01-2 0z" clipRule="evenodd" /></svg> },
     ],
   },
   {
     id: 'engage', label: 'Engage',
     icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M6 6V5a3 3 0 013-3h2a3 3 0 013 3v1h2a2 2 0 012 2v3.57A22.952 22.952 0 0110 13a22.95 22.95 0 01-8-1.43V8a2 2 0 012-2h2zm2-1a1 1 0 011-1h2a1 1 0 011 1v1H8V5zm1 5a1 1 0 011-1h.01a1 1 0 110 2H10a1 1 0 01-1-1z" clipRule="evenodd" /><path d="M2 13.692V16a2 2 0 002 2h12a2 2 0 002-2v-2.308A24.974 24.974 0 0110 15c-2.796 0-5.487-.46-8-1.308z" /></svg>,
     items: [
-      { id: 'certificate', label: 'Certificate', path: '/learner/certificate', icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M6 6V5a3 3 0 013-3h2a3 3 0 013 3v1h2a2 2 0 012 2v3.57A22.952 22.952 0 0110 13a22.95 22.95 0 01-8-1.43V8a2 2 0 012-2h2zm2-1a1 1 0 011-1h2a1 1 0 011 1v1H8V5zm1 5a1 1 0 011-1h.01a1 1 0 110 2H10a1 1 0 01-1-1z" clipRule="evenodd" /><path d="M2 13.692V16a2 2 0 002 2h12a2 2 0 002-2v-2.308A24.974 24.974 0 0110 15c-2.796 0-5.487-.46-8-1.308z" /></svg> },
       { id: 'profile',     label: 'My Profile',  path: '/learner/profile',     icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" /></svg> },
     ],
   },
@@ -67,8 +70,6 @@ function getActiveSectionFromPath(pathname) {
 
 function getActiveLabelFromPath(pathname) {
   const item = ALL_ITEMS.find(i => pathname === i.path || pathname.startsWith(i.path + '/'));
-  // Pages not in the menu (e.g. Quiz Results, reached from a course) keep their own name.
-  if (!item && pathname.startsWith('/learner/quiz')) return 'Quiz Results';
   return item?.label || 'Dashboard';
 }
 
@@ -111,6 +112,9 @@ export default function LearnerShell({ children }) {
   const activeSection = getActiveSectionFromPath(pathname);
   const activeItemId  = ALL_ITEMS.find(i => pathname === i.path || pathname.startsWith(i.path + '/'))?.id || 'dashboard';
   const pageLabel     = getActiveLabelFromPath(pathname);
+  // A page may name itself (a course page shows the course title): see useLearnerCrumb.
+  const [crumb, setCrumb] = useState(null);
+  const crumbLabel    = crumb?.path === pathname ? crumb.label : pageLabel;
 
   const [openSection, setOpenSection] = useState(() => activeSection);
   const [panelOpen,   setPanelOpen]   = useState(false);
@@ -261,8 +265,8 @@ export default function LearnerShell({ children }) {
           <div className={s.topbarLogo}>
             <img src="/logo.png" alt="sikhoaurbadho" className={s.logoImg} />
           </div>
-          <div className={s.breadcrumb}>
-            Learner / <strong>{pageLabel}</strong>
+          <div className={s.breadcrumb} title={`${userName} / ${crumbLabel}`}>
+            {userName} / <strong>{crumbLabel}</strong>
           </div>
         </div>
         <div className={s.topbarActions}>
@@ -306,7 +310,7 @@ export default function LearnerShell({ children }) {
       {/* ── Main content ── */}
       <div className={`${s.main}${panelOpen ? ` ${s.mainExpanded}` : ''}`}>
         <div className={s.content}>
-          {children}
+          <LearnerCrumbContext.Provider value={setCrumb}>{children}</LearnerCrumbContext.Provider>
         </div>
       </div>
 

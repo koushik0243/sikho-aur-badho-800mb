@@ -1,0 +1,114 @@
+/* Assignment Results reuses the Aptitude Results styles; these add homework statuses and videos. */
+
+/* Summary: all approved (green) or still in progress (teal). */
+.resultCard_complete { color: #16a34a; }
+.resultCard_progress { color: #0b7b7b; }
+.scoreCircle_complete { border-color: #16a34a; background: #dcfce7; }
+.scoreCircle_progress { border-color: #0b7b7b; background: #e6f7f6; }
+.scoreCircle_complete .scoreNum, .scoreCircle_complete .scoreOutOf { color: #16a34a; }
+.scoreCircle_progress .scoreNum, .scoreCircle_progress .scoreOutOf { color: #0b7b7b; }
+.status_complete { background: #dcfce7; color: #16a34a; }
+.status_progress { background: #e6f7f6; color: #0b7b7b; }
+
+/* Card states beyond approved (qCardOk) and re-upload (qCardWeak). */
+.qCardWait {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-left: 4px solid #d97706;
+}
+.qCardIdle {
+  background: #f8fafb;
+  border: 1px solid #e8edf0;
+  border-left: 4px solid #cbd5e1;
+}
+.qIconWait { background: #fef3c7; color: #b45309; }
+.qIconIdle { background: #eef2f5; color: #64748b; }
+.pillWait { background: #fff; color: #b45309; border-color: #fde68a; }
+.pillIdle { background: #fff; color: #64748b; border-color: #e2e8f0; }
+
+.chapterName {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+.reviewBy { margin: 4px 0 0; font-size: 11.5px; color: #9ca3af; }
+
+/* ── Videos ── */
+.videoList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+
+.videoRow + .videoRow { border-top: 1px dashed #e5e7eb; padding-top: 10px; }
+
+.videoHead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+
+.videoName { font-size: 12.5px; font-weight: 700; color: #1f2937; }
+
+/* The reviewer's Approve / Reject on this video */
+.videoDecision { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.videoDecisionOk { background: #e7f7ee; color: #15803d; }
+.videoDecisionBad { background: #fef2f2; color: #b91c1c; }
+
+.videoMeta { font-size: 12px; color: #9ca3af; }
+
+.videoNote { font-size: 12px; color: #b45309; }
+
+.playBtn.playBtn {
+  margin-left: auto;
+  min-height: 0;
+  height: auto;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid #0b7b7b;
+  background: #fff;
+  color: #0b7b7b;
+  font-size: 12.5px !important;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.playBtn.playBtn:hover:not(:disabled) { background: #0b7b7b; color: #fff; }
+.playBtn.playBtn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+.playBtn.playBtn:disabled { opacity: 0.6; cursor: default; }
+
+.video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: #000;
+}
+
+.videoError { margin: 6px 0 0; font-size: 12px; color: #b91c1c; }
+
+.commentList { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+.comment {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #f0f7f7;
+}
+
+.commentWho { font-size: 11px; font-weight: 700; color: #0b7b7b; }
+
+.commentText { font-size: 12.5px; color: #374151; line-height: 1.45; }
+
+@media (max-width: 560px) {
+  .playBtn.playBtn { margin-left: 0; }
+}
+
+/* Four counts: keep each label on one line and let the counts wrap instead. */
+.statsCol.statsCol { flex-wrap: wrap; gap: 12px 24px; }
+.statLbl.statLbl { white-space: nowrap; }
+
+/* Phones: the status pill moves under the title so the title keeps the width. */
+@media (max-width: 560px) {
+  .qCardHead.qCardHead { flex-wrap: wrap; }
+  .qText.qText { flex: 1 1 calc(100% - 34px); }
+  .qScorePill.qScorePill { margin-left: 34px; }
+}

@@ -1,24 +1,8 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import * as Service from './course_completion.service.js';
-import User from '../users/user.model.js';
 import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
-
-// Who may see another learner's certificate status: a super admin, the
-// learner, or an owner/admin/manager of the learner's own organization.
-const ORG_VIEWER_ROLES = ['owner', 'admin', 'manager'];
-async function canViewLearner(requester, learnerId) {
-  if (!requester?._id) return false;
-  if (String(requester._id) === String(learnerId)) return true;
-  const [me, learner] = await Promise.all([
-    User.findById(requester._id).select('user_type orgId orgRole deletedAt').lean(),
-    User.findById(learnerId).select('orgId deletedAt').lean(),
-  ]);
-  if (!me || me.deletedAt || !learner || learner.deletedAt) return false;
-  if (me.user_type === 'superadmin') return true;
-  return !!me.orgId && !!learner.orgId && String(me.orgId) === String(learner.orgId)
-    && ORG_VIEWER_ROLES.includes(me.orgRole);
-}
+import { canViewLearner } from '../_helpers/canViewLearner.js';
 
 const Router = express.Router();
 

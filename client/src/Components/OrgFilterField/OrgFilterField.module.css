@@ -1,0 +1,9 @@
+/* Sits above the host screen's filter row, one field wide. */
+.orgRow {
+  max-width: 360px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 540px) {
+  .orgRow { max-width: none; }
+}

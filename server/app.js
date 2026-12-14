@@ -148,7 +148,7 @@ app.use('/learner-bundle', protect, allowAccounts({ read: [LEARNER], write: [LEA
 // Submitted assignment videos are streamed straight into <video> tags (seekable, no 2 GB
 // download first), so this one route also accepts the media token; see mediaProtect.
 app.get('/topic-activity/submissions/:id/video', mediaProtect, submissionVideo);
-app.use('/topic-activity', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER], routes: { 'POST /review': [SUPERADMIN, STORE_OWNER], 'POST /video-comment': [SUPERADMIN, STORE_OWNER, LEARNER] } }), topicActivityRouter);
+app.use('/topic-activity', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER], routes: { 'POST /review': [SUPERADMIN, STORE_OWNER], 'POST /video-comment': [SUPERADMIN, STORE_OWNER, LEARNER], 'POST /video-review': [SUPERADMIN, STORE_OWNER] } }), topicActivityRouter);
 app.use('/tags', protect, allowAccounts({ read: [SUPERADMIN], write: [SUPERADMIN] }), tagRouter);
 app.use('/certificate-template', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [SUPERADMIN] }), certificateTemplateRouter);
 app.use('/role', protect, allowAccounts({ read: [SUPERADMIN], write: [SUPERADMIN] }), roleRouter);

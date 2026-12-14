@@ -20,7 +20,15 @@ const BackArrow = () => (
   </svg>
 );
 
-export default function EditEmployee() {
+/**
+ * Edit a learner's details. Used by Users → Edit (the defaults) and by
+ * User Assignments → "Edit" next to a learner (its own menu item and Back target).
+ */
+export default function EditEmployee({
+  activeSection = 'employees',
+  backHref = '/superadmin/employees',
+  backLabel = 'Back to Users',
+}) {
   const router = useRouter();
   const { id } = useParams();
 
@@ -56,7 +64,7 @@ export default function EditEmployee() {
 
       await apiServiceHandler('PUT', `user/admin/update/${id}`, learnerPayload(form));
       toast.success('User updated successfully.');
-      router.push('/superadmin/employees');
+      router.push(backHref);
     } catch (err) {
       toast.warning(err?.message || 'Failed to update user. Please try again.');
     } finally {
@@ -65,9 +73,9 @@ export default function EditEmployee() {
   }
 
   return (
-    <SuperAdminShell activeSection="employees">
-      <button className={s.backBtn} onClick={() => router.push('/superadmin/employees')}>
-        <BackArrow /> Back to Users
+    <SuperAdminShell activeSection={activeSection}>
+      <button className={s.backBtn} onClick={() => router.push(backHref)}>
+        <BackArrow /> {backLabel}
       </button>
 
       <h1 className={s.pageTitle}>Edit User</h1>
@@ -85,7 +93,7 @@ export default function EditEmployee() {
               <button type="submit" className={s.btnSave} disabled={submitting}>
                 {submitting ? 'Saving…' : 'Save Changes'}
               </button>
-              <button type="button" className={s.btnCancel} onClick={() => router.push('/superadmin/employees')}>
+              <button type="button" className={s.btnCancel} onClick={() => router.push(backHref)}>
                 Cancel
               </button>
             </div>

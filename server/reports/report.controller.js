@@ -86,13 +86,16 @@ const topOrganizationsReport = orgCourseReport(getTopOrganizationsReport);
 // GET /report/platform-health — DAU, MTD / YTD revenue, certificates, course + organization ranking
 const platformHealthReport = orgCourseReport(getPlatformHealthReport);
 
-// GET /report/trainees/:learnerId — one learner: profile, every enrolled course, chapters, quiz results
+// GET /report/trainees/:learnerId?courseId= — one learner: profile, every enrolled course (or only
+// courseId, with its access dates and homework), chapters, quiz results
 const OBJECT_ID = /^[a-f\d]{24}$/i;
 const traineeDetailReport = async (req, res, next) => {
   try {
     const { learnerId } = req.params;
+    const courseId = typeof req.query.courseId === 'string' && req.query.courseId ? req.query.courseId : null;
     if (!OBJECT_ID.test(learnerId)) return badRequest(res, 'Invalid learner.');
-    const data = await getTraineeDetailReport({ learnerId });
+    if (courseId && !OBJECT_ID.test(courseId)) return badRequest(res, 'Invalid course.');
+    const data = await getTraineeDetailReport({ learnerId, courseId });
     if (!data) return res.status(404).json({ status: 404, message: 'Learner not found.' });
     res.status(200).json({ status: 200, message: 'Successfully fetched.', data });
   } catch (error) { next(error); }

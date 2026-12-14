@@ -8,7 +8,7 @@ import TopicActivity, { isHomeworkDone, allVideos } from './topic_activity.model
 import { sendEmail } from '../_helpers/sendEmail.js';
 import {
   initialVideoStatus, queueConversion, isAllowedVideoName,
-  ALLOWED_VIDEO_FORMATS_LABEL, MAX_VIDEO_BYTES, MAX_VIDEO_LABEL,
+  ALLOWED_VIDEO_FORMATS_LABEL,
 } from '../_helpers/videoConvert.js';
 import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
 import { assertPreviousChaptersComplete } from '../chapters/chapter_gate.js';
@@ -16,7 +16,7 @@ import { assertChapterLessonsWatched } from '../quiz_attempts/quiz_rules.js';
 
 // Learner-side records of homework submitted and Zoom sessions joined
 // (mounted behind `protect`; a learner can only record / read their own).
-// Homework is submitted as a video of the finished work (≤ 2 GB). The videos are kept
+// Homework is submitted as a video of the finished work (≤ 800 MB). The videos are kept
 // outside /public and streamed only to: the learner who sent it, a super admin, or the
 // store owner of the learner's organization.
 const Router = express.Router();
@@ -28,11 +28,12 @@ const badRequest = (res, message) => res.status(400).json({ status: 400, message
 const forbidden = (res, message = 'You cannot view this submission.') => res.status(403).json({ status: 403, message });
 
 // ── Submission video storage ──────────────────────────────────────────────────
-// The app-wide video rule (videoConvert.js): MP4, WebM, MOV, AVI or MKV, up to 2 GB.
+// MP4, WebM, MOV, AVI or MKV (videoConvert.js), up to 800 MB — the same cap as lesson and
+// intro videos. Must match SUBMISSION_VIDEO_LIMIT in client/src/lib/videoUpload.js.
 // Uploads this large rely on server.requestTimeout in app.js (Node's 5-minute default
 // would cut them off). Videos that don't play in every browser are converted to MP4.
-export const MAX_SUBMISSION_BYTES = MAX_VIDEO_BYTES;
-const MAX_SUBMISSION_LABEL = MAX_VIDEO_LABEL;
+export const MAX_SUBMISSION_BYTES = 800 * 1024 * 1024;
+const MAX_SUBMISSION_LABEL = '800 MB';
 export const MAX_VIDEOS_PER_ASSIGNMENT = 50;     // the highest "How many videos can upload?" allowed
 export const DEFAULT_VIDEOS_PER_ASSIGNMENT = 10; // assignments saved before the field existed
 /** The most videos a learner can ever upload for this assignment ("How many videos can upload?"). */
@@ -118,7 +119,7 @@ const record = (type) => async (req, res, next) => {
 };
 
 // POST /topic-activity/assignment-submit — multipart { courseId, topicId, video }
-// Adds one video (≤ 2 GB) to the learner's assignment — one at a time, until it is approved,
+// Adds one video (≤ 800 MB) to the learner's assignment — one at a time, until it is approved,
 // and never more than the assignment's "How many videos can upload?" in total (rejections
 // don't reset it). Every upload puts it back to "waiting for review".
 const submitAssignment = (req, res, next) => {
@@ -248,6 +249,10 @@ const deleteAssignmentVideo = async (req, res, next) => {
 const publicComment = (c) => ({ note: c.note || '', status: c.status || '', reviewerName: c.reviewerName || '', reviewedAt: c.reviewedAt || null });
 /** All comments on a video, oldest first — older records only have the single `comment`. */
 const videoComments = (v) => (Array.isArray(v.comments) && v.comments.length ? v.comments : (v.comment && (v.comment.note || v.comment.status) ? [v.comment] : []));
+/** Approve / Reject on one video, as the client sees it (null = not decided yet). */
+const publicDecision = (d) => (d?.status ? {
+  status: d.status, reviewerName: d.reviewerName || '', reviewerRole: d.reviewerRole || 'superadmin', reviewedAt: d.reviewedAt || null,
+} : null);
 const publicVideo = (v, i) => {
   const comments = videoComments(v).map(publicComment);
   return {
@@ -255,6 +260,7 @@ const publicVideo = (v, i) => {
     status: v.status || 'ready', // 'processing' while being converted to MP4 (older videos have none)
     comments,
     comment: comments[comments.length - 1] || null, // the latest (for older screens)
+    decision: publicDecision(v.decision),
   };
 };
 const publicRecord = (r) => ({
@@ -561,6 +567,53 @@ const commentVideo = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+// POST /topic-activity/video-review { userId, topicId, video, status: 'approved' | 'rejected' }
+// Approve or Reject one uploaded video (1-based `video`). A super admin and the learner's
+// store owner can both decide, and either can change the other's decision (the latest
+// stands; each sees who made it). Not allowed once the whole assignment is approved.
+const reviewVideo = async (req, res, next) => {
+  try {
+    const { userId, topicId, status } = req.body || {};
+    const n = Number.parseInt(req.body?.video, 10);
+    if (!['approved', 'rejected'].includes(status)) return badRequest(res, 'Choose Approve or Reject.');
+    if (!isId(topicId)) return badRequest(res, 'A valid assignment is required.');
+    const { who, learner, error } = await reviewerFor(req, userId);
+    if (error) return res.status(error[0]).json({ status: error[0], message: error[1] });
+
+    const existing = await TopicActivity.findOne({ userId: learner._id, topicId: oid(topicId), type: 'assignment_done' }).lean();
+    const list = allVideos(existing);
+    if (!Number.isInteger(n) || n < 1 || n > list.length) return badRequest(res, 'Video not found.');
+    if (existing.review?.status === 'approved') return badRequest(res, 'This assignment is already approved — its videos can no longer be changed.');
+
+    const target = list[n - 1];
+    const decision = {
+      status, reviewedBy: oid(who.userId), reviewerName: who.name,
+      reviewerRole: who.role === 'owner' ? 'owner' : 'superadmin', reviewedAt: new Date(),
+    };
+    const notApproved = { 'review.status': { $ne: 'approved' } };
+    let saved;
+    if (Array.isArray(existing.videos) && existing.videos.length) {
+      // Only while video n is still the same file (the learner may delete one meanwhile).
+      saved = await TopicActivity.updateOne(
+        { _id: existing._id, ...notApproved, [`videos.${n - 1}.file`]: target.file },
+        { $set: { [`videos.${n - 1}.decision`]: decision } },
+      );
+      // Keep the `submission` mirror of the latest video in step.
+      if (saved.matchedCount) await TopicActivity.updateOne({ _id: existing._id, 'submission.file': target.file }, { $set: { 'submission.decision': decision } });
+    } else {
+      // An older record that only has `submission`: it becomes Video 1 of `videos`.
+      const video = { ...target, decision };
+      saved = await TopicActivity.updateOne(
+        { _id: existing._id, ...notApproved, 'videos.0': { $exists: false }, 'submission.file': target.file },
+        { $set: { videos: [video], submission: video } },
+      );
+    }
+    if (!saved.matchedCount) return res.status(409).json({ status: 409, message: 'This assignment changed just now — please reload and try again.' });
+    const data = await TopicActivity.findById(existing._id).lean();
+    res.status(200).json({ status: 200, message: `Video ${n} ${status === 'approved' ? 'approved' : 'rejected'}.`, data: publicRecord(data) });
+  } catch (error) { next(error); }
+};
+
 const esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const reuploadEmail = ({ name, topic, course, note, reviewer }) => `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"></head>
 <body style="margin:0;padding:0;background:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
@@ -588,5 +641,6 @@ Router.get('/review-items', reviewItems);
 Router.get('/chapter-learners', chapterLearners);
 Router.post('/review', reviewAssignment);
 Router.post('/video-comment', commentVideo);
+Router.post('/video-review', reviewVideo);
 
 export default Router;

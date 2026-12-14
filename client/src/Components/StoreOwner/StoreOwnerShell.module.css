@@ -743,3 +743,21 @@
 }
 .impExit:hover { background: #e6f4f4; }
 .impExit:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+
+/* A thin rule between groups of menu items. */
+.navSeparator {
+  height: 1px;
+  background: #e5e7eb;
+  margin: 8px 18px;
+  flex-shrink: 0;
+}
+
+/* The signed-in user's name in the breadcrumb: a long name is cut with "…" (full name on hover). */
+.crumbUser {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

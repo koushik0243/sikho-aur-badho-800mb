@@ -55,7 +55,8 @@
 .reportDesc { margin: 0; color: #5f7272; line-height: 1.5; flex: 1; }
 .reportDesc.reportDesc { font-size: 13.5px !important; }
 
-.reportActions { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid #eef3f3; }
+/* View + CSV on the first row, View PDF + Export PDF on the second */
+.reportActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 12px; border-top: 1px solid #eef3f3; }
 .btnCsv, .btnPdf {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 9px 14px; border-radius: 9px; font-weight: 600; cursor: pointer;

@@ -7,6 +7,7 @@ import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import s from './QuizResult.module.css';
 import QuizResultReport from './QuizResultReport';
+import OrgFilterField from '../../OrgFilterField/OrgFilterField';
 
 const BackArrow = (
   <svg viewBox="0 0 20 20" fill="currentColor">
@@ -58,14 +59,17 @@ const ChevronIcon = (
 
 /**
  * Quiz review: pick a learner, course, chapter and attempt.
- * Store owner: their own organization. Super admin passes `orgId` for any organization.
- * @param {{ orgId?: string, orgName?: string }} props
+ * Store owner: their own organization. Super admin passes `orgId` for any organization,
+ * or `orgSelect` (from useOrgSelect) to pick one on the page.
+ * @param {{ orgId?: string, orgName?: string, orgSelect?: { options: object[], value: string, loading: boolean, onChange: (id: string) => void } | null }} props
  */
-export default function QuizResult({ orgId: orgIdProp = '', orgName = '' } = {}) {
+export default function QuizResult({ orgId: orgIdProp = '', orgName = '', orgSelect = null } = {}) {
   const router = useRouter();
   const user = useSelector(selectUser);
 
   const [orgId, setOrgId] = useState(null);
+  // The page offers an organization picker and nothing is picked yet: load no learners.
+  const needsOrg = Boolean(orgSelect) && !orgIdProp;
   const [learners, setLearners] = useState([]);
   const [coursesForDrop, setCoursesForDrop] = useState([]);
   const [chapters, setChapters] = useState([]);
@@ -89,6 +93,7 @@ export default function QuizResult({ orgId: orgIdProp = '', orgName = '' } = {})
     async function load() {
       setLoadingBase(true);
       try {
+        if (needsOrg) return;
         let resolvedOrgId = orgIdProp ? String(orgIdProp) : (user?.orgId ? String(user.orgId) : null);
         if (!resolvedOrgId) {
           const uid = user?._id || user?.id;
@@ -111,7 +116,7 @@ export default function QuizResult({ orgId: orgIdProp = '', orgName = '' } = {})
     }
     if (user) load();
     return () => { cancelled = true; };
-  }, [user?._id, orgIdProp]);
+  }, [user?._id, orgIdProp, needsOrg]);
 
 // ── Courses: only the selected learner's own courses (none until a learner is picked) ──
   useEffect(() => {
@@ -237,6 +242,7 @@ export default function QuizResult({ orgId: orgIdProp = '', orgName = '' } = {})
       <div className={s.filterCard}>
         <p className={s.filterMeta}>Quiz Review</p>
         <h2 className={s.filterTitle}>Quiz Result{orgName ? ` — ${orgName}` : ''}</h2>
+        {orgSelect && <OrgFilterField styles={s} chevron={ChevronIcon} {...orgSelect} />}
         <div className={s.filterRow}>
           <div className={s.filterGroup}>
             <label className={s.filterLabel}>Learner</label>
@@ -245,10 +251,10 @@ export default function QuizResult({ orgId: orgIdProp = '', orgName = '' } = {})
                 className={s.select}
                 value={selectedLearner}
                 onChange={e => { setSelectedLearner(e.target.value); setSelectedCourse(''); setCoursesForDrop([]); }}
-                disabled={loadingBase}
+                disabled={loadingBase || needsOrg}
               >
                 <option value="">
-                  {loadingBase ? 'Loading learners…' : '— Select a learner —'}
+                  {needsOrg ? '— Select an organization first —' : loadingBase ? 'Loading learners…' : '— Select a learner —'}
                 </option>
                 {learners.map(l => {
                   const uid = String(l._id || '');

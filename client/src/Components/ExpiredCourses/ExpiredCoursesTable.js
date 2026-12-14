@@ -22,6 +22,7 @@ function toRow(run) {
   const quizzes = snap.quizzes ? `${snap.quizPassed ?? 0}/${snap.quizzes}` : '—';
   return {
     id: String(run._id),
+    courseId: String(run.courseId?._id || run.courseId || ''),
     title: run.courseId?.title || run.courseTitle || 'Course',
     assigned: dateText(run.assignedAt),
     ended: dateText(run.expiresAt || run.endedAt),
@@ -37,17 +38,19 @@ function toRow(run) {
  * A learner's expired courses: earlier runs kept when a course's access ended and it was
  * assigned again (or removed). Shows what each run achieved when it ended. Renders nothing
  * while loading or when the learner has none.
- * @param {{ userId: string, className?: string, flush?: boolean }} props  flush: no top margin (inside a gap layout)
+ * @param {{ userId: string, courseId?: string, className?: string, flush?: boolean }} props
+ *   courseId: only that course's runs; flush: no top margin (inside a gap layout)
  */
-export default function ExpiredCoursesTable({ userId, className = '', flush = false }) {
-  const [rows, setRows] = useState([]);
+export default function ExpiredCoursesTable({ userId, courseId = '', className = '', flush = false }) {
+  const [all, setAll] = useState([]);
+  const rows = courseId ? all.filter(r => r.courseId === courseId) : all;
 
   useEffect(() => {
     if (!userId) return undefined;
     let cancelled = false;
     apiServiceHandler('GET', `course-assignment/expired?userId=${userId}&t=${Date.now()}`)
-      .then(res => { if (!cancelled) setRows((Array.isArray(res?.data) ? res.data : []).map(toRow)); })
-      .catch(() => { if (!cancelled) setRows([]); });
+      .then(res => { if (!cancelled) setAll((Array.isArray(res?.data) ? res.data : []).map(toRow)); })
+      .catch(() => { if (!cancelled) setAll([]); });
     return () => { cancelled = true; };
   }, [userId]);
 

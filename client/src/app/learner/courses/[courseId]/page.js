@@ -17,8 +17,9 @@ import { recordCourseCompletion, completedChapterIdSet } from '../../../../Compo
 import {
   unansweredIndexes, nextUnansweredCycling, prevUnansweredCycling, answersForTimeUp,
 } from '../../../../Components/Learner/QuestionFlow';
-import { uploadAssignmentVideo, checkSubmissionFile, formatBytes, formatDayDate, videoComments, loadSubmissionVideo, pauseOtherVideos, SUBMISSION_ACCEPT, SUBMISSION_UPLOAD_NOTE, videoLimitOf } from '../../../../lib/assignmentSubmission';
+import { uploadAssignmentVideo, checkSubmissionFile, formatBytes, formatDayDate, videoComments, loadSubmissionVideo, pauseOtherVideos, SUBMISSION_ACCEPT, SUBMISSION_UPLOAD_NOTE, MAX_SUBMISSION_LABEL, videoLimitOf } from '../../../../lib/assignmentSubmission';
 import s from "./CourseView.module.css";
+import { useLearnerCrumb } from '../../../../Components/Learner/learnerCrumb';
 
 const BackArrow = (
   <svg viewBox="0 0 20 20" fill="currentColor">
@@ -1771,7 +1772,7 @@ const isAssignmentDone = rec => Boolean(rec) && (rec.review?.status === 'approve
 
 // ── AssignmentPanel ───────────────────────────────────────────────────────────
 // 1. Download the assignment. 2. Upload videos of the finished work — one at a time,
-//    each ≤ 2 GB; "add more" by uploading again. 3. A super admin or the learner's store
+//    each ≤ 800 MB; "add more" by uploading again. 3. A super admin or the learner's store
 //    owner reviews them: "complete" finishes the homework (the chapter can then complete),
 //    "re-upload" asks for another video. Until it is approved the chapter stays open.
 const fmtShortDate = d => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
@@ -1820,7 +1821,15 @@ function SubmittedVideoTile({ recordId, video, latest, courseId, topicId, canDel
       </div>
       <div className={s.vidInfo}>
         <div className={s.vidTop}>
-          <span className={s.vidLabel}>Video {video.n}{latest ? ' · latest' : ''}</span>
+          <span className={s.vidLabel}>
+            Video {video.n}{latest ? ' · latest' : ''}
+            {video.decision && (
+              <span className={`${s.vidDecision} ${video.decision.status === 'approved' ? s.vidDecisionOk : s.vidDecisionBad}`}
+                title={video.decision.reviewerName ? `by ${video.decision.reviewerName}` : undefined}>
+                {video.decision.status === 'approved' ? 'Approved' : 'Rejected'}
+              </span>
+            )}
+          </span>
           <span className={s.vidTopRight}>
             <span className={s.vidMeta}>{formatBytes(video.size)} · {fmtShortDate(video.uploadedAt)}</span>
             {canDelete && !confirming && (
@@ -2070,7 +2079,7 @@ function AssignmentPanel({ topic, courseId, record, onSubmitted, continueLabel, 
           <h4 id={`up-h-${topic._id}`} className={s.asgHeading}>Upload Assignment Videos</h4>
           {!atLimit && (
             <p className={s.asgHint}>
-              Choose one video ({SUBMISSION_UPLOAD_NOTE}) and click Upload.
+              Choose one video ({SUBMISSION_UPLOAD_NOTE}, max size <strong>{MAX_SUBMISSION_LABEL}</strong> per video) and click Upload.
               {limit > 1 ? ' Use “+ Add More” to upload the next one.' : ''}
               {' '}You can upload <strong>{limit} video{limit === 1 ? '' : 's'}</strong> for this assignment{left < limit ? ` — ${left} left` : ''}.
             </p>
@@ -2127,6 +2136,7 @@ export default function CourseDetailPage({ params }) {
   const router   = useRouter();
 
   const [course,       setCourse]       = useState(null);
+  useLearnerCrumb(course?.title); // top bar: "<learner> / <course title>"
   const [courseDeleted, setCourseDeleted] = useState(false); // deleted by the super admin: can't be opened
   const [accessEnded,  setAccessEnded]  = useState(''); // the server's "Your access … ended on <date>." (403)
   const [access,       setAccess]       = useState(() => accessStatus(null)); // validity shown in the header

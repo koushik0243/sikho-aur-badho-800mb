@@ -96,8 +96,20 @@ const SECTIONS = [
       },
       { id: 'organizations-separator-2', separator: true },
       {
+        id: 'aptitude-result', label: 'Aptitude Result', path: '/superadmin/aptitude-result',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 11-4 0zM12 14c.015-.34.208-.646.477-.859a4 4 0 10-4.954 0c.27.213.462.519.476.859h4.002z" /></svg>,
+      },
+      {
+        id: 'quiz-result', label: 'Quiz Result', path: '/superadmin/quiz-result',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
+      },
+      {
         id: 'assignment-result', label: 'Assignment Result', path: '/superadmin/assignment-result',
         icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V6zM14.553 7.106A1 1 0 0014 8v4a1 1 0 00.553.894l2 1A1 1 0 0018 13V7a1 1 0 00-1.447-.894l-2 1z" /></svg>,
+      },
+      {
+        id: 'course-certificate', label: 'Certificate', path: '/superadmin/course-certificate',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M6 2a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V6.414A2 2 0 0015.414 5L13 2.586A2 2 0 0011.586 2H6zm4 12a2 2 0 100-4 2 2 0 000 4zm-1 1.5v3.5l1-1 1 1v-3.5a3.5 3.5 0 01-2 0z" clipRule="evenodd" /></svg>,
       },
     ],
   },
@@ -172,6 +184,10 @@ const SECTIONS = [
       {
         id: 'report-trainees', label: 'Trainees', path: '/superadmin/reports/trainees',
         icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z" /></svg>,
+      },
+      {
+        id: 'report-learners', label: 'Learners', path: '/superadmin/reports/learners',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" /></svg>,
       },
       {
         id: 'report-test-performance', label: 'Test Performance', path: '/superadmin/reports/test-performance',
@@ -288,7 +304,7 @@ const Icon = {
 /**
  * @param {{ children: React.ReactNode, activeSection?: string, pageCrumb?: string }} props
  *   pageCrumb: optional last breadcrumb after the section, e.g. the course being edited
- *   ("Super Admin / Course Builder / My Course"); the section then links back to its list.
+ *   ("<name> / Course Builder / My Course"); the section then links back to its list.
  */
 export default function SuperAdminShell({ children, activeSection: pageSection = 'dashboard', pageCrumb }) {
   const activeSection = MENU_ALIASES[pageSection] || pageSection;
@@ -461,7 +477,8 @@ export default function SuperAdminShell({ children, activeSection: pageSection =
             <img src="/logo.png" alt="sikhoaurbadho" className={s.logoImg} />
           </div>
           <nav className={s.breadcrumb} aria-label="Breadcrumb">
-            Super Admin / {pageCrumb ? (
+            {/* The signed-in user's name ("Super Admin" until it is known, to match the server render) */}
+            <span className={s.crumbUser} title={mounted ? userName : undefined}>{mounted ? userName : 'Super Admin'}</span> / {pageCrumb ? (
               <>
                 {activeItem?.path
                   ? <Link href={activeItem.path} className={s.breadcrumbLink}>{currentPageLabel}</Link>

@@ -291,15 +291,16 @@ export default function OrdersList() {
                 <th style={sortable} onClick={() => toggleSort('credit_amount')}>Amount{sortArrow('credit_amount')}</th>
                 <th style={sortable} onClick={() => toggleSort('purchase_date')}>Purchase Date{sortArrow('purchase_date')}</th>
                 <th style={sortable} onClick={() => toggleSort('payment_gateway')}>Gateway{sortArrow('payment_gateway')}</th>
+                <th>Invoice Generated</th>
                 <th>Status</th>
                 <th>Action</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <SkeletonRows columns={10} />
+                <SkeletonRows columns={11} />
               ) : pageRows.length === 0 ? (
-                <tr className={s.emptyRow}><td colSpan={10}><EmptyState>{hasFilters ? 'No orders match these filters.' : 'No orders found.'}</EmptyState></td></tr>
+                <tr className={s.emptyRow}><td colSpan={11}><EmptyState>{hasFilters ? 'No orders match these filters.' : 'No orders found.'}</EmptyState></td></tr>
               ) : pageRows.map((o, idx) => (
                 <tr key={o._id}>
                   <td className={s.checkTd}>
@@ -320,6 +321,8 @@ export default function OrdersList() {
                   <td className={s.colAmount}>{fmtAmount(o.credit_amount)}</td>
                   <td className={s.colMuted}>{fmtDate(o.purchase_date)}</td>
                   <td><span className={s.colGateway}>{o.payment_gateway || '—'}</span></td>
+                  {/* Yes once a live invoice exists for the order (invoice_generated, from the server) */}
+                  <td>{o.invoice_generated ? <span className={s.badgeSuccess}>Yes</span> : <span className={s.badgeCanceled}>No</span>}</td>
                   <td><StatusBadge status={o.status} /></td>
                   <td>
                     <div className={s.actions}>

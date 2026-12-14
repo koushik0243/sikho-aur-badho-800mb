@@ -37,6 +37,9 @@
 
 .filterGroup { display: flex; flex-direction: column; gap: 6px; width: 320px; max-width: 100%; }
 
+/* Two dropdowns side by side (Quiz / Assignment Results); they wrap on narrow screens. */
+.filterGroups { display: flex; flex-wrap: wrap; gap: 16px; max-width: 100%; }
+
 .filterLabel { font-size: 12px; font-weight: 600; color: #4a6060; }
 
 .selectWrap { position: relative; }

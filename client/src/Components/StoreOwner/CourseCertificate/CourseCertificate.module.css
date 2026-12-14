@@ -247,3 +247,13 @@
 .filterGroup.filterGroup.filterGroup :is(label, select, option, input, textarea, button, span:not(:has(*))) {
   font-size: 15px !important;
 }
+
+/* Super admin: Organization joins Learner and Course in one row; the header stacks
+   sooner so the three fields keep a usable width. */
+.filterRow.filterRow3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1280px) {
+  .head.headWithOrg { grid-template-columns: 1fr; align-items: stretch; }
+}
+@media (max-width: 640px) {
+  .filterRow.filterRow3 { grid-template-columns: 1fr; }
+}

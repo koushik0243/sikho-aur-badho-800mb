@@ -38,13 +38,26 @@ export function billingFromOrg(org = {}) {
   };
 }
 
-const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+export const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const isIndia = (country) => /^\s*india\s*$/i.test(country || 'India');
 
 /** The billing details as shipping details ("Same as billing address"): no PO number. */
 export function shippingFromBilling(b) {
   const { po_number: _po, ...ship } = b;
   return ship;
+}
+
+/**
+ * The problem with a GSTIN ('' when it is blank or fine): its format, and that its first two
+ * digits are the GST code of `state` (when the state is known).
+ */
+export function gstNoError(gstNo, state) {
+  const gst = String(gstNo || '').replace(/\s/g, '').toUpperCase();
+  if (!gst) return '';
+  if (!GSTIN_RE.test(gst)) return 'GSTIN must be 15 characters, e.g. 09ABCDE1234F1Z5.';
+  const code = gstStateCode(state);
+  if (code && gst.slice(0, 2) !== code) return `This GSTIN is for state code ${gst.slice(0, 2)}; ${state} is ${code}.`;
+  return '';
 }
 
 /**
@@ -63,14 +76,8 @@ export function billingErrors(b, { nameLabel = 'Billing name' } = {}) {
       e.pincode = isIndia(b.country) ? 'Enter a 6-digit pincode.' : 'Enter a valid postal code.';
     }
   }
-  const gst = b.gst_no.replace(/\s/g, '').toUpperCase();
-  if (gst) {
-    if (!GSTIN_RE.test(gst)) e.gst_no = 'GSTIN must be 15 characters, e.g. 09ABCDE1234F1Z5.';
-    else {
-      const code = gstStateCode(b.state);
-      if (code && gst.slice(0, 2) !== code) e.gst_no = `This GSTIN is for state code ${gst.slice(0, 2)}; ${b.state} is ${code}.`;
-    }
-  }
+  const gstError = gstNoError(b.gst_no, b.state);
+  if (gstError) e.gst_no = gstError;
   return e;
 }
 

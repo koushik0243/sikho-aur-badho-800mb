@@ -16,6 +16,17 @@ const VideoCommentSchema = new mongoose.Schema({
   reviewedAt:   { type: Date, default: null },
 }, { _id: false });
 
+// Approve / Reject on one video, by a super admin or the learner's store owner. Either of
+// them can change it (the latest decision stands); each sees who decided. It is a note on
+// the video only — the homework is complete only through the assignment's own `review`.
+const VideoDecisionSchema = new mongoose.Schema({
+  status:       { type: String, enum: ['approved', 'rejected'], required: true },
+  reviewedBy:   { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  reviewerName: { type: String, default: '' },
+  reviewerRole: { type: String, enum: ['superadmin', 'owner'], default: 'superadmin' },
+  reviewedAt:   { type: Date, default: null },
+}, { _id: false });
+
 const SubmissionSchema = new mongoose.Schema({
   file:         { type: String, required: true },  // file name inside private/assignment-submissions
   originalName: { type: String, default: '' },
@@ -29,6 +40,8 @@ const SubmissionSchema = new mongoose.Schema({
   comments:     { type: [VideoCommentSchema], default: undefined },
   // The latest comment (older records only have this one).
   comment:      { type: VideoCommentSchema, default: null },
+  // Approve / Reject on this video (null = not decided yet).
+  decision:     { type: VideoDecisionSchema, default: null },
 }, { _id: false });
 
 const ReviewSchema = new mongoose.Schema({

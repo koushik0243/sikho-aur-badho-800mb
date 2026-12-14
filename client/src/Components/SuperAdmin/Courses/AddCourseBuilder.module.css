@@ -1139,19 +1139,6 @@
 
 .quizLessonContext strong { color: #0b7b7b; font-weight: 600; }
 
-/* Which lesson a Selected Question came from */
-.quizQALessonTag {
-  display: block;
-  margin-top: 3px;
-  font-size: 11px;
-  color: #6b7280;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.quizQALessonTag::before { content: 'Lesson: '; color: #9ca3af; }
-
 /* ── Generate button ── */
 .btnGenerate {
   display: flex;

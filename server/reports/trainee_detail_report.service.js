@@ -1,19 +1,80 @@
 import mongoose from 'mongoose';
 import { loadEnrollments, DROPOUT_DAYS } from './trainee_report.service.js';
 import { getMyProgressReport } from './my_progress_report.service.js';
+import { allVideos, isHomeworkDone } from '../topic_activity/topic_activity.model.js';
 
 const { ObjectId } = mongoose.Types;
 const oid = (v) => String(v || '');
+
+/**
+ * The selected course's own details: access dates and every homework assignment with the
+ * learner's videos and review (Report → Learners with a course picked).
+ * @returns {Promise<object>} { courseId, title, enrolled, assignedAt, expiresAt, assignments[] }
+ */
+async function courseDetail(db, learnerId, courseId) {
+  const userId = new ObjectId(learnerId);
+  const cId = new ObjectId(courseId);
+  const [course, enrollment, chapters, topics] = await Promise.all([
+    db.collection('courses').findOne({ _id: cId }, { projection: { title: 1 } }),
+    db.collection('course_assignments').findOne({ userId, courseId: cId }, { projection: { attemptedAt: 1, expiresAt: 1 } }),
+    db.collection('chapters').find({ courseId: { $in: [cId, courseId] }, deletedAt: null }).project({ title: 1, order: 1 }).toArray(),
+    db.collection('topics').find({ courseId: cId, deletedAt: null, video_type: { $regex: /^assignment$/i } })
+      .project({ title: 1, chapterId: 1, order: 1 }).toArray(),
+  ]);
+  const records = topics.length
+    ? await db.collection('topic_activities').find({ userId, type: 'assignment_done', topicId: { $in: topics.map(t => t._id) } })
+      .project({ topicId: 1, submission: 1, videos: 1, review: 1 }).toArray()
+    : [];
+  const recordOf = new Map(records.map(r => [oid(r.topicId), r]));
+  const chapterOf = new Map(chapters.map(c => [oid(c._id), c]));
+
+  const assignments = topics.map(t => {
+    const r = recordOf.get(oid(t._id));
+    const videos = allVideos(r);
+    const ch = chapterOf.get(oid(t.chapterId));
+    let status = 'not_submitted';
+    if (r && isHomeworkDone(r)) status = 'approved';
+    else if (r?.review?.status === 'reupload') status = 'reupload';
+    else if (videos.length) status = 'pending';
+    const lastUploadAt = videos.reduce((m, v) => (v.uploadedAt && (!m || v.uploadedAt > m) ? v.uploadedAt : m), null);
+    return {
+      topicId: oid(t._id),
+      title: t.title || 'Assignment',
+      chapter: ch?.title || 'Chapter',
+      chapterOrder: ch?.order ?? 0,
+      order: t.order ?? 0,
+      videos: videos.length,
+      videosApproved: videos.filter(v => v.decision?.status === 'approved').length,
+      videosRejected: videos.filter(v => v.decision?.status === 'rejected').length,
+      status, // approved | pending | reupload | not_submitted
+      reviewerName: r?.review?.reviewerName || null,
+      reviewedAt: r?.review?.reviewedAt || null,
+      lastUploadAt,
+    };
+  }).sort((a, b) => a.chapterOrder - b.chapterOrder || a.order - b.order)
+    .map(({ chapterOrder, order, ...rest }) => rest);
+
+  return {
+    courseId: oid(cId),
+    title: course?.title || 'Course',
+    enrolled: Boolean(enrollment),
+    assignedAt: enrollment?.attemptedAt || null,
+    expiresAt: enrollment?.expiresAt || null,
+    assignments,
+  };
+}
 
 /**
  * One learner, for the super admin: who they are, and per enrolled course the
  * progress / status (as on the Trainees report), chapters and best quiz scores.
  * Reuses the Trainees report's enrollments (status incl. dropout, last activity,
  * organization) and the learner's own progress report (chapters, phases, tests).
- * @param {{ learnerId: string }} params
+ * With `courseId`, everything is about that one course, plus its `course` details
+ * (access dates and homework assignments).
+ * @param {{ learnerId: string, courseId?: string | null }} params
  * @returns {Promise<object | null>} null when the user doesn't exist (or was deleted)
  */
-export async function getTraineeDetailReport({ learnerId }) {
+export async function getTraineeDetailReport({ learnerId, courseId = null }) {
   const db = mongoose.connection.db;
   const user = await db.collection('users').findOne(
     { _id: new ObjectId(learnerId), deletedAt: null },
@@ -21,10 +82,12 @@ export async function getTraineeDetailReport({ learnerId }) {
   );
   if (!user) return null;
 
-  const [{ rows }, progress, org] = await Promise.all([
-    loadEnrollments({ userId: learnerId }),
-    getMyProgressReport({ userId: learnerId }),
+  const one = courseId && ObjectId.isValid(courseId) ? String(courseId) : undefined;
+  const [{ rows }, progress, org, course] = await Promise.all([
+    loadEnrollments({ userId: learnerId, courseId: one }),
+    getMyProgressReport({ userId: learnerId, courseId: one }),
     ObjectId.isValid(user.orgId) ? db.collection('organizations').findOne({ _id: new ObjectId(user.orgId) }, { projection: { org_name: 1 } }) : null,
+    one ? courseDetail(db, learnerId, one) : null,
   ]);
 
   const enrollment = new Map(rows.map(r => [r.courseId, r]));
@@ -89,6 +152,7 @@ export async function getTraineeDetailReport({ learnerId }) {
       attempts: c.attempts, bestScore: c.bestScore, progress: c.progress, status: c.status, result: c.result,
     })),
     tests: progress.tests,
+    course, // null = every course
     generatedAt: new Date(),
   };
 }

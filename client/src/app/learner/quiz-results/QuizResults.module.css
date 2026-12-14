@@ -1,0 +1,13 @@
+/* Quiz Results reuses the Aptitude Results styles; these add what a quiz needs on top. */
+
+/* Pass / fail instead of the aptitude levels. */
+.resultCard_passed { color: #16a34a; }
+.resultCard_failed { color: #dc2626; }
+
+.scoreCircle_passed { border-color: #16a34a; background: #dcfce7; }
+.scoreCircle_failed { border-color: #dc2626; background: #fee2e2; }
+.scoreCircle_passed .scoreNum, .scoreCircle_passed .scoreOutOf { color: #16a34a; }
+.scoreCircle_failed .scoreNum, .scoreCircle_failed .scoreOutOf { color: #b91c1c; }
+
+.status_passed { background: #dcfce7; color: #16a34a; }
+.status_failed { background: #fee2e2; color: #b91c1c; }

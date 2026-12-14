@@ -4,6 +4,7 @@ import apiServiceHandler from '../../../service/apiService';
 import useDepartments from '../../../hooks/useDepartments';
 import useDesignations from '../../../hooks/useDesignations';
 import PasswordInput from '../../PasswordInput/PasswordInput';
+import { whatsappProblem, phoneInput } from '../../../lib/phone';
 
 // Learner details — the same fields, labels and hints as the store owner's
 // Add Learner form, shared by SuperAdmin → User → Add / Edit.
@@ -58,7 +59,8 @@ export function validateLearner(form, { passwordRequired }) {
   if (!form.name.trim()) e.name = 'Name is required.';
   if (!form.email.trim()) e.email = 'Email is required.';
   else if (!EMAIL_RE.test(form.email.trim())) e.email = 'Enter a valid email address.';
-  if (!form.whatsapp_no.trim()) e.whatsapp_no = 'WhatsApp No is required.';
+  const whatsappError = whatsappProblem(form.whatsapp_no, { required: true });
+  if (whatsappError) e.whatsapp_no = whatsappError;
   if (passwordRequired && !form.password) e.password = 'Temporary password is required.';
   else if (form.password && form.password.length < PASSWORD_MIN) e.password = `Minimum ${PASSWORD_MIN} characters.`;
   if (form.password || passwordRequired) {
@@ -117,7 +119,8 @@ export default function LearnerFields({ form, setField, errors, s, isEdit = fals
 
       <div className={s.formGroup}>
         <label>WhatsApp No <span className={s.required}>*</span></label>
-        <input className={s.input} type="tel" placeholder="e.g. +91 98765 43210" autoComplete="off" {...bind('whatsapp_no')} />
+        <input className={s.input} type="tel" inputMode="tel" placeholder="e.g. +91 9876543210" autoComplete="off"
+          value={form.whatsapp_no} onChange={e => setField('whatsapp_no', phoneInput(e.target.value))} />
         {errors.whatsapp_no ? <p className={s.errorMsg}>{errors.whatsapp_no}</p>
           : <p className={s.fieldHint}>Used for course reminders and alerts</p>}
       </div>

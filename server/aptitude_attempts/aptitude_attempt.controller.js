@@ -1,6 +1,8 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import * as Service from './aptitude_attempt.service.js';
 import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
+import { canViewLearner } from '../_helpers/canViewLearner.js';
 
 const Router = express.Router();
 
@@ -43,7 +45,27 @@ const list = async (req, res, next) => {
   }
 };
 
+// GET /aptitude-attempt/learner?userId=&courseId= → one learner's aptitude attempts on a
+// course, newest first (super admin: any learner; store owner / org admin: their own
+// organization's learners — the Aptitude Result page).
+const learnerAttempts = async (req, res, next) => {
+  try {
+    const { userId, courseId } = req.query;
+    if (!mongoose.isValidObjectId(userId) || !mongoose.isValidObjectId(courseId)) {
+      return res.status(400).json({ status: 400, message: 'Valid userId and courseId are required.' });
+    }
+    if (!(await canViewLearner(req.user, userId))) {
+      return res.status(403).json({ status: 403, message: 'Not allowed to view this learner.' });
+    }
+    const data = await Service.listAttempts({ userId, courseId });
+    res.status(200).json({ status: 200, message: 'Success.', data });
+  } catch (error) {
+    next(error);
+  }
+};
+
 Router.post('/submit', submit);
 Router.get('/list',     list);
+Router.get('/learner',  learnerAttempts);
 
 export default Router;

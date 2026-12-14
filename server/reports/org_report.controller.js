@@ -7,6 +7,7 @@ import { getOrgPurchasesReport } from './org_purchases_report.service.js';
 import { getOrgSummaryReport as getOrgSummaryReportUncached } from './org_summary_report.service.js';
 import { EXPORT_KEYS, getOrgExportCounts as getOrgExportCountsUncached, getOrgExportRows as getOrgExportRowsUncached } from './org_exports_report.service.js';
 import { readPaging, pageSections, DONE_FILTERS } from './org_report_paging.js';
+import { getTraineeDetailReport } from './trainee_detail_report.service.js';
 import { cachedReport } from '../_helpers/reportCache.js';
 
 // Reports are reused briefly and concurrent identical requests share one build (_helpers/reportCache.js).
@@ -16,6 +17,7 @@ const getOrgTestResultsReport = cachedReport('org:getOrgTestResultsReport', 30 *
 const getOrgSummaryReport = cachedReport('org:getOrgSummaryReport', 30 * 1000, getOrgSummaryReportUncached);
 const getOrgExportCounts = cachedReport('org:getOrgExportCounts', 30 * 1000, getOrgExportCountsUncached);
 const getOrgExportRows = cachedReport('org:getOrgExportRows', 30 * 1000, getOrgExportRowsUncached);
+const getLearnerReport = cachedReport('org:getLearnerReport', 30 * 1000, getTraineeDetailReport);
 
 // The tables each report pages with ?limit=&page=&<table>Page= (org_report_paging.js; without
 // them the full report is sent). The full report is cached per filter
@@ -168,6 +170,28 @@ const exportRows = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+// GET /org-report/learners/:learnerId?courseId= — one learner's full report (the super admin's
+// trainee report; with courseId only that course, plus its access dates and homework),
+// only for a learner of the owner's own organization.
+const learnerReport = async (req, res, next) => {
+  try {
+    const { learnerId } = req.params;
+    const courseId = typeof req.query.courseId === 'string' && req.query.courseId ? req.query.courseId : null;
+    if (!mongoose.isValidObjectId(learnerId)) return badRequest(res, 'Invalid learner.');
+    if (courseId && !/^[a-f\d]{24}$/i.test(courseId)) return badRequest(res, 'Invalid course.');
+    const { ObjectId } = mongoose.Types;
+    // orgId is stored as an ObjectId (or, on old records, a string).
+    const member = await mongoose.connection.db.collection('users').findOne(
+      { _id: new ObjectId(learnerId), deletedAt: null, orgId: { $in: [new ObjectId(req.orgId), req.orgId] } },
+      { projection: { _id: 1 } },
+    );
+    if (!member) return res.status(404).json({ status: 404, message: 'Learner not found.' });
+    const data = await getLearnerReport({ learnerId, courseId });
+    if (!data) return res.status(404).json({ status: 404, message: 'Learner not found.' });
+    res.status(200).json({ status: 200, message: 'Successfully fetched.', data });
+  } catch (error) { next(error); }
+};
+
 Router.use(requireOrgOwner);
 Router.get('/employees', employeesReport);
 Router.get('/progress', progressReport);
@@ -176,5 +200,6 @@ Router.get('/purchases', purchasesReport);
 Router.get('/summary', summaryReport);
 Router.get('/exports', exportCounts);
 Router.get('/exports/:key', exportRows);
+Router.get('/learners/:learnerId', learnerReport);
 
 export default Router;

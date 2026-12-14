@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
+import { STORE_NAME_CHANGED } from '../useStoreName';
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import pageStyles from "./StoreProfile.module.css";
 import { withFormKit } from '../PageKit/PageKit';
@@ -268,6 +269,7 @@ export default function StoreProfilePage() {
       setPassword('');
       setConfirmPassword('');
       setStatus({ type: 'success', message: 'Profile saved successfully.' });
+      window.dispatchEvent(new Event(STORE_NAME_CHANGED)); // the top bar shows the store name
     } catch (err) {
       setStatus({ type: 'error', message: err?.message || 'Failed to save. Please try again.' });
     } finally {

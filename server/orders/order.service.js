@@ -101,6 +101,20 @@ export const listOrder = async (filters = {}) => {
  * One page of orders, sorted on the server by a whitelisted column (ORDER_SORTS, ascending
  * unless dir is 'desc'); rows come back populated like listOrder's.
  */
+/**
+ * Adds invoice_generated to each order: true when a live (not deleted) invoice exists for it.
+ * Looked up from the invoices themselves, since an order's invoice_id stays set after its
+ * invoice is deleted (and invoice_no is reserved before any invoice exists).
+ */
+const markInvoiced = async (orders) => {
+    if (!orders.length) return orders;
+    const ids = orders.map(o => o._id);
+    const invoiced = await mongoose.connection.db.collection('invoices')
+        .distinct('order_id', { order_id: { $in: ids }, deletedAt: null });
+    const has = new Set(invoiced.map(String));
+    return orders.map(o => ({ ...o, invoice_generated: has.has(String(o._id)) }));
+};
+
 export const listOrderPagination = async (page, limit, filters = {}, { sort, dir } = {}) => {
     try {
         const spec = Object.hasOwn(ORDER_SORTS, sort) ? ORDER_SORTS[sort] : ORDER_DEFAULT_SORT;
@@ -108,7 +122,8 @@ export const listOrderPagination = async (page, limit, filters = {}, { sort, dir
             { $match: buildQuery(filters) },
             ...sortedPageStages(spec, dir, page, limit),
         ]);
-        return await Order.populate(rows, POPULATE_REFS.map(ref => ({ ...ref, options: { lean: true } })));
+        const populated = await Order.populate(rows, POPULATE_REFS.map(ref => ({ ...ref, options: { lean: true } })));
+        return await markInvoiced(populated);
     } catch (error) {
         throw error;
     }

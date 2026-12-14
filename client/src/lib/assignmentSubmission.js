@@ -3,16 +3,17 @@ import { API_URL } from './constant';
 import { getAuthToken, clearGetCache } from '../service/apiService';
 import { getMediaToken, NO_MEDIA_TOKEN } from './mediaToken';
 import { ensureActiveSession, forceLogout } from '../utils/authSession';
-import { MAX_VIDEO_BYTES, MAX_VIDEO_LABEL, VIDEO_ACCEPT, VIDEO_UPLOAD_NOTE, videoFileProblem } from './videoUpload';
+import { SUBMISSION_VIDEO_LIMIT, VIDEO_ACCEPT, VIDEO_UPLOAD_NOTE, videoFileProblem } from './videoUpload';
 
 // Homework submissions: the learner uploads a video of the finished assignment
-// (the app-wide rule, lib/videoUpload.js: MP4, WebM, MOV, AVI or MKV, up to 2 GB);
+// (lib/videoUpload.js: MP4, WebM, MOV, AVI or MKV, up to 800 MB — SUBMISSION_VIDEO_LIMIT);
 // the learner, super admins and the learner's store owner can play it back. Videos are
 // streamed from the API with a short-lived media token (never a public URL), so even a
-// 2 GB video starts at once and can be seeked.
+// large video starts at once and can be seeked.
 
-export const MAX_SUBMISSION_BYTES = MAX_VIDEO_BYTES;
-export const MAX_SUBMISSION_LABEL = MAX_VIDEO_LABEL;
+export const MAX_SUBMISSION_BYTES = SUBMISSION_VIDEO_LIMIT.maxBytes;
+export const MAX_SUBMISSION_LABEL = SUBMISSION_VIDEO_LIMIT.maxLabel;
+/** "MP4, WebM, MOV, AVI, and MKV formats" — shown with MAX_SUBMISSION_LABEL under the learner's video picker. */
 export const SUBMISSION_UPLOAD_NOTE = VIDEO_UPLOAD_NOTE;
 export const MAX_VIDEOS_PER_ASSIGNMENT = 50;     // the highest "How many videos can upload?" allowed
 export const DEFAULT_VIDEOS_PER_ASSIGNMENT = 10; // the field's default (and for assignments saved before it existed)
@@ -71,7 +72,7 @@ export function checkSubmissionFile(file) {
   if (file && file.size > MAX_SUBMISSION_BYTES) {
     return `This video is ${formatBytes(file.size)} — it must be ${MAX_SUBMISSION_LABEL} or smaller.`;
   }
-  return videoFileProblem(file);
+  return videoFileProblem(file, SUBMISSION_VIDEO_LIMIT);
 }
 
 /**

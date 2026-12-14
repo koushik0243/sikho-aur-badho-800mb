@@ -887,3 +887,13 @@
   margin: 8px 12px;
   flex-shrink: 0;
 }
+
+/* The signed-in user's name in the breadcrumb: a long name is cut with "…" (full name on hover). */
+.crumbUser {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

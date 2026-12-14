@@ -10,7 +10,8 @@ import s from './AssignmentReview.module.css';
 
 // Homework review for one organization (super admin: any organization; store owner: their own —
 // the server enforces this): pick a learner, course and chapter, watch every video the learner
-// uploaded (free seeking) and comment on each one, then give the final review: Approved
+// uploaded (free seeking), Approve / Reject and comment on each one (super admin and store owner
+// see each other's decisions and either can change them), then give the final review: Approved
 // (complete — locked from then on) or Rejected (the learner is emailed and must upload again).
 
 const toArr = res => (Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : Array.isArray(res?.data?.data) ? res.data.data : []);
@@ -49,7 +50,60 @@ function ReviewVideo({ recordId, n }) {
 /** "TCS-TSM" → "TT", "Koushik Rudra" → "KR" */
 const initials = (name) => (String(name || 'R').split(/[\s\-_.]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('') || 'R').toUpperCase();
 
-/** One uploaded video: player (free seeking), its comments, and a box to add a comment. */
+const ROLE_LABEL = { superadmin: 'Super Admin', owner: 'Store owner' };
+
+/**
+ * Approve / Reject on one video. A super admin and the learner's store owner both see the
+ * current decision (and who made it) and can change it until the assignment is approved.
+ */
+function VideoDecision({ video, locked, canReview, learnerId, topicId, onSaved }) {
+  const [saving, setSaving] = useState('');
+  const d = video.decision;
+
+  async function decide(status) {
+    if (saving || d?.status === status) return;
+    setSaving(status);
+    try {
+      const res = await apiServiceHandler('POST', 'topic-activity/video-review', { userId: learnerId, topicId, video: video.n, status });
+      toast.success(res?.message || 'Saved.');
+      onSaved(res?.data);
+    } catch (err) {
+      toast.warning(err?.response?.data?.message || 'Could not save the decision.');
+    } finally {
+      setSaving('');
+    }
+  }
+
+  const tone = d?.status === 'approved' ? s.vDecisionApproved : d?.status === 'rejected' ? s.vDecisionRejected : '';
+  return (
+    <div className={`${s.vDecision} ${tone}`}>
+      <span className={s.vDecisionText} aria-live="polite">
+        {d ? (
+          <>
+            <strong>{d.status === 'approved' ? 'Approved' : 'Rejected'}</strong>
+            <span>by {d.reviewerName || 'Reviewer'} ({ROLE_LABEL[d.reviewerRole] || 'Reviewer'}){d.reviewedAt ? ` · ${fmtDateTime(d.reviewedAt)}` : ''}</span>
+          </>
+        ) : <span>Not approved or rejected yet.</span>}
+      </span>
+      {!locked && canReview && (
+        <div className={s.vDecisionBtns} role="group" aria-label={`Decision on Video ${video.n}`}>
+          <button type="button" aria-pressed={d?.status === 'approved'}
+            className={`${s.vDecisionBtn} ${s.vApprove} ${d?.status === 'approved' ? s.vApproveOn : ''}`}
+            disabled={Boolean(saving) || d?.status === 'approved'} onClick={() => decide('approved')}>
+            {saving === 'approved' ? 'Saving…' : d?.status === 'approved' ? 'Approved' : 'Approve'}
+          </button>
+          <button type="button" aria-pressed={d?.status === 'rejected'}
+            className={`${s.vDecisionBtn} ${s.vReject} ${d?.status === 'rejected' ? s.vRejectOn : ''}`}
+            disabled={Boolean(saving) || d?.status === 'rejected'} onClick={() => decide('rejected')}>
+            {saving === 'rejected' ? 'Saving…' : d?.status === 'rejected' ? 'Rejected' : 'Reject'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One uploaded video: player (free seeking), Approve / Reject, its comments, and a box to add a comment. */
 function VideoReviewItem({ recordId, video, latest, locked, canReview, learnerId, topicId, onSaved }) {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -88,6 +142,8 @@ function VideoReviewItem({ recordId, video, latest, locked, canReview, learnerId
           <span className={s.vSize}>{formatBytes(video.size)}</span>
         </div>
 
+        <VideoDecision video={video} locked={locked} canReview={canReview} learnerId={learnerId} topicId={topicId} onSaved={onSaved} />
+
         {(comments.length > 0 || !locked) && (
           <div className={s.vCmts}>
             <h5 className={s.vCmtsTitle}>Comments <span className={s.vCount}>{comments.length}</span></h5>
@@ -106,7 +162,7 @@ function VideoReviewItem({ recordId, video, latest, locked, canReview, learnerId
                 ))}
               </ul>
             ) : <p className={s.versionNoComment}>No comment on this video yet.</p>}
-            {/* Comment box — only where the page allows reviewing (hidden for store owners) */}
+            {/* Comment box — only where the page allows reviewing (canReview) */}
             {!locked && canReview && (
               <div className={s.vComposer}>
                 <label className={s.srOnly} htmlFor={`cm-${topicId}-${video.n}`}>Comment on Video {video.n}</label>

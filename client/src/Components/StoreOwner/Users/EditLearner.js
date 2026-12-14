@@ -8,6 +8,7 @@ import useDepartments from '../../../hooks/useDepartments';
 import useDesignations from '../../../hooks/useDesignations';
 import pageStyles from "./EditLearner.module.css";
 import { withFormKit } from '../PageKit/PageKit';
+import { whatsappProblem, phoneInput } from '../../../lib/phone';
 
 // Page styles + the shared store owner form look.
 const s = withFormKit(pageStyles);
@@ -46,6 +47,8 @@ export default function EditLearnerPage() {
   const [loading, setLoading]     = useState(true);
   const [notFound, setNotFound]   = useState(false);
   const [saving, setSaving]       = useState(false);
+  // Shown under the WhatsApp No field when its format is wrong (cleared when it is edited).
+  const [whatsappError, setWhatsappError] = useState('');
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -87,13 +90,15 @@ export default function EditLearnerPage() {
     e.preventDefault();
     if (!form.name.trim())  { toast.warning('Name is required.'); return; }
     if (!form.email.trim()) { toast.warning('Email is required.'); return; }
+    const whatsappIssue = whatsappProblem(form.whatsapp_no, { required: false });
+    if (whatsappIssue) { setWhatsappError(whatsappIssue); toast.warning(whatsappIssue); return; }
 
     setSaving(true);
     try {
       await apiServiceHandler('PUT', `user/admin/update/${id}`, {
         name: form.name.trim(),
         email: form.email.trim(),
-        whatsapp_no: form.whatsapp_no,
+        whatsapp_no: form.whatsapp_no.trim(),
         emp_id: form.employeeId,
         department: form.department,
         designation: form.designation,
@@ -158,7 +163,9 @@ export default function EditLearnerPage() {
                   </div>
                   <div className={s.fieldGroup}>
                     <label className={s.label}>WhatsApp No</label>
-                    <input className={s.input} placeholder="e.g. +91 98765 43210" value={form.whatsapp_no} onChange={set('whatsapp_no')} />
+                    <input className={s.input} type="tel" inputMode="tel" placeholder="e.g. +91 9876543210" value={form.whatsapp_no}
+                      onChange={e => { setWhatsappError(''); setForm(prev => ({ ...prev, whatsapp_no: phoneInput(e.target.value) })); }} />
+                    {whatsappError && <div className={s.fieldHint} style={{ color: '#b91c1c' }} role="alert">{whatsappError}</div>}
                   </div>
                   <div className={s.fieldGroup}>
                     <label className={s.label}>Employee ID</label>

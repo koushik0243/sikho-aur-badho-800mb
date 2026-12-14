@@ -5,6 +5,7 @@ import { dirname } from 'path';
 import multer from 'multer';
 import * as OrganizationHelper from './organization.service.js';
 import { requester, STORE_OWNER } from '../middleware/accountAccess.js';
+import { GSTIN_RE } from '../orders/order.billing.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -65,6 +66,25 @@ const ownOrgIdOf = async (req) => {
 };
 const notFound = (res) => res.status(404).json({ status: 404, message: "Organization not found." });
 
+// Address checks for create / update: only fields that were sent and are not blank (the
+// address is optional here; organization self-signup creates organizations without one).
+// Returns an error message, or '' (and tidies the sent pincode / GSTIN).
+const PINCODE_RE = /^[1-9]\d{5}$/;
+const addressProblem = (body) => {
+    if (body.org_zipcode !== undefined && body.org_zipcode !== null) {
+        const zip = String(body.org_zipcode).trim();
+        if (zip && !PINCODE_RE.test(zip)) return 'Pincode must be 6 digits and cannot start with 0.';
+        body.org_zipcode = zip;
+    }
+    if (body.org_gst_no !== undefined && body.org_gst_no !== null) {
+        const gst = String(body.org_gst_no).replace(/\s/g, '').toUpperCase();
+        if (gst && !GSTIN_RE.test(gst)) return 'GST No. must be a valid 15-character GSTIN, e.g. 09ABCDE1234F1Z5.';
+        body.org_gst_no = gst;
+    }
+    return '';
+};
+const badRequest = (res, message) => res.status(400).json({ status: 400, message });
+
 // Fields only a super admin may change.
 const ADMIN_ONLY_FIELDS = ['ownerId', 'status'];
 
@@ -82,7 +102,10 @@ const createOrganization = async (req, res, next) => {
     orgUpload(req, res, async (err) => {
         if (err) return next(err);
         try {
-            const data = await OrganizationHelper.createOrganization(parseBodyWithFiles(req));
+            const body = parseBodyWithFiles(req);
+            const problem = addressProblem(body);
+            if (problem) return badRequest(res, problem);
+            const data = await OrganizationHelper.createOrganization(body);
             res.status(200).json({ status: 200, message: "Successfully added.", data });
         } catch (error) {
             next(error);
@@ -109,6 +132,8 @@ const updateOrganization = async (req, res, next) => {
             if (ownOrgId && ownOrgId !== String(req.params.id)) return notFound(res);
             const body = parseBodyWithFiles(req);
             if (ownOrgId) ADMIN_ONLY_FIELDS.forEach(field => delete body[field]);
+            const problem = addressProblem(body);
+            if (problem) return badRequest(res, problem);
             const data = await OrganizationHelper.updateOrganization(req.params.id, body);
             res.status(200).json({ status: 200, message: "Successfully updated.", data });
         } catch (error) {

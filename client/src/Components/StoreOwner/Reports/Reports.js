@@ -5,7 +5,7 @@ import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
-import { ReportDialog, EyeIcon } from '../../SuperAdmin/Reports/ReportPdf';
+import { ReportDialog, EyeIcon, useReportPdf, PdfPreviewDialog } from '../../SuperAdmin/Reports/ReportPdf';
 import rs from '../../SuperAdmin/Reports/Report.module.css';
 import p from '../../SuperAdmin/Reports/ReportPdf.module.css';
 import s from "./Reports.module.css";
@@ -39,9 +39,13 @@ function downloadCsv(filename, rows) {
 }
 
 // colDefs: [{ key, label, width }]  — width in px (×0.75 → pt internally in jsPDF)
-async function downloadPdf(filename, title, colDefs, dataRows) {
+// output 'save' downloads the file; 'blob' returns { blob, filename } for View PDF.
+async function buildTablePdf(filename, title, colDefs, dataRows, output = 'save') {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  // The report's name in the PDF viewer (View PDF) instead of the preview's random file id.
+  doc.setProperties({ title });
+  doc.viewerPreferences({ DisplayDocTitle: true });
 
   doc.setFontSize(15);
   doc.setFont('helvetica', 'bold');
@@ -68,7 +72,36 @@ async function downloadPdf(filename, title, colDefs, dataRows) {
     doc.table(40, 68, tableData, headers, { fontSize: 9 });
   }
 
+  if (output === 'blob') return { blob: doc.output('blob'), filename };
   doc.save(filename);
+  return { filename };
+}
+
+/** One export as a PDF: `rows` when already loaded (the View dialog), otherwise fetched now. */
+async function exportPdf(key, output, rows) {
+  const { file, title, columns } = EXPORTS[key];
+  return buildTablePdf(`${file}.pdf`, title, columns, rows || await loadExport(key), output);
+}
+
+/**
+ * "View PDF" (opens the PDF in the page, with Export inside) and "Export PDF" (downloads it)
+ * for one export — the PDF is never downloaded without the admin asking for it.
+ */
+function ExportPdfButtons({ reportKey, rows, disabled }) {
+  const { title } = EXPORTS[reportKey];
+  const pdf = useReportPdf(output => exportPdf(reportKey, output, rows));
+  const off = Boolean(disabled || pdf.busy);
+  return (
+    <>
+      <button type="button" className={s.btnCsv} disabled={off} onClick={pdf.viewPdf} aria-label={`View ${title} as PDF`}>
+        <EyeIcon /> {pdf.busy === 'view' ? 'Preparing…' : 'View PDF'}
+      </button>
+      <button type="button" className={s.btnPdf} disabled={off} onClick={pdf.exportPdf} aria-label={`Export ${title} as PDF`}>
+        <DownloadIcon /> {pdf.busy === 'export' ? 'Preparing…' : 'Export PDF'}
+      </button>
+      {pdf.preview && <PdfPreviewDialog title={title} {...pdf.preview} onClose={pdf.closePreview} />}
+    </>
+  );
 }
 
 const dateText = (v) => (v ? new Date(v).toLocaleDateString('en-IN') : '');
@@ -153,22 +186,20 @@ export default function ReportsPage() {
     return () => { cancelled = true; };
   }, [userId]);
 
-  // `loaded`: rows already fetched for the View dialog (no second request).
-  async function download(key, format, loaded) {
-    setExporting(format === 'pdf' ? `${key}_pdf` : key);
+  // CSV download. `loaded`: rows already fetched for the View dialog (no second request).
+  async function downloadCsvFor(key, loaded) {
+    setExporting(key);
     try {
-      const { file, title, columns } = EXPORTS[key];
+      const { file, columns } = EXPORTS[key];
       const rows = loaded || await loadExport(key);
-      if (format === 'pdf') await downloadPdf(`${file}.pdf`, title, columns, rows);
-      else downloadCsv(`${file}.csv`, [columns.map(c => c.label), ...rows]);
+      downloadCsv(`${file}.csv`, [columns.map(c => c.label), ...rows]);
     } catch (err) {
       toast.warning(err?.message || 'Could not create the download. Please try again.');
     } finally {
       setExporting(null);
     }
   }
-  const handleCsv = (key) => download(key, 'csv');
-  const handlePdf = (key) => download(key, 'pdf');
+  const handleCsv = (key) => downloadCsvFor(key);
 
   async function view(key) {
     setViewing({ key, rows: null });
@@ -231,7 +262,7 @@ export default function ReportsPage() {
       <header className={s.pageHead}>
         <div>
           <h1 className={s.pageTitle}>Reports</h1>
-          <p className={s.pageSub}>View your organisation’s learning data, or export it as CSV (for spreadsheets) or PDF (for sharing).</p>
+          <p className={s.pageSub}>View your organisation’s learning data, or as a PDF, and export it as CSV (for spreadsheets) or PDF (for sharing) when you need it.</p>
         </div>
         {loading && <span className={s.loadingNote} role="status">Loading data…</span>}
       </header>
@@ -252,7 +283,7 @@ export default function ReportsPage() {
         <h2 id="rp-export-h" className={s.sectionTitle}>Export reports</h2>
         <div className={s.reportGrid}>
           {REPORTS.map(r => {
-            const busy = exporting === r.key || exporting === `${r.key}_pdf`;
+            const busy = exporting === r.key;
             return (
               <article key={r.key} className={s.reportCard}>
                 <div className={s.reportHead}>
@@ -282,15 +313,7 @@ export default function ReportsPage() {
                   >
                     <DownloadIcon /> {exporting === r.key ? 'Preparing…' : 'CSV'}
                   </button>
-                  <button
-                    suppressHydrationWarning
-                    className={s.btnPdf}
-                    disabled={loading || busy}
-                    onClick={() => handlePdf(r.key)}
-                    aria-label={`Download ${r.title} as PDF`}
-                  >
-                    <DownloadIcon /> {exporting === `${r.key}_pdf` ? 'Preparing…' : 'PDF'}
-                  </button>
+                  <ExportPdfButtons reportKey={r.key} disabled={loading || busy} />
                 </div>
               </article>
             );
@@ -304,7 +327,7 @@ export default function ReportsPage() {
           spec={EXPORTS[viewing.key]}
           rows={viewing.rows}
           exporting={exporting}
-          onDownload={(format) => download(viewing.key, format, viewing.rows)}
+          onCsv={() => downloadCsvFor(viewing.key, viewing.rows)}
           onClose={() => setViewing(null)}
           viewKey={viewing.key}
         />
@@ -313,9 +336,9 @@ export default function ReportsPage() {
   );
 }
 
-/** One export's rows in a table (the first PREVIEW_ROWS), with its CSV / PDF downloads. */
-function RowsDialog({ spec, rows, exporting, onDownload, onClose, viewKey }) {
-  const busy = exporting === viewKey || exporting === `${viewKey}_pdf`;
+/** One export's rows in a table (the first PREVIEW_ROWS), with CSV and View PDF / Export PDF. */
+function RowsDialog({ spec, rows, exporting, onCsv, onClose, viewKey }) {
+  const busy = exporting === viewKey;
   const shown = rows ? rows.slice(0, PREVIEW_ROWS) : [];
   const count = rows ? `${rows.length} row${rows.length === 1 ? '' : 's'}` : 'Loading…';
   return (
@@ -326,12 +349,10 @@ function RowsDialog({ spec, rows, exporting, onDownload, onClose, viewKey }) {
       onClose={onClose}
       actions={(
         <>
-          <button type="button" className={s.btnCsv} disabled={!rows || busy} onClick={() => onDownload('csv')}>
+          <button type="button" className={s.btnCsv} disabled={!rows || busy} onClick={onCsv}>
             <DownloadIcon /> {exporting === viewKey ? 'Preparing…' : 'CSV'}
           </button>
-          <button type="button" className={s.btnPdf} disabled={!rows || busy} onClick={() => onDownload('pdf')}>
-            <DownloadIcon /> {exporting === `${viewKey}_pdf` ? 'Preparing…' : 'PDF'}
-          </button>
+          <ExportPdfButtons reportKey={viewKey} rows={rows} disabled={!rows || busy} />
         </>
       )}
     >

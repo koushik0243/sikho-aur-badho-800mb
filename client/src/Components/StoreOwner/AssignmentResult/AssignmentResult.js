@@ -1,14 +1,20 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import AssignmentReview from '../../AssignmentSubmissions/AssignmentReview';
 
-/** Store owner · their organization's assignment videos and reviewers' comments (view-only). */
+/**
+ * Store owner · their organization's assignment videos: watch each one, Approve / Reject it,
+ * comment, and give the final review — the same review the super admin does (each sees the
+ * other's decisions). ?learnerId=&courseId=&chapterId= opens it already on that learner.
+ */
 export default function AssignmentResult() {
   const user = useSelector(selectUser);
+  const sp = useSearchParams();
   const [orgId, setOrgId] = useState('');
 
   // The login record usually carries orgId; otherwise read it from the user's profile.
@@ -25,6 +31,16 @@ export default function AssignmentResult() {
   }, [user]);
 
   if (!orgId) return null;
-  // View-only for store owners: the comment box and the Final review section are hidden.
-  return <AssignmentReview orgId={orgId} canReview={false} />;
+  const learnerId = sp.get('learnerId') || '';
+  const courseId = sp.get('courseId') || '';
+  const chapterId = sp.get('chapterId') || '';
+  return (
+    <AssignmentReview
+      key={`${orgId}|${learnerId}|${courseId}|${chapterId}`}
+      orgId={orgId}
+      initialLearnerId={learnerId}
+      initialCourseId={courseId}
+      initialChapterId={chapterId}
+    />
+  );
 }

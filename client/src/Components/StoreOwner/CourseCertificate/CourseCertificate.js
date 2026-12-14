@@ -6,6 +6,7 @@ import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import s from './CourseCertificate.module.css';
+import OrgFilterField from '../../OrgFilterField/OrgFilterField';
 
 const BackArrow = (
   <svg viewBox="0 0 20 20" fill="currentColor">
@@ -106,13 +107,21 @@ const ChevronIcon = (
   </svg>
 );
 
-export default function CourseCertificate() {
+/**
+ * Preview, verify and download a learner's certificate.
+ * Store owner: their own organization. Super admin passes `orgId`, or `orgSelect`
+ * (from useOrgSelect) to pick an organization on the page.
+ * @param {{ orgId?: string, orgSelect?: { options: object[], value: string, loading: boolean, onChange: (id: string) => void } | null }} props
+ */
+export default function CourseCertificate({ orgId: orgIdProp = '', orgSelect = null } = {}) {
   const router = useRouter();
   const user = useSelector(selectUser);
 
   const [learners, setLearners] = useState([]);
   const [orgCourses, setOrgCourses] = useState([]);
   const [loadingBase, setLoadingBase] = useState(true);
+  // The page offers an organization picker and nothing is picked yet: load no learners.
+  const needsOrg = Boolean(orgSelect) && !orgIdProp;
 
   const [selectedLearner, setSelectedLearner] = useState('');
   const [courseOptions, setCourseOptions] = useState([]);
@@ -147,7 +156,8 @@ export default function CourseCertificate() {
     async function load() {
       setLoadingBase(true);
       try {
-        let orgId = user?.orgId ? String(user.orgId) : null;
+        if (needsOrg) return;
+        let orgId = orgIdProp ? String(orgIdProp) : (user?.orgId ? String(user.orgId) : null);
         if (!orgId) {
           const uid = user?._id || user?.id;
           if (uid) {
@@ -177,7 +187,7 @@ export default function CourseCertificate() {
     }
     if (user) load();
     return () => { cancelled = true; };
-  }, [user?._id]);
+  }, [user?._id, orgIdProp, needsOrg]);
 
   // ── Courses assigned to the selected learner ────────────────
   useEffect(() => {
@@ -310,13 +320,14 @@ export default function CourseCertificate() {
       </button>
 
       {/* ── Header + filters ── */}
-      <header className={s.head}>
+      <header className={`${s.head}${orgSelect ? ` ${s.headWithOrg}` : ''}`}>
         <div className={s.headText}>
           <p className={s.eyebrow}>Certificates</p>
           <h1 className={s.title}>Course Certificate</h1>
           <p className={s.subtitle}>Preview, verify and download a learner&apos;s certificate for a course.</p>
         </div>
-        <div className={s.filterRow}>
+        <div className={`${s.filterRow}${orgSelect ? ` ${s.filterRow3}` : ''}`}>
+          {orgSelect && <OrgFilterField inline styles={s} chevron={ChevronIcon} {...orgSelect} />}
           <label className={s.filterGroup}>
             <span className={s.filterLabel}>Learner</span>
             <span className={s.selectWrap}>
@@ -324,9 +335,9 @@ export default function CourseCertificate() {
                 className={s.select}
                 value={selectedLearner}
                 onChange={e => setSelectedLearner(e.target.value)}
-                disabled={loadingBase}
+                disabled={loadingBase || needsOrg}
               >
-                <option value="">{loadingBase ? 'Loading learners…' : 'Select a learner'}</option>
+                <option value="">{needsOrg ? 'Select an organization first' : loadingBase ? 'Loading learners…' : 'Select a learner'}</option>
                 {learners.map(l => {
                   const uid = String(l._id || '');
                   const name = l.name || l.fullName || `${l.firstName || ''} ${l.lastName || ''}`.trim() || 'Learner';
@@ -367,11 +378,10 @@ export default function CourseCertificate() {
               <path d="M44 44l3 3 5-5" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
-          <p className={s.emptyTitle}>Choose a learner and a course</p>
+          <p className={s.emptyTitle}>{needsOrg ? 'Choose an organization, a learner and a course' : 'Choose a learner and a course'}</p>
           <ol className={s.emptySteps}>
-            <li><span>1</span>Pick a learner</li>
-            <li><span>2</span>Pick one of their courses</li>
-            <li><span>3</span>Preview and download the certificate</li>
+            {[...(needsOrg ? ['Pick an organization'] : []), 'Pick a learner', 'Pick one of their courses', 'Preview and download the certificate']
+              .map((step, i) => <li key={step}><span>{i + 1}</span>{step}</li>)}
           </ol>
         </div>
       )}

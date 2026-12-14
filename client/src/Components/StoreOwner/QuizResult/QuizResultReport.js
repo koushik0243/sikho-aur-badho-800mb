@@ -35,13 +35,21 @@ const TABS = [
   { key: 'skipped', label: 'Skipped' },
 ];
 
-function ScoreRing({ pct, passed }) {
+// Verdict colours: pass = green, fail = red, info = blue, warn = amber.
+const TONE = {
+  pass: { ring: 'ringPass', pill: 'pillPass' },
+  fail: { ring: 'ringFail', pill: 'pillFail' },
+  info: { ring: 'ringInfo', pill: 'pillInfo' },
+  warn: { ring: 'ringWarn', pill: 'pillWarn' },
+};
+
+function ScoreRing({ pct, verdict }) {
   return (
-    <div className={`${s.ring} ${passed ? s.ringPass : s.ringFail}`} style={{ '--pct': pct }}
-      role="img" aria-label={`Score ${pct}%, ${passed ? 'passed' : 'failed'}`}>
+    <div className={`${s.ring} ${s[TONE[verdict.tone].ring]}`} style={{ '--pct': pct }}
+      role="img" aria-label={`Score ${pct}%, ${verdict.label}`}>
       <div className={s.ringInner}>
         <span className={s.ringPct}>{pct}%</span>
-        <span className={s.ringLbl}>{passed ? 'Passed' : 'Failed'}</span>
+        <span className={s.ringLbl}>{verdict.label}</span>
       </div>
     </div>
   );
@@ -52,9 +60,10 @@ function ScoreRing({ pct, passed }) {
  *   attempt: object, answers: Array, questionMap: Record<string, object>,
  *   learnerName: string, quizLabel: string,
  *   attemptNo: number, attemptsForTopic: number,
- * }} props
+ *   verdict?: { label: string, tone: 'pass' | 'fail' | 'info' | 'warn' },
+ * }} props — `verdict` replaces Passed / Failed (e.g. an aptitude level).
  */
-export default function QuizResultReport({ attempt, answers, questionMap, learnerName, quizLabel, attemptNo, attemptsForTopic }) {
+export default function QuizResultReport({ attempt, answers, questionMap, learnerName, quizLabel, attemptNo, attemptsForTopic, verdict: verdictProp }) {
   const [tab, setTab] = useState('all');
   const rows = answers.map((a, i) => ({ a, i, g: grade(a), q: questionMap[String(a.questionId)] }));
   const count = { all: rows.length, strong: 0, weak: 0, skipped: 0 };
@@ -62,6 +71,8 @@ export default function QuizResultReport({ attempt, answers, questionMap, learne
   const answered = rows.length - count.skipped;
   const score = Math.round(Number(attempt.totalScore || 0));
   const passed = attempt.passed === true;
+  const verdict = verdictProp || (passed ? { label: 'Passed', tone: 'pass' } : { label: 'Failed', tone: 'fail' });
+  const pillText = verdictProp ? verdict.label : (passed ? '✓ Passed' : '✕ Failed');
   const shown = tab === 'all' ? rows : rows.filter(r => r.g.kind === tab);
 
   function jumpTo(i, kind) {
@@ -77,7 +88,7 @@ export default function QuizResultReport({ attempt, answers, questionMap, learne
     <>
       {/* ── Summary ── */}
       <section className={s.summary} aria-label="Attempt summary">
-        <ScoreRing pct={score} passed={passed} />
+        <ScoreRing pct={score} verdict={verdict} />
         <div className={s.summaryMain}>
           <div className={s.summaryHead}>
             <div className={s.summaryWho}>
@@ -87,7 +98,7 @@ export default function QuizResultReport({ attempt, answers, questionMap, learne
                 Attempt {attemptNo}{attemptsForTopic > 1 ? ` of ${attemptsForTopic}` : ''} · {fmtDate(attempt.createdAt)}, {fmtTime(attempt.createdAt)}
               </p>
             </div>
-            <span className={`${s.resultPill} ${passed ? s.pillPass : s.pillFail}`}>{passed ? '✓ Passed' : '✕ Failed'}</span>
+            <span className={`${s.resultPill} ${s[TONE[verdict.tone].pill]}`}>{pillText}</span>
           </div>
 
           <div className={s.tiles}>

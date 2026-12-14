@@ -232,8 +232,24 @@ const sendAdminLoginOtpEmail = async ({ otp, email }) => {
     });
 };
 
+// A learner's WhatsApp number: 10 digits, optionally after a '+' country code (the same rule
+// as client/src/lib/phone.js). Organization owners' numbers keep their own +91 rule.
+const LEARNER_WHATSAPP_RE = /^(\+\d{1,3})?\d{10}$/; // checked with spaces and '-' removed
+const LEARNER_WHATSAPP_MESSAGE = 'Enter a 10-digit WhatsApp number, or + country code and 10 digits (digits only).';
+const LEARNER_TYPE = 'employee';
+/** True when a WhatsApp number was given (not blank) and is not in the learner format. */
+const badLearnerWhatsapp = (value) => {
+    if (value === undefined || value === null) return false;
+    const v = String(value).trim();
+    return v !== '' && !LEARNER_WHATSAPP_RE.test(v.replace(/[\s-]/g, ''));
+};
+
 const createUser = async (req, res, next) => {
     try {
+        const newUserType = req.body.user_type !== undefined ? req.body.user_type : LEARNER_TYPE;
+        if (newUserType === LEARNER_TYPE && badLearnerWhatsapp(req.body.whatsapp_no)) {
+            return res.status(400).json({ status: 400, message: LEARNER_WHATSAPP_MESSAGE });
+        }
         //check the email exist or not
         const check_email = await User.findOne({ email: req.body.email });
         if (check_email) {
@@ -360,6 +376,14 @@ const updateUser = async (req, res, next) => {
     try {
         // Strip internal auth/verification fields — these must not be freely settable via API
         const { otp, otpExpires, isVerified, ...safeBody } = req.body;
+        if (badLearnerWhatsapp(safeBody.whatsapp_no)) {
+            const userType = safeBody.user_type !== undefined
+                ? safeBody.user_type
+                : (await User.findById(req.params.id).select('user_type').lean())?.user_type;
+            if (userType === LEARNER_TYPE) {
+                return res.status(400).json({ status: 400, message: LEARNER_WHATSAPP_MESSAGE });
+            }
+        }
         const data = await UserHelper.updateUser(req.params.id, safeBody);
         res.status(200).json({ status: 200, message: "Successfully updated.", data });
     } catch (error) {

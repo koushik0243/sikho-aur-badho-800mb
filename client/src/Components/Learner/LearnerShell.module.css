@@ -199,6 +199,7 @@
   display: flex;
   align-items: center;
   gap: 24px;
+  min-width: 0;
 }
 
 .topbarLogo {
@@ -218,7 +219,12 @@
   user-select: none;
 }
 
-.breadcrumb { font-size: 13.5px; color: #9aa5b4; }
+.breadcrumb {
+  font-size: 13.5px; color: #9aa5b4;
+  /* Learner name / page (a course title can be long): one line, cut with an ellipsis. */
+  min-width: 0; max-width: 52vw;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 .breadcrumb strong { color: #1a2b2b; font-weight: 600; }
 
