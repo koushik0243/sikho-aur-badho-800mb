@@ -8,6 +8,8 @@ import { API_URL } from '../../../lib/constant';
 import SuperAdminShell from '../SuperAdminShell';
 import IndustryTypeTree from './IndustryTypeTree';
 import OrgAddressFields, { EMPTY_ORG_ADDRESS, addressErrors, appendAddress, addressFromOrg, loadIndiaCities } from './OrgAddressFields';
+import OwnerWhatsAppField from './OwnerWhatsAppField';
+import { DEFAULT_PHONE_ISO, countryByName, formatIntlPhone, intlPhoneProblem, parseIntlPhone } from '../../../lib/intlPhone';
 import sPage from "./EditOrganization.module.css";
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { withAdminKit } from '../AdminKit/AdminKit';
@@ -42,10 +44,8 @@ const OwnerIcon = (
   </svg>
 );
 
-// Optional 10-digit Indian mobile number, with or without a +91 country code
-// (matches the "+91 98765 43210" format already used elsewhere,
-// e.g. client/src/Components/StoreOwner/AddLearner/AddLearner.js).
-const WHATSAPP_NO_REGEX = /^(\+91[\s-]?)?[6-9]\d{9}$/;
+// The owner's WhatsApp No: a country calling code and the number (saved as "+91 9876543210").
+const NO_PHONE = Object.freeze({ iso: DEFAULT_PHONE_ISO, number: '' });
 
 export default function EditOrganization() {
   const router = useRouter();
@@ -61,7 +61,7 @@ export default function EditOrganization() {
   const [industryTypes, setIndustryTypes]       = useState([]);
   const [ownerUserId, setOwnerUserId]           = useState('');
   const [ownerEmail, setOwnerEmail]             = useState('');
-  const [ownerWhatsapp, setOwnerWhatsapp]       = useState('');
+  const [ownerPhone, setOwnerPhone]             = useState(NO_PHONE);
   const [ownerPassword, setOwnerPassword]       = useState('');
   const [ownerConfirmPassword, setOwnerConfirmPassword] = useState('');
   const [pwReadOnly, setPwReadOnly]             = useState(true);
@@ -101,12 +101,19 @@ export default function EditOrganization() {
       const resolvedWhatsapp = ownerObj?.whatsapp_no ?? ownerUserFallback?.whatsapp_no ?? '';
       setOwnerUserId(resolvedOwnerId);
       setOwnerEmail(resolvedEmail);
-      setOwnerWhatsapp(resolvedWhatsapp);
+      // Numbers saved without a code were Indian (+91); a shared code (+1) prefers the address country.
+      setOwnerPhone(parseIntlPhone(resolvedWhatsapp, countryByName(org.org_country)?.iso));
       setLoading(false);
     });
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  // The WhatsApp code follows the address country until a number is typed.
+  function followAddressCountry(country) {
+    const iso = countryByName(country)?.iso;
+    if (iso) setOwnerPhone(prev => (prev.number ? prev : { ...prev, iso }));
+  }
 
   function handleLogoChange(e) {
     const file = e.target.files?.[0];
@@ -128,9 +135,8 @@ export default function EditOrganization() {
     const hasPassword = ownerPassword !== '';
     if (hasEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail.trim()))
       e.owner_email = 'Enter a valid email address.';
-    if (!ownerWhatsapp.trim()) e.owner_whatsapp = 'WhatsApp number is required.';
-    else if (!WHATSAPP_NO_REGEX.test(ownerWhatsapp.trim()))
-      e.owner_whatsapp = 'Enter a valid 10-digit mobile number (optionally with +91).';
+    const phoneError = intlPhoneProblem(ownerPhone.iso, ownerPhone.number, { required: true });
+    if (phoneError) e.owner_whatsapp = phoneError;
     if (hasPassword) {
       if (ownerPassword.length < 6) e.owner_password = 'Password must be at least 6 characters.';
       if (ownerPassword !== ownerConfirmPassword) e.owner_confirm = 'Passwords do not match.';
@@ -149,21 +155,22 @@ export default function EditOrganization() {
       const hasPassword = ownerPassword !== '';
       let resolvedOwnerId = ownerUserId;
 
-      const hasWhatsapp = ownerWhatsapp.trim() !== '';
+      const ownerWhatsapp = formatIntlPhone(ownerPhone.iso, ownerPhone.number);
+      const hasWhatsapp = ownerWhatsapp !== '';
 
       if (hasEmail || hasPassword || hasWhatsapp) {
         if (ownerUserId) {
           const userPayload = { user_type: 'organization', orgId: id, orgRole: 'owner', status: 'active' };
           if (hasEmail)     { userPayload.name = ownerEmail.trim(); userPayload.email = ownerEmail.trim(); }
           if (hasPassword)  { userPayload.password = ownerPassword; }
-          if (hasWhatsapp)  { userPayload.whatsapp_no = ownerWhatsapp.trim(); }
+          if (hasWhatsapp)  { userPayload.whatsapp_no = ownerWhatsapp; }
           await apiServiceHandler('PUT', `user/admin/update/${ownerUserId}`, userPayload);
         } else if (hasEmail && hasPassword) {
           const userRes = await apiServiceHandler('POST', 'user/admin/create', {
             name:        ownerEmail.trim(),
             email:       ownerEmail.trim(),
             password:    ownerPassword,
-            whatsapp_no: ownerWhatsapp.trim(),
+            whatsapp_no: ownerWhatsapp,
             user_type:   'organization',
             orgId:       id,
             orgRole:     'owner',
@@ -288,7 +295,8 @@ export default function EditOrganization() {
             <div className={s.sectionHeaderLeft}>{AddressIcon} Address</div>
           </div>
           <div className={s.sectionBody}>
-            <OrgAddressFields address={address} setAddress={setAddress} errors={errors} s={s} />
+            <OrgAddressFields address={address} setAddress={setAddress} errors={errors} s={s}
+              onCountryChange={followAddressCountry} />
           </div>
         </div>
 
@@ -299,7 +307,7 @@ export default function EditOrganization() {
           </div>
           <div className={s.sectionBody}>
             <p style={{ fontSize: 12, color: '#6b7280', margin: '0 0 14px' }}>
-              Email and password are optional — leave blank to keep existing values unchanged. WhatsApp No is required.
+              Email and password are optional — leave blank to keep existing values unchanged. WhatsApp No (with its country code) is required.
             </p>
             <div className={s.formRow}>
               <div className={s.formGroup}>
@@ -314,18 +322,7 @@ export default function EditOrganization() {
                 />
                 {errors.owner_email && <span className={s.errorMsg}>{errors.owner_email}</span>}
               </div>
-              <div className={s.formGroup}>
-                <label className={s.label}>WhatsApp No <span className={s.required}>*</span></label>
-                <input
-                  className={s.input}
-                  type="tel"
-                  placeholder="e.g. 98765 43210"
-                  value={ownerWhatsapp}
-                  onChange={e => setOwnerWhatsapp(e.target.value)}
-                  autoComplete="off"
-                />
-                {errors.owner_whatsapp && <span className={s.errorMsg}>{errors.owner_whatsapp}</span>}
-              </div>
+              <OwnerWhatsAppField phone={ownerPhone} setPhone={setOwnerPhone} error={errors.owner_whatsapp} s={s} />
             </div>
             <div className={s.formRow}>
               <div className={s.formGroup}>

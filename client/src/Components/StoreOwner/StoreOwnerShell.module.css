@@ -761,3 +761,8 @@
   white-space: nowrap;
   vertical-align: bottom;
 }
+
+/* "Switch to Learner view" (Learn myself): a teal item above Logout. */
+.userMenuSwitch.userMenuSwitch { color: #0b6767; font-weight: 600; }
+.userMenuSwitch.userMenuSwitch:hover { background: #eef8f7; color: #084f4f; }
+.userMenuSwitch.userMenuSwitch:disabled { opacity: 0.65; cursor: default; }

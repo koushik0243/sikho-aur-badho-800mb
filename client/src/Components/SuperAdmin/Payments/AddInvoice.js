@@ -11,7 +11,7 @@ import { withAdminKit } from '../AdminKit/AdminKit';
 import { gstSplitOn } from '../../../lib/gstLines';
 import { isCourseOrder, orderItemLabel, orderNumber } from '../../../lib/orderDisplay';
 import { orderDiscount, orderCourseAmount } from '../../../lib/orderDiscount';
-import { INDIAN_STATES } from '../../../lib/orderBilling';
+import { INDIAN_STATES, orgContactEmail, orgContactPhone } from '../../../lib/orderBilling';
 import PurchasedCoursesBlock, { fmtAmount } from './PurchasedCoursesBlock';
 import fPage from './PaymentForm.module.css';
 
@@ -217,8 +217,8 @@ export default function AddInvoice() {
     setForm(prev => ({
       ...prev,
       bill_name:    orgRecord.org_name  || '',
-      bill_email:   orgRecord.org_email || '',
-      bill_phone:   orgRecord.org_phone || '',
+      bill_email:   orgContactEmail(orgRecord),
+      bill_phone:   orgContactPhone(orgRecord),
       bill_gst_no:  orgRecord.org_gst_no || '',
       bill_addr:    [orgRecord.org_address1, orgRecord.org_address2].filter(Boolean).join(', '),
       bill_city:    orgRecord.org_city || '',
@@ -387,8 +387,9 @@ export default function AddInvoice() {
                     {orgs.map(o => <option key={o._id} value={String(o._id)}>{o.org_name}</option>)}
                   </select>
                 </Row>
-                <Show label="Org Email">{org?.org_email || <span className={f.muted}>—</span>}</Show>
-                <Show label="Org Phone">{org?.org_phone || <span className={f.muted}>—</span>}</Show>
+                {/* The owner account's email and WhatsApp No (Organizations → Add / Edit) */}
+                <Show label="Org Email">{orgContactEmail(org) || <span className={f.muted}>—</span>}</Show>
+                <Show label="Org Phone">{orgContactPhone(org) || <span className={f.muted}>—</span>}</Show>
                 <Row label="Order" htmlFor="inv-order_id" required error={errors.order_id} hint={orderHint}>
                   <select id="inv-order_id" className={f.field} value={form.order_id} disabled={ordersLoading}
                     aria-invalid={Boolean(errors.order_id) || undefined} onChange={e => handleOrderChange(e.target.value)}>

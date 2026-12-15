@@ -10,6 +10,10 @@ import protect, { requireSuperAdmin } from '../middleware/authMiddleware.js';
 import { canReadUser, canUpdateUser, scopeUserCreate, scopeUserList, superAdminOrStoreOwner } from './user.access.js';
 import { listOrgLearnersPage, listOrgLearnerOptions } from './org_learners.js';
 import { requestEmailChange, verifyEmailChange, changePhone, pendingEmailChange } from './account_identity.js';
+import {
+    getSelfLearner, createSelfLearner, switchToLearner, switchToOwner,
+    syncLinkedLearner, isLinkedLearner, viewSessionValid,
+} from './self_learner.js';
 import RolePermission from '../role_permissions/role_permission.model.js';
 //import otpGenerator from 'otp-generator';
 import nodemailer from 'nodemailer';
@@ -233,7 +237,7 @@ const sendAdminLoginOtpEmail = async ({ otp, email }) => {
 };
 
 // A learner's WhatsApp number: 10 digits, optionally after a '+' country code (the same rule
-// as client/src/lib/phone.js). Organization owners' numbers keep their own +91 rule.
+// as client/src/lib/phone.js). Organization owners' numbers need a country code (ownerWhatsappProblem).
 const LEARNER_WHATSAPP_RE = /^(\+\d{1,3})?\d{10}$/; // checked with spaces and '-' removed
 const LEARNER_WHATSAPP_MESSAGE = 'Enter a 10-digit WhatsApp number, or + country code and 10 digits (digits only).';
 const LEARNER_TYPE = 'employee';
@@ -244,12 +248,39 @@ const badLearnerWhatsapp = (value) => {
     return v !== '' && !LEARNER_WHATSAPP_RE.test(v.replace(/[\s-]/g, ''));
 };
 
+// An organization owner's WhatsApp No as sent by SuperAdmin → Organizations → Add / Edit:
+// "+<country code> <number>", e.g. "+91 9876543210" (client/src/lib/intlPhone.js).
+// +91 needs a 10-digit mobile number; other codes 6–14 digits, 15 digits at most in all.
+const OWNER_WHATSAPP_RE = /^\+(\d{1,3}) (\d{6,14})$/;
+const INDIA_MOBILE_RE = /^[6-9]\d{9}$/;
+const MAX_E164_DIGITS = 15;
+const OWNER_ROLE = 'owner';
+const STORE_OWNER_TYPE = 'organization';
+/** The problem with an owner's WhatsApp No, or '' when it is fine or was not sent. */
+const ownerWhatsappProblem = (value) => {
+    if (value === undefined || value === null) return '';
+    const v = String(value).trim().replace(/\s+/g, ' ');
+    if (!v) return 'WhatsApp No is required.';
+    const m = v.match(OWNER_WHATSAPP_RE);
+    if (!m) return 'Enter the WhatsApp No with its country code, e.g. +91 9876543210.';
+    const [, dial, digits] = m;
+    if (dial === '91' && !INDIA_MOBILE_RE.test(digits)) {
+        return 'Enter the 10-digit mobile number after +91 (it starts with 6, 7, 8 or 9).';
+    }
+    if (dial.length + digits.length > MAX_E164_DIGITS) return 'The WhatsApp No is too long for its country code.';
+    return '';
+};
+/** True when the body is a super admin's owner create / update (it sends both fields). */
+const isOwnerForm = (body) => body.user_type === STORE_OWNER_TYPE && body.orgRole === OWNER_ROLE;
+
 const createUser = async (req, res, next) => {
     try {
         const newUserType = req.body.user_type !== undefined ? req.body.user_type : LEARNER_TYPE;
         if (newUserType === LEARNER_TYPE && badLearnerWhatsapp(req.body.whatsapp_no)) {
             return res.status(400).json({ status: 400, message: LEARNER_WHATSAPP_MESSAGE });
         }
+        const ownerPhoneError = isOwnerForm(req.body) ? ownerWhatsappProblem(req.body.whatsapp_no) : '';
+        if (ownerPhoneError) return res.status(400).json({ status: 400, message: ownerPhoneError });
         //check the email exist or not
         const check_email = await User.findOne({ email: req.body.email });
         if (check_email) {
@@ -372,10 +403,19 @@ const editUser = async (req, res, next) => {
     }
 };
 
+// A store owner's own learner profile (self_learner.js): its sign-in details and number
+// come from the owner's account, and it stays a learner of the owner's organization.
+const LINKED_LEARNER_LOCKED_FIELDS = ['email', 'phone', 'password', 'whatsapp_no', 'user_type', 'orgId', 'orgRole'];
+
 const updateUser = async (req, res, next) => {
     try {
         // Strip internal auth/verification fields — these must not be freely settable via API
-        const { otp, otpExpires, isVerified, ...safeBody } = req.body;
+        const { otp, otpExpires, isVerified, selfOf, ...safeBody } = req.body;
+        if (await isLinkedLearner(req.params.id)) {
+            for (const field of LINKED_LEARNER_LOCKED_FIELDS) delete safeBody[field];
+        }
+        const ownerPhoneError = isOwnerForm(safeBody) ? ownerWhatsappProblem(safeBody.whatsapp_no) : '';
+        if (ownerPhoneError) return res.status(400).json({ status: 400, message: ownerPhoneError });
         if (badLearnerWhatsapp(safeBody.whatsapp_no)) {
             const userType = safeBody.user_type !== undefined
                 ? safeBody.user_type
@@ -385,6 +425,8 @@ const updateUser = async (req, res, next) => {
             }
         }
         const data = await UserHelper.updateUser(req.params.id, safeBody);
+        // A store owner's linked learner follows their number and stops when they do.
+        await syncLinkedLearner(req.params.id, { whatsapp_no: safeBody.whatsapp_no, status: safeBody.status });
         res.status(200).json({ status: 200, message: "Successfully updated.", data });
     } catch (error) {
         next(error);
@@ -499,6 +541,7 @@ const exportUsers = async (req, res, next) => {
 const deleteUser = async (req, res, next) => {
     try {
         const data = await UserHelper.deleteUser(req.params.id);
+        await syncLinkedLearner(req.params.id, { deleted: true }); // their linked learner stops (progress kept)
         res.status(200).json({ status: 200, message: "Successfully deleted.", data });
     } catch (error) {
         next(error);
@@ -962,7 +1005,7 @@ const listOrgLearners = async (req, res, next) => {
         const orgFilter = UserHelper.orgIdFilter(req.query.orgId || 'any');
         if (orgFilter === undefined) return res.status(400).json({ status: 400, message: "Invalid organization." });
         const data = await User.find({ deletedAt: null, user_type: 'employee', orgRole: 'employee', orgId: orgFilter ?? { $ne: null } })
-            .select('_id name email status orgId createdAt updatedAt')
+            .select('_id name email status orgId createdAt updatedAt selfOf')
             .populate('orgId', '_id org_name')
             .lean();
         res.status(200).json({ status: 200, message: "Successfully fetched.", data });
@@ -980,7 +1023,8 @@ const sessionCheck = async (req, res, next) => {
         const account = mongoose.isValidObjectId(id)
             ? await User.findById(id).select('user_type status deletedAt').lean()
             : null;
-        if (!account || account.deletedAt || (account.status && account.status !== 'active')) {
+        // A learner view opened by a store owner also ends when the owner can no longer use theirs.
+        if (!account || account.deletedAt || (account.status && account.status !== 'active') || !(await viewSessionValid(req.user))) {
             return res.status(401).json({ status: 401, message: 'Your session is no longer valid. Please sign in again.' });
         }
         res.status(200).json({
@@ -1052,6 +1096,11 @@ Router.post('/register', registerUser);
 Router.post('/login', loginUser);
 Router.get('/session', protect, sessionCheck);
 Router.post('/admin/impersonate', protect, requireSuperAdmin, impersonateUser);
+// "Learn myself": a store owner's own learner profile and switching views (self_learner.js).
+Router.get('/self-learner', protect, getSelfLearner);
+Router.post('/self-learner', protect, createSelfLearner);
+Router.post('/self-learner/switch', protect, switchToLearner);
+Router.post('/self-learner/switch-back', protect, switchToOwner);
 Router.post('/gmail-login', gmLoginUser);
 Router.post('/google-login', gmLoginUser);
 Router.post('/google-signin', gmLoginUser);

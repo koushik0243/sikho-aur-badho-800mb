@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import AuditLog from './audit_log.model.js';
+import { ownerIdFromSelfEmail } from '../_helpers/selfLearner.js';
 
 // Records every action (audit log): each request that changes something — POST / PUT /
 // PATCH / DELETE, and the app's GET …/delete/:id routes — and every sign-in, once the
@@ -29,6 +30,9 @@ const SIGN_IN = /^\/user\/(login|admin\/login|admin\/login\/verifyotp|admin\/log
 // Readable actions for routes whose meaning isn't create / update / delete.
 const NAMED = [
     [/^\/user\/admin\/impersonate$/, 'Logged in as a store owner'],
+    [/^\/user\/self-learner\/switch$/, 'Switched to learner view'],
+    [/^\/user\/self-learner\/switch-back$/, 'Switched to store view'],
+    [/^\/user\/self-learner$/, 'Added themselves as a learner'],
     [/^\/user\/admin\/login\/request-otp$/, 'Requested a sign-in code'],
     [/^\/user\/resend-user-otp$/, 'Requested a new sign-in code'],
     [/^\/user\/forgot-password$/, 'Requested a password reset'],
@@ -98,6 +102,14 @@ async function accountFor(req, path) {
     return { user: id ? await users().findOne({ _id: id }, fields) : null };
 }
 
+/** A store owner's own learner has an internal address: show the owner's email instead. */
+async function shownEmail(email) {
+    const ownerId = ownerIdFromSelfEmail(email);
+    if (!ownerId) return email;
+    const owner = await users().findOne({ _id: oid(ownerId) }, { projection: { email: 1 } });
+    return owner?.email || null;
+}
+
 async function record(req, res, path) {
     const signIn = SIGN_IN.test(path);
     const ok = res.statusCode < 400;
@@ -107,7 +119,7 @@ async function record(req, res, path) {
     await AuditLog.create({
         userId: user?._id || oid(req.user?._id),
         userName: clip(user?.name),
-        userEmail: clip(user?.email || identifier),
+        userEmail: clip(await shownEmail(user?.email || identifier)),
         userType: user?.user_type || req.user?.user_type || null,
         orgId: oid(user?.orgId),
         action: signIn ? (ok ? 'Signed in' : 'Sign-in failed') : describeAction(req.method, path),

@@ -62,13 +62,15 @@ export function normalizePhone(value) {
 }
 
 /** Signed-in learner, with password (for the re-check). */
-async function signedInLearner(req) {
+async function signedInLearner(req, { forChange = true } = {}) {
   const id = String(req.user?._id || '');
   if (!mongoose.isValidObjectId(id)) throw httpError(401, 'Please sign in again.');
   const user = await User.findOne({ _id: id, deletedAt: null })
     .select('+pendingEmail +pendingEmailCodeHash +pendingEmailExpires +pendingEmailSentAt +pendingEmailAttempts');
   if (!user) throw httpError(401, 'Please sign in again.');
   if (user.user_type !== LEARNER) throw httpError(403, 'Only learners can change their sign-in details here.');
+  // A store owner's own learner profile signs in through the owner's account (self_learner.js).
+  if (forChange && user.selfOf) throw httpError(403, "Your sign-in details are your store owner account's. Change them from the Store Profile.");
   return user;
 }
 
@@ -233,8 +235,8 @@ export const changePhone = async (req, res, next) => {
 // GET /user/me/email/pending — an email change waiting for its code (so the page can resume it).
 export const pendingEmailChange = async (req, res, next) => {
   try {
-    const user = await signedInLearner(req);
-    const waiting = user.pendingEmail && user.pendingEmailExpires && Date.now() < new Date(user.pendingEmailExpires).getTime();
+    const user = await signedInLearner(req, { forChange: false });
+    const waiting = !user.selfOf && user.pendingEmail && user.pendingEmailExpires && Date.now() < new Date(user.pendingEmailExpires).getTime();
     res.status(200).json({ status: 200, message: 'Successfully fetched.', data: { pendingEmail: waiting ? user.pendingEmail : null } });
   } catch (error) {
     next(error);

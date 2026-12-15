@@ -6,6 +6,7 @@ import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import s from "./OrgDashboard.module.css";
 import { kit as k, PageHeader, KpiTiles, Card, Pill, KitIcon } from '../PageKit/PageKit';
+import SelfLearnerPanel from '../SelfLearner/SelfLearnerPanel';
 
 // ── Course completion: one horizontal bar per course (0–100%), hover/focus shows the detail ──
 function CompletionBars({ rows }) {
@@ -135,6 +136,9 @@ export default function OrganizationDashboard() {
   return (
     <div className={k.page}>
       <PageHeader title="Dashboard" sub={`Your organisation at a glance · ${today}`} />
+
+      {/* "Learn myself": add yourself as a learner, or open your learner view */}
+      {user?._id && <SelfLearnerPanel owner={user} />}
 
       <KpiTiles items={[
         { label: 'Total learners',    value: loading ? '—' : learnerCount, icon: KitIcon.users,

@@ -120,3 +120,18 @@
   .filterBar .searchWrap.searchWrap { flex-basis: 100%; }
   .stat { flex: 1 1 calc(50% - 8px); min-width: 0; }
 }
+
+/* The store owner's own learner profile. */
+.selfTag.selfTag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #e6f4f4;
+  color: #0b6b6b;
+  font-size: 11px !important;
+  font-weight: 600;
+  line-height: 1.6;
+  vertical-align: 1px;
+  white-space: nowrap;
+}

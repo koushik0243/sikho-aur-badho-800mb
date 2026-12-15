@@ -8,6 +8,7 @@ import mongoose from 'mongoose';
 
 import axios from 'axios';
 import Organization from '../organizations/organization.model.js';
+import { sharedNumberExclusions } from '../_helpers/selfLearner.js';
 const { ObjectId } = mongoose.Types;
 
 export const createUser = async (newUser) => {
@@ -35,6 +36,7 @@ export const editUser = async (userId) => {
             orgRole: user.orgRole,
             createdBy: user.createdBy,
             managerId: user.managerId,
+            selfOf: user.selfOf || null, // set on a store owner's own learner profile
             // Personal Information
             name: user.name,
             email: user.email,
@@ -149,7 +151,9 @@ export const listUser = async (filters = {}) => {
 /* Check whether an email and/or whatsapp_no is already registered to another
    (non-deleted) account — used by add-user forms across all 3 portals to block
    duplicate signups before submitting. excludeUserId lets an edit form check
-   without tripping over the record's own current values. */
+   without tripping over the record's own current values. A store owner and their own
+   linked learner ("Learn myself") may share a WhatsApp number, so editing one of them
+   doesn't match the other (sharedNumberExclusions). */
 export const checkUserExists = async ({ email, whatsapp_no, excludeUserId }) => {
     try {
         const orConditions = [];
@@ -159,7 +163,10 @@ export const checkUserExists = async ({ email, whatsapp_no, excludeUserId }) => 
 
         const query = { deletedAt: null, $or: orConditions };
         if (excludeUserId && ObjectId.isValid(excludeUserId)) {
-            query._id = { $ne: new ObjectId(excludeUserId) };
+            const edited = await User.collection.findOne({ _id: new ObjectId(excludeUserId) }, { projection: { selfOf: 1 } });
+            const ids = sharedNumberExclusions(edited || { _id: excludeUserId }).map(id => new ObjectId(id));
+            query._id = { $nin: ids };
+            query.selfOf = { $ne: new ObjectId(excludeUserId) }; // the edited owner's own learner
         }
 
         const matches = await User.find(query).select('email whatsapp_no').lean();
@@ -267,6 +274,12 @@ const STATUS_LOGIN_MESSAGES = {
 };
 
 export function assertActiveStatus(user) {
+    // A store owner's own learner profile is opened from the owner's account, never signed into.
+    if (user?.selfOf) {
+        const err = new Error("This learner profile opens from its store owner's account. Sign in as the store owner and choose Switch to Learner view.");
+        err.statusCode = 400;
+        throw err;
+    }
     const status = user?.deletedAt ? 'deleted' : user?.status;
     if (status === 'active') return;
     const err = new Error(STATUS_LOGIN_MESSAGES[status] || 'Your account is not active. Please contact your administrator.');

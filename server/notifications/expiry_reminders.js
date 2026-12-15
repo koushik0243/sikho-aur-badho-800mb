@@ -77,7 +77,7 @@ export async function remindSeatExpiry(now = new Date(), ownersOf = ownerLookup(
 async function assignmentsEndingSoon(now) {
     const rows = await CourseAssignment.find({ expiresAt: { $gt: now, $lte: reminderWindowEnd(now) } })
         .select('userId courseId organizationId expiresAt')
-        .populate('userId', '_id name email status deletedAt')
+        .populate('userId', '_id name email status deletedAt selfOf')
         .populate('courseId', '_id title deletedAt')
         .lean();
     return rows.filter(r => r.userId && r.userId.status === 'active' && !r.userId.deletedAt && r.courseId && !r.courseId.deletedAt);
@@ -111,7 +111,10 @@ async function remindOwners(orgId, threshold, list, ownersOf) {
     const owners = await ownersOf(orgId);
     let created = 0;
     for (const owner of owners) {
-        const items = list.map(a => ({ _id: a._id, learnerId: a.userId._id, learnerName: a.userId.name || a.userId.email, courseTitle: a.courseId.title || 'a course', expiresAt: a.expiresAt }));
+        // Their own learner profile ("Learn myself") already gets the learner reminder (sent to
+        // them), so it isn't listed again in their note about their learners.
+        const items = list.filter(a => String(a.userId.selfOf || '') !== String(owner._id)).map(a => ({ _id: a._id, learnerId: a.userId._id, learnerName: a.userId.name || a.userId.email, courseTitle: a.courseId.title || 'a course', expiresAt: a.expiresAt }));
+        if (!items.length) continue;
         const refs = items.map(i => ownerAccessRef(i._id, threshold));
         const covered = new Set(await Notification.distinct('refKeys', { recipient: owner._id, refKeys: { $in: refs } }));
         const note = planOwnerAccessNote({ orgId: String(orgId), threshold, items, covered });

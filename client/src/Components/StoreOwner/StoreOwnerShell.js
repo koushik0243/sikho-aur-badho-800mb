@@ -8,6 +8,8 @@ import { selectUser, selectUserType, selectAuthReady, selectIsAuthenticated, cle
 // Only store owner accounts may use these pages; anyone else is sent to their own dashboard.
 const ACCOUNT_TYPE = 'organization';
 import useAuthGuard from '../../hooks/useAuthGuard';
+import useSelfLearner from './SelfLearner/useSelfLearner';
+import { openLearnerView } from './SelfLearner/SelfLearnerPanel';
 import { signOut, loginPath } from '../../utils/authSession';
 import NotificationBell from '../NotificationBell/NotificationBell';
 import useStoreProfileGate from '../../hooks/useStoreProfileGate';
@@ -111,6 +113,7 @@ const Icon = {
   chevronLeft: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clipRule="evenodd" /></svg>,
   menu: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z" clipRule="evenodd" /></svg>,
   close: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" /></svg>,
+  learner: <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10.394 2.08a1 1 0 00-.788 0l-7 3a1 1 0 000 1.84L5.25 8.051a.999.999 0 01.356-.257l4-1.714a1 1 0 11.788 1.838L7.667 9.088l1.94.831a1 1 0 00.787 0l7-3a1 1 0 000-1.838l-7-3zM3.31 9.397L5 10.12v4.102a8.969 8.969 0 00-1.05-.174 1 1 0 01-.89-.89 11.115 11.115 0 01.25-3.762zm5.99 7.176A9.026 9.026 0 007 14.935v-3.957l1.818.78a3 3 0 002.364 0l5.508-2.361a11.026 11.026 0 01.25 3.762 1 1 0 01-.89.89 8.968 8.968 0 00-5.35 2.524 1 1 0 01-1.4 0zM6 18a1 1 0 001-1v-2.065a8.935 8.935 0 00-2-.712V17a1 1 0 001 1z" /></svg>,
   cart: <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M3 1a1 1 0 000 2h1.22l.305 1.222a.997.997 0 00.01.042l1.358 5.43-.893.892C3.74 11.846 4.632 14 6.414 14H15a1 1 0 000-2H6.414l1-1H14a1 1 0 00.894-.553l3-6A1 1 0 0017 3H6.28l-.31-1.243A1 1 0 005 1H3zm12 16a1 1 0 100-2 1 1 0 000 2zM7 17a1 1 0 100-2 1 1 0 000 2z" /></svg>,
 };
 
@@ -125,6 +128,14 @@ export default function StoreOwnerShell({ children }) {
   useStoreProfileGate();
   const cart = useStoreCart(user?._id);
   const storeName = useStoreName(user);
+  // "Learn myself": the menu offers the owner's learner view once they have added themselves.
+  const selfLearner = useSelfLearner(user?.user_type === ACCOUNT_TYPE ? user?._id : null).learner;
+  const [switchingView, setSwitchingView] = useState(false);
+  async function switchToLearnerView() {
+    setSwitchingView(true);
+    await openLearnerView();
+    setSwitchingView(false); // only reached when the switch was refused
+  }
 
   // Actual gate: once rehydration has run and there's still no valid session (never
   // logged in, or rehydrateAuth rejected a stale/expired token), stop rendering this
@@ -347,6 +358,12 @@ export default function StoreOwnerShell({ children }) {
                   </div>
                 </div>
                 <div className={s.userMenuDivider} />
+                {selfLearner?.status === 'active' && (
+                  <button type="button" className={`${s.userMenuLogout} ${s.userMenuSwitch}`} onClick={switchToLearnerView} disabled={switchingView}>
+                    <span className={s.userMenuLogoutIcon}>{Icon.learner}</span>
+                    {switchingView ? 'Opening learner view…' : 'Switch to Learner view'}
+                  </button>
+                )}
                 <button className={s.userMenuLogout} onClick={handleLogout}>
                   <span className={s.userMenuLogoutIcon}>{Icon.logout}</span>
                   Logout

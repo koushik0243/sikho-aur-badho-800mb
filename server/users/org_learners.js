@@ -87,7 +87,7 @@ export const listOrgLearnersPage = async (req, res, next) => {
 
     const [rows, total, stats] = await Promise.all([
       User.find(query)
-        .select('_id name email whatsapp_no status createdAt lastLoginAt')
+        .select('_id name email whatsapp_no status createdAt lastLoginAt selfOf')
         .sort({ createdAt: -1, _id: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -109,7 +109,7 @@ export const listOrgLearnerOptions = async (req, res, next) => {
   try {
     const orgId = await orgOf(req);
     const data = await User.find(learnersOf(orgId))
-      .select('_id name email status')
+      .select('_id name email status selfOf')
       .sort({ createdAt: -1, _id: -1 })
       .lean();
     res.status(200).json({ status: 200, message: 'Successfully fetched.', data });

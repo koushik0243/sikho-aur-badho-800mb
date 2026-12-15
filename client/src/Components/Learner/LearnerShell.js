@@ -8,7 +8,9 @@ import { selectUser, selectUserType, selectAuthReady, selectIsAuthenticated, cle
 // Only learner accounts may use these pages; anyone else is sent to their own dashboard.
 const ACCOUNT_TYPE = 'employee';
 import useAuthGuard from '../../hooks/useAuthGuard';
-import { signOut, loginPath } from '../../utils/authSession';
+import { signOut, loginPath, inLearnerView } from '../../utils/authSession';
+import { switchView } from '../../lib/viewSwitch';
+import { toast } from 'sonner';
 import NotificationBell from '../NotificationBell/NotificationBell';
 import { LearnerCrumbContext } from './learnerCrumb';
 import s from "./LearnerShell.module.css";
@@ -77,6 +79,7 @@ function getActiveLabelFromPath(pathname) {
 const Icon = {
   bell:        <svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 2a6 6 0 00-6 6v3.586l-.707.707A1 1 0 004 14h12a1 1 0 00.707-1.707L16 11.586V8a6 6 0 00-6-6zm0 16a2 2 0 01-2-2h4a2 2 0 01-2 2z" /></svg>,
   help:        <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" /></svg>,
+  store:       <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a1 1 0 110 2h-3a1 1 0 01-1-1v-2a1 1 0 00-1-1H9a1 1 0 00-1 1v2a1 1 0 01-1 1H4a1 1 0 110-2V4zm3 1h2v2H7V5zm2 4H7v2h2V9zm2-4h2v2h-2V5zm2 4h-2v2h2V9z" clipRule="evenodd" /></svg>,
   logout:      <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 102 0V4a1 1 0 00-1-1zm10.293 9.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L14.586 9H7a1 1 0 100 2h7.586l-1.293 1.293z" clipRule="evenodd" /></svg>,
   chevronLeft: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clipRule="evenodd" /></svg>,
   menu: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z" clipRule="evenodd" /></svg>,
@@ -160,6 +163,19 @@ export default function LearnerShell({ children }) {
   function handleLogout() {
     dispatch(clearAuth());
     signOut();
+  }
+
+  // A store owner's own learner view ("Learn myself"): offer the way back to their store.
+  const learnerView = mounted && inLearnerView();
+  const [switchingBack, setSwitchingBack] = useState(false);
+  async function switchToStoreView() {
+    setSwitchingBack(true);
+    try {
+      await switchView('store');
+    } catch (err) {
+      toast.warning(err?.message || 'Could not open your store view. Please try again.');
+      setSwitchingBack(false);
+    }
   }
 
   const userName = mounted ? (user?.name || user?.email || 'Learner') : 'Learner';
@@ -270,6 +286,13 @@ export default function LearnerShell({ children }) {
           </div>
         </div>
         <div className={s.topbarActions}>
+          {learnerView && (
+            <button type="button" className={s.switchViewBtn} onClick={switchToStoreView} disabled={switchingBack}
+              title="Back to your store owner view" aria-label="Switch to Store view">
+              <span className={s.switchViewIcon} aria-hidden="true">{Icon.store}</span>
+              <span className={s.switchViewText}>{switchingBack ? 'Opening…' : 'Switch to Store view'}</span>
+            </button>
+          )}
           <button className={s.topbarBtn} title="Help">{Icon.help}</button>
 
           {/* Notifications */}

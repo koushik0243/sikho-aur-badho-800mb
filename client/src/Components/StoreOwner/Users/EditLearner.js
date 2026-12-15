@@ -49,6 +49,9 @@ export default function EditLearnerPage() {
   const [saving, setSaving]       = useState(false);
   // Shown under the WhatsApp No field when its format is wrong (cleared when it is edited).
   const [whatsappError, setWhatsappError] = useState('');
+  // The store owner's own learner profile: its email and WhatsApp No are the owner's,
+  // so they are changed from the Store Profile (the server ignores them here).
+  const [isOwnersLearner, setIsOwnersLearner] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -57,6 +60,7 @@ export default function EditLearnerPage() {
       const res = await apiServiceHandler('GET', `user/admin/edit/${id}`);
       const data = res?.data ?? res;
       if (!data?._id) { setNotFound(true); return; }
+      setIsOwnersLearner(Boolean(data.selfOf));
       setForm({
         name:            data.name || '',
         email:           data.email || '',
@@ -89,16 +93,16 @@ export default function EditLearnerPage() {
   async function handleSave(e) {
     e.preventDefault();
     if (!form.name.trim())  { toast.warning('Name is required.'); return; }
-    if (!form.email.trim()) { toast.warning('Email is required.'); return; }
-    const whatsappIssue = whatsappProblem(form.whatsapp_no, { required: false });
+    if (!isOwnersLearner && !form.email.trim()) { toast.warning('Email is required.'); return; }
+    const whatsappIssue = isOwnersLearner ? '' : whatsappProblem(form.whatsapp_no, { required: false });
     if (whatsappIssue) { setWhatsappError(whatsappIssue); toast.warning(whatsappIssue); return; }
+    const contact = isOwnersLearner ? {} : { email: form.email.trim(), whatsapp_no: form.whatsapp_no.trim() };
 
     setSaving(true);
     try {
       await apiServiceHandler('PUT', `user/admin/update/${id}`, {
         name: form.name.trim(),
-        email: form.email.trim(),
-        whatsapp_no: form.whatsapp_no.trim(),
+        ...contact,
         emp_id: form.employeeId,
         department: form.department,
         designation: form.designation,
@@ -159,14 +163,21 @@ export default function EditLearnerPage() {
                   </div>
                   <div className={s.fieldGroup}>
                     <label className={s.label}>Email Address <span className={s.req}>*</span></label>
-                    <input className={s.input} type="email" placeholder="Enter email address…" value={form.email} onChange={set('email')} />
+                    <input className={s.input} type="email" placeholder="Enter email address…" value={form.email} onChange={set('email')}
+                      readOnly={isOwnersLearner} aria-describedby={isOwnersLearner ? 'owner-contact-note' : undefined} />
                   </div>
                   <div className={s.fieldGroup}>
                     <label className={s.label}>WhatsApp No</label>
                     <input className={s.input} type="tel" inputMode="tel" placeholder="e.g. +91 9876543210" value={form.whatsapp_no}
-                      onChange={e => { setWhatsappError(''); setForm(prev => ({ ...prev, whatsapp_no: phoneInput(e.target.value) })); }} />
+                      onChange={e => { setWhatsappError(''); setForm(prev => ({ ...prev, whatsapp_no: phoneInput(e.target.value) })); }}
+                      readOnly={isOwnersLearner} aria-describedby={isOwnersLearner ? 'owner-contact-note' : undefined} />
                     {whatsappError && <div className={s.fieldHint} style={{ color: '#b91c1c' }} role="alert">{whatsappError}</div>}
                   </div>
+                  {isOwnersLearner && (
+                    <p id="owner-contact-note" className={`${s.fieldHint} ${pageStyles.ownerNote}`}>
+                      This is your own learner profile. It uses your store owner email and WhatsApp No — change them from the Store Profile.
+                    </p>
+                  )}
                   <div className={s.fieldGroup}>
                     <label className={s.label}>Employee ID</label>
                     <input className={s.input} placeholder="WK-0123456" value={form.employeeId} onChange={set('employeeId')} />

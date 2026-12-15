@@ -51,16 +51,36 @@ export function tokenExpiresAt(token) {
   }
 }
 
-/** The account a token belongs to (its `_id` claim), or null. */
-function tokenAccount(token) {
+/** A token's claims (not verified — the server does that), or null. */
+export function tokenClaims(token = getStoredToken()) {
   try {
     const part = String(token || '').split('.')[1];
-    const payload = part ? JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) : null;
-    return payload?._id ? String(payload._id) : null;
+    return part ? JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) : null;
   } catch {
     return null;
   }
 }
+
+/** The account a token belongs to (its `_id` claim), or null. */
+function tokenAccount(token) {
+  const id = tokenClaims(token)?._id;
+  return id ? String(id) : null;
+}
+
+/**
+ * True when `to` is the other view of the same person as `from` ("Learn myself"): a store
+ * owner switching to their learner view (viewAsOwner) or back. Not a different login.
+ */
+export function isViewSwitch(from, to) {
+  const a = tokenClaims(from);
+  const b = tokenClaims(to);
+  if (!a?._id || !b?._id) return false;
+  return (Boolean(b.viewAsOwner) && String(b.viewAsOwner) === String(a._id))
+    || (Boolean(a.viewAsOwner) && String(a.viewAsOwner) === String(b._id));
+}
+
+/** True while this tab is a store owner's learner view (opened with "Switch to Learner view"). */
+export const inLearnerView = () => Boolean(tokenClaims()?.viewAsOwner);
 
 /** Fired on window when renewStoredToken replaces this tab's token: detail { from, to }. */
 export const TOKEN_RENEWED_EVENT = 'auth:token-renewed';

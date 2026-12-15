@@ -30,6 +30,14 @@ function buildTree(items) {
   return roots;
 }
 
+/** `id` and every type above it (its parent, the parent's parent, …) — '' gives none. */
+function ancestorIds(items, id) {
+  const parentOf = new Map(items.map(t => [String(t._id), t.parentId ? String(t.parentId?._id ?? t.parentId) : '']));
+  const chain = [];
+  for (let cur = id ? String(id) : ''; cur && !chain.includes(cur); cur = parentOf.get(cur) || '') chain.push(cur);
+  return chain;
+}
+
 function TreeNode({ node, selectedIds, onToggle, expanded, onExpand }) {
   const tid = String(node._id);
   const hasKids = node.children && node.children.length > 0;
@@ -113,7 +121,16 @@ export default function IndustryTypeTree({ industryTypes, setIndustryTypes, sele
       if (addParentId) payload.parentId = addParentId;
       const res = await apiServiceHandler('POST', 'industry-type/create', payload);
       const created = res?.data ?? res;
-      if (created?._id) setIndustryTypes(prev => [...prev, created]);
+      if (created?._id) {
+        setIndustryTypes(prev => [...prev, created]);
+        // Tick the new type and its parent (and the parent's parents), and open those
+        // branches so the ticked type is visible in the tree.
+        const ancestors = ancestorIds(industryTypes, addParentId);
+        const ticked = [String(created._id), ...ancestors];
+        setSelectedIds(prev => [...prev, ...ticked.filter(id => !prev.includes(id))]);
+        setExpanded(prev => new Set([...prev, ...ancestors]));
+        setSearch('');
+      }
       setAddName('');
       setAddParentId('');
       setAddOpen(false);

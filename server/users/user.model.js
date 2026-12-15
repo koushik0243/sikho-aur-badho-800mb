@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 const Schema = mongoose.Schema;
 import bcrypt from 'bcrypt'; // native: runs off the main thread (see user.service.js)
+import { ownerIdFromSelfEmail } from '../_helpers/selfLearner.js';
 
 const Users = new Schema(
     {
@@ -75,7 +76,11 @@ const Users = new Schema(
         pendingEmailExpires: { type: Date, default: null, select: false },
         pendingEmailSentAt: { type: Date, default: null, select: false },
         pendingEmailAttempts: { type: Number, default: 0, select: false },
-        deletedAt: { type: Date, default: null },        
+        // "Learn myself": set on a store owner's own learner profile — the owner's user id
+        // (users/self_learner.js). It never signs in by itself (the owner switches into it),
+        // and its email is internal (_helpers/selfLearner.js).
+        selfOf: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+        deletedAt: { type: Date, default: null },
         status: { type: String, enum: ['active', 'inactive', 'suspended', 'deleted'], default: 'active', required: true },        
     },
     // Mongoose-managed timestamps: on create createdAt and updatedAt get the
@@ -101,6 +106,20 @@ Users.pre('save', async function () {
 Users.methods.matchPassword = async function (enteredPassword) {
     return await bcrypt.compare(enteredPassword, this.password);
 };
+
+// A linked learner's internal email (_helpers/selfLearner.js) is never shown: plain (lean)
+// read results — lists, details, populated learners — show the owner's current email in
+// its place. Full documents are left alone, so a save can never write it back.
+const ownerIdOfRow = row => (row && !(row instanceof mongoose.Document) ? ownerIdFromSelfEmail(row.email) : null);
+async function showOwnerEmails(result) {
+    const rows = (Array.isArray(result) ? result : [result]).filter(ownerIdOfRow);
+    if (!rows.length) return;
+    const ids = [...new Set(rows.map(ownerIdOfRow))].map(id => new mongoose.Types.ObjectId(id));
+    const owners = await this.model.collection.find({ _id: { $in: ids } }, { projection: { email: 1 } }).toArray();
+    const emailOf = new Map(owners.map(o => [String(o._id), o.email]));
+    rows.forEach(row => { row.email = emailOf.get(ownerIdOfRow(row)) || ''; });
+}
+Users.post(['find', 'findOne'], showOwnerEmails);
 
 Users.set('toJSON', {
     transform: function (doc, ret, options) {

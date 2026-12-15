@@ -10,6 +10,7 @@ import { SEATS_EXPIRED_MESSAGE, isSeatExpired, seatStatus } from '../../../lib/s
 import { accessStatus } from '../../../lib/accessExpiry';
 import pageStyles from "./AssignCourses.module.css";
 import { withFormKit } from '../PageKit/PageKit';
+import { isOwnSelfLearner } from '../SelfLearner/useSelfLearner';
 
 // Page styles + the shared store owner form look.
 const s = withFormKit(pageStyles);
@@ -387,7 +388,7 @@ export default function AssignCoursesPage() {
                 </option>
                 {learners.map(l => (
                   <option key={l._id} value={l._id}>
-                    {l.name || l.email}
+                    {l.name || l.email}{isOwnSelfLearner(l, user?._id) ? ' (You)' : ''}
                   </option>
                 ))}
               </select>

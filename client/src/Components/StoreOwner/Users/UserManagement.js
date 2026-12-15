@@ -9,6 +9,9 @@ import apiServiceHandler from '../../../service/apiService';
 import s from "./UserManagement.module.css";
 import { kit as k, PageHeader, KpiTiles, Card, Pill, Pager, SkeletonRows, KitIcon } from '../PageKit/PageKit';
 import { assignmentTiles } from '../../../lib/assignmentStats';
+import useSelfLearner, { isOwnSelfLearner } from '../SelfLearner/useSelfLearner';
+import AddSelfLearnerDialog from '../SelfLearner/AddSelfLearnerDialog';
+import sl from '../SelfLearner/SelfLearner.module.css';
 
 const ASSIGNMENT_ICON = { assignments: KitIcon.layers, withCourses: KitIcon.check, withoutCourses: KitIcon.clock, forAll: KitIcon.users };
 
@@ -46,6 +49,9 @@ function moveStat(stats, from, to) {
 
 export default function UserManagementPage() {
   const user = useSelector(selectUser);
+  // "Learn myself": the owner can add themselves; their own row is tagged "You".
+  const { learner: selfLearner } = useSelfLearner(user?._id);
+  const [selfDialogOpen, setSelfDialogOpen] = useState(false);
   const router = useRouter();
 
   // One page of learners (with their course count) from the server; search and paging
@@ -200,8 +206,15 @@ export default function UserManagementPage() {
       <PageHeader
         title="Users"
         sub="Every learner in your organisation — search, open a learner, edit details or change their access."
-        actions={<button className={k.btnPrimary} onClick={() => router.push('/storeowner/add-learner')}>+ Add Learner</button>}
+        actions={<>
+          {selfLearner === null && (
+            <button type="button" className={k.btnOutline} onClick={() => setSelfDialogOpen(true)}>Add myself as a learner</button>
+          )}
+          <button className={k.btnPrimary} onClick={() => router.push('/storeowner/add-learner')}>+ Add Learner</button>
+        </>}
       />
+      <AddSelfLearnerDialog open={selfDialogOpen} owner={user} onClose={() => setSelfDialogOpen(false)}
+        onAdded={() => loadLearners()} />
 
       <KpiTiles items={[
         { label: 'Total learners', value: loading ? '—' : displayStats.total, icon: KitIcon.users,
@@ -249,7 +262,7 @@ export default function UserManagementPage() {
                       <div className={s.nameCell}>
                         <div className={s.avatar} aria-hidden="true">{getInitials(learner.name)}</div>
                         <div className={s.nameText}>
-                          <span className={k.strong}>{name}</span>
+                          <span className={k.strong}>{name}{isOwnSelfLearner(learner, user?._id) && <span className={sl.youTag} title="Your own learner profile">You</span>}</span>
                           <span className={s.emailText}>{learner.email}</span>
                         </div>
                       </div>

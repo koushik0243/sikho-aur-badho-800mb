@@ -16,13 +16,19 @@ const badRequest = (message) => Object.assign(new Error(message), { statusCode: 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** The organization's saved details as billing details (to pre-fill / fall back on). */
+/**
+ * The organization's saved details as billing details (to pre-fill / fall back on). Email and
+ * phone are the owner account's email and WhatsApp No when `ownerId` is populated, else the
+ * organization's own org_email / org_phone (same as client/src/lib/orderBilling.js).
+ */
 export function billingFromOrg(org = {}) {
+  // An unpopulated ownerId (a bare ObjectId) has no email / whatsapp_no, so it falls back.
+  const owner = org.ownerId && typeof org.ownerId === 'object' ? org.ownerId : {};
   return {
     name: org.org_name || '',
     gst_no: org.org_gst_no || '',
-    email: org.org_email || '',
-    phone: org.org_phone || '',
+    email: owner.email || org.org_email || '',
+    phone: owner.whatsapp_no || org.org_phone || '',
     address1: org.org_address1 || '',
     address2: org.org_address2 || '',
     city: org.org_city || '',

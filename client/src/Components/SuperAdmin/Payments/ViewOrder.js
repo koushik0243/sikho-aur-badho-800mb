@@ -2,109 +2,60 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
-import Link from 'next/link';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
-import vpPage from "./ViewOrder.module.css";
-import { withAdminKit } from '../AdminKit/AdminKit';
 import { isCourseOrder, orderCourseItems, orderLearnerCount, orderNumber } from '../../../lib/orderDisplay';
-import { orderDiscount } from '../../../lib/orderDiscount';
-import { addressRows, orderAddress, sameAsBilling } from '../../../lib/addressDisplay';
-import PurchasedCoursesBlock from './PurchasedCoursesBlock';
+import { orderAddress, sameAsBilling } from '../../../lib/addressDisplay';
+import { Icon, OrderHeader, OrderStepper, ReadField, StepCard, fmtAmount, fmtDate, styles as s } from './OrderPage/OrderParts';
+import ViewOrderSummary from './OrderPage/ViewOrderSummary';
+import ViewOrderCourses from './OrderPage/ViewOrderCourses';
 
-// Page styles + the shared super admin look.
-const vp = withAdminKit(vpPage);
+const LIST_PATH = '/superadmin/payments/orders';
+const STEP = { org: 'order-step-1', items: 'order-step-2', billing: 'order-step-3', payment: 'order-step-4' };
 
-const BackArrow = (
-  <svg viewBox="0 0 20 20" fill="currentColor">
-    <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
-  </svg>
-);
+const BADGE = {
+  success: s.badgeGood, paid: s.badgeGood, active: s.badgeGood,
+  pending: s.badgeWait,
+  failed: s.badgeBad, canceled: s.badgeBad, cancelled: s.badgeBad, refunded: s.badgeBad,
+};
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+function StatusBadge({ status }) {
+  const key = String(status || '').toLowerCase();
+  return <span className={`${s.badge} ${BADGE[key] || s.badgeNeutral}`}>{status || 'Unknown'}</span>;
 }
+
+const capitalize = (v) => (v ? String(v).charAt(0).toUpperCase() + String(v).slice(1) : '');
 
 /** "06 Feb 2027, 10:15 am", or '' when there is no date. */
 function fmtDateTime(val) {
   const d = val ? new Date(val) : null;
-  if (!d || isNaN(d)) return '';
+  if (!d || Number.isNaN(d.getTime())) return '';
   return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-function fmtAmount(val) {
-  if (val === null || val === undefined) return '—';
-  return `₹${Number(val).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-// Status badge class and wording (same labels as the Orders list).
-const STATUS_BADGE = {
-  active:   { cls: 'badgeActive',   label: 'Active' },
-  success:  { cls: 'badgeSuccess',  label: 'Success' },
-  paid:     { cls: 'badgePaid',     label: 'Paid' },
-  pending:  { cls: 'badgePending',  label: 'Pending' },
-  failed:   { cls: 'badgeFailed',   label: 'Failed' },
-  canceled: { cls: 'badgeCanceled', label: 'Canceled' },
-  refunded: { cls: 'badgeRefunded', label: 'Refunded' },
-};
-
-function StatusBadge({ status }) {
-  const st = STATUS_BADGE[String(status || '').toLowerCase()];
-  if (st) return <span className={vp[st.cls]}>{st.label}</span>;
-  return <span className={vp.badgeNeutral} style={{ textTransform: 'capitalize' }}>{status || '—'}</span>;
-}
-
-/** One label / value row; left out when the value is empty. */
-function Row({ label, children, variant = 'sectionValue', style }) {
-  if (children === null || children === undefined || children === '' || children === false) return null;
+/** Billing (or shipping) details, as saved on the order, in the same fields as Add order's step 3. */
+function AddressFields({ address = {}, prefix }) {
+  const text = (v) => (v == null ? '' : String(v).trim());
   return (
-    <div className={vp.sectionRow}>
-      <span className={vp.sectionLabel}>{label}</span>
-      <span className={vp[variant]} style={style}>{children}</span>
-    </div>
-  );
-}
-
-/** "Asha Rao (Super admin)" — who the order was recorded as placed by. */
-function creatorText(order) {
-  const c = order?.created_by;
-  if (!c?.name) return '';
-  return c.role ? `${c.name} (${c.role})` : c.name;
-}
-
-/** "10% of the course amount (− ₹500.00)" / "₹500.00 off", or '' without a discount. */
-function discountText(order) {
-  const amount = orderDiscount(order);
-  if (!(amount > 0)) return '';
-  if (order.discount_type === 'percent' && order.discount_value > 0) {
-    return `${order.discount_value}% of the course amount (− ${fmtAmount(amount)})`;
-  }
-  if (order.coupon_type === 'percentage' && order.coupon_value > 0) {
-    return `${order.coupon_value}% coupon (− ${fmtAmount(amount)})`;
-  }
-  return `${fmtAmount(amount)} off`;
-}
-
-/** Labelled billing / shipping rows; shipping falls back to "Same as billing details". */
-function AddressBlock({ title, address, sameAs }) {
-  const rows = addressRows(address);
-  return (
-    <div className={vp.sectionBlock}>
-      <div className={vp.sectionTitle}>{title}</div>
-      <div className={vp.sectionRows}>
-        {sameAs ? (
-          <Row label="Address">Same as billing details</Row>
-        ) : rows.length === 0 ? (
-          <Row label="Details">—</Row>
-        ) : rows.map(([label, value]) => <Row key={label} label={label}>{value}</Row>)}
+    <div className={s.grid2}>
+      <ReadField label={`${prefix} name`} value={address?.name} className={s.span2} />
+      <ReadField label="Email address" value={address?.email} />
+      <ReadField label="Phone number" value={address?.phone} />
+      <ReadField label="GSTIN" value={address?.gst_no} mono />
+      <ReadField label="PO / reference no." value={address?.po_number} />
+      <ReadField label={`${prefix} address`} value={[text(address.address1), text(address.address2)].filter(Boolean).join('\n')} multiline className={s.span2} />
+      <div className={`${s.grid3} ${s.span2}`}>
+        <ReadField label="City" value={address?.city} />
+        <ReadField label="State" value={address?.state} />
+        <ReadField label="PIN code" value={address?.pincode} />
       </div>
+      <ReadField label="Country" value={address?.country} className={s.span2} />
     </div>
   );
 }
 
+// Super admin → Payments → Orders → View: the order in the same layout as Add order
+// ("Create manual order"), read-only, with its summary, invoice and who placed it.
 export default function ViewOrder() {
   const router = useRouter();
   const { id } = useParams();
@@ -119,107 +70,97 @@ export default function ViewOrder() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  if (loading) return <SuperAdminShell activeSection="orders"><p className={vp.loadingText}>Loading…</p></SuperAdminShell>;
-  if (!order)  return (
-    <SuperAdminShell activeSection="orders">
-      <button className={vp.backBtn} onClick={() => router.push('/superadmin/payments/orders')}>
-        {BackArrow} Back to Orders
-      </button>
-      <p className={vp.loadingText}>Order not found.</p>
-    </SuperAdminShell>
-  );
+  const backToList = () => router.push(LIST_PATH);
 
-  const shortId     = orderNumber(order);
+  if (loading || !order) {
+    return (
+      <SuperAdminShell activeSection="orders">
+        <div className={s.page}>
+          <button type="button" className={s.back} onClick={backToList}>{Icon.back} Back to orders</button>
+          <p className={s.loading}>{loading ? 'Loading order…' : 'Order not found.'}</p>
+        </div>
+      </SuperAdminShell>
+    );
+  }
+
   const courseOrder = isCourseOrder(order);
   const billing     = orderAddress(order.billing);
   const shipping    = orderAddress(order.shipping);
-  const via         = order.created_by?.via_name;
+  const orgName     = order.organizer_id?.org_name || 'Organization';
+  const items       = orderCourseItems(order);
+  const steps = [
+    { id: STEP.org, label: 'Organization', done: true },
+    { id: STEP.items, label: courseOrder ? 'Courses & learners' : 'Credit package', done: true },
+    { id: STEP.billing, label: 'Billing details', done: true },
+    { id: STEP.payment, label: 'Payment', done: true },
+  ];
 
   return (
     <SuperAdminShell activeSection="orders">
-      <button className={vp.backBtn} onClick={() => router.push('/superadmin/payments/orders')}>
-        {BackArrow} Back to Orders
-      </button>
-      <nav className={vp.breadcrumb}>
-        <button className={vp.breadcrumbLink} onClick={() => router.push('/superadmin/payments/orders')}>Orders</button>
-        <span className={vp.breadcrumbSep}>›</span>
-        <span className={vp.breadcrumbCurr}>{shortId}</span>
-      </nav>
+      <div className={s.page}>
+        <OrderHeader onBack={backToList} title={`Order ${orderNumber(order)}`} badge={<StatusBadge status={order.status} />}
+          subtitle={`${courseOrder ? 'Course purchase' : 'Credit package purchase'} for ${orgName}.`}
+          date={fmtDate(order.purchase_date || order.createdAt)} />
+        <OrderStepper steps={steps} />
 
-      <div className={vp.detailCardWide}>
-        <div className={vp.detailHead}>
-          <div className={vp.detailHeadLeft}>
-            <div className={vp.detailAvatarAmber}>#</div>
-            <div>
-              <h1 className={vp.detailTitle}>{shortId}</h1>
-              <div className={vp.detailBadges}>
-                <StatusBadge status={order.status} />
+        <div className={s.layout}>
+          <div className={s.main}>
+            <StepCard id={STEP.org} n={1} title="Organization" subtitle="The organization that received the order."
+              aside={courseOrder ? 'Course purchase' : 'Credit package'}>
+              <div className={s.field}>
+                <span className={s.label}>Organization</span>
+                <div className={s.orgRow}>
+                  <div className={`${s.orgSelect} ${s.readValue}`}>{orgName}</div>
+                  <div className={s.orgFacts}>
+                    <span className={`${s.fact} ${order.organizer_id?.org_email ? '' : s.factEmpty}`}>{Icon.mail}<span>{order.organizer_id?.org_email || 'No email on file'}</span></span>
+                    <span className={`${s.fact} ${order.organizer_id?.org_phone ? '' : s.factEmpty}`}>{Icon.phone}<span>{order.organizer_id?.org_phone || 'No phone on file'}</span></span>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
+            </StepCard>
 
-        <div className={vp.detailSections}>
-          <div className={vp.sectionBlock}>
-            <div className={vp.sectionTitle}>{courseOrder ? 'Organization & Courses' : 'Organization & Credit'}</div>
-            <div className={vp.sectionRows}>
-              <Row label="Organization">{order.organizer_id?.org_name || '—'}</Row>
-              <Row label="Org Email">{order.organizer_id?.org_email || '—'}</Row>
-              <Row label="Org Phone">{order.organizer_id?.org_phone || '—'}</Row>
-              {courseOrder ? (
-                <>
-                  <Row label="Order Type">Course purchase</Row>
-                  <Row label="Courses / Learners">{orderCourseItems(order).length} / {orderLearnerCount(order)}</Row>
-                </>
-              ) : (
-                <Row label="Credit Package">{order.credit_id?.title || '—'}</Row>
-              )}
-            </div>
-          </div>
+            {courseOrder ? (
+              <StepCard id={STEP.items} n={2} title="Courses & learners" subtitle="Courses bought and the learner seats for each." flush>
+                <ViewOrderCourses order={order} items={items} seats={orderLearnerCount(order)} />
+              </StepCard>
+            ) : (
+              <StepCard id={STEP.items} n={2} title="Credit package" subtitle="The credit package bought.">
+                <div className={s.grid2}>
+                  <ReadField label="Package" value={order.credit_id?.title} />
+                  <ReadField label="Amount" value={fmtAmount(order.credit_amount)} amount />
+                </div>
+              </StepCard>
+            )}
 
-          {/* The order's number, its invoice's (matching) number and who placed it. */}
-          <div className={vp.sectionBlock}>
-            <div className={vp.sectionTitle}>Order &amp; Invoice</div>
-            <div className={vp.sectionRows}>
-              <Row label="Order No" variant="sectionValueMono">{orderNumber(order)}</Row>
-              <Row label="Invoice No" variant="sectionValueMono">
-                {order.invoice_id
-                  ? <Link href={`/superadmin/payments/invoices/view/${order.invoice_id}`} className={vp.breadcrumbLink}>{order.invoice_no || 'View invoice'}</Link>
-                  : order.invoice_no ? `${order.invoice_no} (not issued yet)` : '—'}
-              </Row>
-              <Row label="Invoice Date">{fmtDate(order.invoice_date)}</Row>
-              <Row label="Financial Year">{order.financial_year}</Row>
-              <Row label="Created By">{creatorText(order) || '—'}</Row>
-              <Row label="Creator Email">{order.created_by?.email}</Row>
-              {/* A super admin working inside the store owner's account. */}
-              {via && <Row label="On Behalf Of">{`${order.created_by?.name || 'Store owner'}, placed by super admin ${via}`}</Row>}
-            </div>
-          </div>
+            <StepCard id={STEP.billing} n={3} title="Billing details" subtitle="Information printed on the invoice.">
+              {billing ? <AddressFields address={order.billing} prefix="Billing" />
+                : <p className={s.note}>{Icon.info} No billing details were recorded for this order.</p>}
+              {billing && (sameAsBilling(billing, shipping)
+                ? <p className={s.note} style={{ marginTop: 14 }}>{Icon.info} Shipping details: same as the billing details.</p>
+                : (
+                  <div className={s.stackSm} style={{ marginTop: 18 }}>
+                    <h3 className={s.subhead}>Shipping details</h3>
+                    <AddressFields address={order.shipping || {}} prefix="Shipping" />
+                  </div>
+                ))}
+            </StepCard>
 
-          <div className={vp.sectionBlock}>
-            <div className={vp.sectionTitle}>Payment</div>
-            <div className={vp.sectionRows}>
-              <Row label="Status"><StatusBadge status={order.status} /></Row>
-              <Row label="Amount" variant="sectionValueEmph">{fmtAmount(order.credit_amount)}</Row>
-              <Row label="Discount">{discountText(order)}</Row>
-              <Row label="Payment Mode" style={{ textTransform: 'capitalize' }}>{order.payment_mode}</Row>
-              <Row label="Payment Gateway" style={{ textTransform: 'capitalize' }}>{order.payment_gateway || (order.payment_mode ? '' : '—')}</Row>
-              <Row label="Payment Details" style={{ whiteSpace: 'pre-wrap' }}>{order.payment_mode ? (order.payment_details || '—') : order.payment_details}</Row>
-              <Row label="Razorpay Order ID" variant="sectionValueMono">{order.razorpay_order_id}</Row>
-              <Row label="Razorpay Payment ID" variant="sectionValueMono">{order.razorpay_payment_id}</Row>
-              <Row label="Purchase Date">{fmtDate(order.purchase_date)}</Row>
-              <Row label="Paid / Fulfilled At">{fmtDateTime(order.fulfilled_at)}</Row>
-              <Row label="Created">{fmtDate(order.createdAt)}</Row>
-              <Row label="Updated">{fmtDate(order.updatedAt)}</Row>
-            </div>
+            <StepCard id={STEP.payment} n={4} title="Payment details" subtitle="The payment recorded for this order.">
+              <div className={s.grid2}>
+                <ReadField label="Payment mode" value={capitalize(order.payment_mode)} />
+                <ReadField label="Amount recorded" value={fmtAmount(order.credit_amount)} amount />
+                <ReadField label="Payment reference / details" value={order.payment_details} multiline className={s.span2} />
+                {order.benefits_note && <ReadField label="Other benefits" value={order.benefits_note} multiline className={s.span2} />}
+                {order.payment_gateway && <ReadField label="Payment gateway" value={capitalize(order.payment_gateway)} />}
+                {order.razorpay_order_id && <ReadField label="Razorpay order ID" value={order.razorpay_order_id} mono />}
+                {order.razorpay_payment_id && <ReadField label="Razorpay payment ID" value={order.razorpay_payment_id} mono />}
+                <ReadField label="Purchase date" value={fmtDate(order.purchase_date)} />
+                <ReadField label="Paid / fulfilled at" value={fmtDateTime(order.fulfilled_at)} />
+              </div>
+            </StepCard>
           </div>
 
-          {billing && <AddressBlock title="Billing Details" address={billing} />}
-          {(billing || shipping) && (
-            <AddressBlock title="Shipping Details" address={shipping} sameAs={Boolean(billing) && sameAsBilling(billing, shipping)} />
-          )}
-
-          {courseOrder && <PurchasedCoursesBlock order={order} styles={vp} showExpiry />}
+          <ViewOrderSummary order={order} items={items} courseOrder={courseOrder} onBack={backToList} />
         </div>
       </div>
     </SuperAdminShell>

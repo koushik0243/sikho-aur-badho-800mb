@@ -95,9 +95,11 @@ export async function findDuplicateLearnerFields(form, excludeUserId) {
  *   isEdit?: boolean,
  *   pwReadOnly: boolean,                 // blocks browser autofill until focused
  *   onPasswordFocus: () => void,
+ *   ownersLearner?: boolean,             // a store owner's own learner profile: email/WhatsApp are the
+ *                                        // owner's and it has no login of its own
  * }} props
  */
-export default function LearnerFields({ form, setField, errors, s, isEdit = false, pwReadOnly, onPasswordFocus }) {
+export default function LearnerFields({ form, setField, errors, s, isEdit = false, pwReadOnly, onPasswordFocus, ownersLearner = false }) {
   const { departments, loading: departmentsLoading } = useDepartments(form.department);
   const { designations, loading: designationsLoading } = useDesignations(form.designation);
   const bind = key => ({ value: form[key], onChange: e => setField(key, e.target.value) });
@@ -112,17 +114,18 @@ export default function LearnerFields({ form, setField, errors, s, isEdit = fals
 
       <div className={s.formGroup}>
         <label>Email Address <span className={s.required}>*</span></label>
-        <input className={s.input} type="email" placeholder="Enter email address…" autoComplete="off" {...bind('email')} />
+        <input className={s.input} type="email" placeholder="Enter email address…" autoComplete="off" {...bind('email')}
+          readOnly={ownersLearner} />
         {errors.email ? <p className={s.errorMsg}>{errors.email}</p>
-          : <p className={s.fieldHint}>Used for login and email notifications</p>}
+          : <p className={s.fieldHint}>{ownersLearner ? "The store owner's email — change it on the organization" : 'Used for login and email notifications'}</p>}
       </div>
 
       <div className={s.formGroup}>
         <label>WhatsApp No <span className={s.required}>*</span></label>
         <input className={s.input} type="tel" inputMode="tel" placeholder="e.g. +91 9876543210" autoComplete="off"
-          value={form.whatsapp_no} onChange={e => setField('whatsapp_no', phoneInput(e.target.value))} />
+          value={form.whatsapp_no} onChange={e => setField('whatsapp_no', phoneInput(e.target.value))} readOnly={ownersLearner} />
         {errors.whatsapp_no ? <p className={s.errorMsg}>{errors.whatsapp_no}</p>
-          : <p className={s.fieldHint}>Used for course reminders and alerts</p>}
+          : <p className={s.fieldHint}>{ownersLearner ? "The store owner's WhatsApp No — change it on the organization" : 'Used for course reminders and alerts'}</p>}
       </div>
 
       <div className={s.formGroup}>
@@ -163,6 +166,7 @@ export default function LearnerFields({ form, setField, errors, s, isEdit = fals
         </select>
       </div>
 
+      {!ownersLearner && <>
       <div className={s.formGroup}>
         <label>
           {isEdit ? 'New Password' : 'Temporary Password'}{' '}
@@ -199,6 +203,7 @@ export default function LearnerFields({ form, setField, errors, s, isEdit = fals
         />
         {errors.confirmPassword && <p className={s.errorMsg}>{errors.confirmPassword}</p>}
       </div>
+      </>}
     </div>
   );
 }

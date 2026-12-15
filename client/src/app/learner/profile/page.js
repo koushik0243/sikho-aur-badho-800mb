@@ -147,7 +147,10 @@ export default function ProfilePage() {
   // Opened from the email link (?verify=email) until the learner closes the box.
   const fromEmailLink = VERIFY_EMAIL_LINK.test(useSyncExternalStore(noSubscribe, pageSearch, () => ''));
   const [linkHandled, setLinkHandled] = useState(false);
-  const openModal = signInModal || (fromEmailLink && !linkHandled ? 'email' : null);
+  // A store owner's own learner profile signs in through the owner's account, so its
+  // sign-in details are changed from the Store Profile, not here.
+  const isOwnersLearner = Boolean(profile?.selfOf);
+  const openModal = isOwnersLearner ? null : signInModal || (fromEmailLink && !linkHandled ? 'email' : null);
   function closeSignInModal() {
     setSignInModal(null);
     if (fromEmailLink && !linkHandled) {
@@ -342,18 +345,23 @@ export default function ProfilePage() {
                 <span className={s.detailLabel}>Email · sign-in</span>
                 <span className={s.detailValRow}>
                   <span className={s.detailVal}>{userEmail}</span>
-                  <button type="button" className={s.changeLink} onClick={() => setSignInModal('email')}
-                    aria-label="Change your sign-in email">Change</button>
+                  {!isOwnersLearner && <button type="button" className={s.changeLink} onClick={() => setSignInModal('email')}
+                    aria-label="Change your sign-in email">Change</button>}
                 </span>
               </div>
               <div className={s.detailItem}>
                 <span className={s.detailLabel}>Mobile Number · sign-in</span>
                 <span className={s.detailValRow}>
                   <span className={s.detailVal}>{userMobile}</span>
-                  <button type="button" className={s.changeLink} onClick={() => setSignInModal('phone')}
-                    aria-label="Change your sign-in mobile number">{profile?.phone ? 'Change' : 'Add'}</button>
+                  {!isOwnersLearner && <button type="button" className={s.changeLink} onClick={() => setSignInModal('phone')}
+                    aria-label="Change your sign-in mobile number">{profile?.phone ? 'Change' : 'Add'}</button>}
                 </span>
               </div>
+              {isOwnersLearner && (
+                <p className={s.signInNote}>
+                  You sign in with your store owner account. Change your email or mobile number from the Store Profile.
+                </p>
+              )}
               <div className={s.detailItem}>
                 <span className={s.detailLabel}>Zip code</span>
                 <span className={s.detailVal}>{userZip}</span>

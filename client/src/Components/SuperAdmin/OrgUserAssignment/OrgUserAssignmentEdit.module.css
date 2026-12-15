@@ -301,3 +301,14 @@
 
 /* ── Dropdown text fully visible: fixed-height dropdowns have no top/bottom padding, so the 15px text isn't cut off ── */
 .formGroup.formGroup select { padding-top: 0; padding-bottom: 0; }
+
+/* Email, then the "Edit user" link right beside it */
+.userEmailRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+.userEditLink.userEditLink {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px;
+  border: 1px solid #b9dcdc; background: #fff; color: #0b7b7b; font-weight: 600; text-decoration: none;
+  white-space: nowrap; font-size: 12px !important;
+}
+.userEditLink svg { width: 12px; height: 12px; }
+.userEditLink.userEditLink:hover { background: #e6f4f4; border-color: #0b7b7b; }
+.userEditLink.userEditLink:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }

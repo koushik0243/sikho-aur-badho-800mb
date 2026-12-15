@@ -68,16 +68,26 @@ const notFound = (res) => res.status(404).json({ status: 404, message: "Organiza
 
 // Address checks for create / update: only fields that were sent and are not blank (the
 // address is optional here; organization self-signup creates organizations without one).
+// India (or no country sent): 6-digit pincode and a GSTIN. Another country: a 2–10
+// character postal code and no GST No. (the same rules as the super admin form,
+// client/src/Components/SuperAdmin/Organizations/OrgAddressFields.js).
 // Returns an error message, or '' (and tidies the sent pincode / GSTIN).
 const PINCODE_RE = /^[1-9]\d{5}$/;
+const POSTAL_CODE_RE = /^[A-Z0-9][A-Z0-9 -]{1,9}$/;
+const INDIA = 'india';
 const addressProblem = (body) => {
+    const country = String(body.org_country ?? '').trim();
+    const inIndia = !country || country.toLowerCase() === INDIA;
+    if (body.org_country !== undefined && body.org_country !== null) body.org_country = country;
     if (body.org_zipcode !== undefined && body.org_zipcode !== null) {
-        const zip = String(body.org_zipcode).trim();
-        if (zip && !PINCODE_RE.test(zip)) return 'Pincode must be 6 digits and cannot start with 0.';
+        const zip = String(body.org_zipcode).trim().toUpperCase();
+        if (zip && inIndia && !PINCODE_RE.test(zip)) return 'Pincode must be 6 digits and cannot start with 0.';
+        if (zip && !inIndia && !POSTAL_CODE_RE.test(zip)) return 'Postal code must be 2–10 letters or digits.';
         body.org_zipcode = zip;
     }
     if (body.org_gst_no !== undefined && body.org_gst_no !== null) {
         const gst = String(body.org_gst_no).replace(/\s/g, '').toUpperCase();
+        if (gst && !inIndia) return 'GST No. can only be given for an organization in India.';
         if (gst && !GSTIN_RE.test(gst)) return 'GST No. must be a valid 15-character GSTIN, e.g. 09ABCDE1234F1Z5.';
         body.org_gst_no = gst;
     }

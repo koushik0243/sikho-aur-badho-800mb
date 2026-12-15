@@ -276,3 +276,14 @@
 /* globals.css already draws the down arrow on every <select>; this second, offset copy
    overlapped it into a blurred double chevron. */
 .selectChevron.selectChevron { display: none; }
+
+/* The store owner's own learner profile: its email and WhatsApp No belong to the owner account. */
+.ownerNote.ownerNote {
+  grid-column: 1 / -1;
+  margin: -4px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid #0b7b7b;
+  background: #f0f8f8;
+  border-radius: 0 6px 6px 0;
+  color: #3d4b5c;
+}

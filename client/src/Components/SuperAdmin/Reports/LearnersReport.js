@@ -6,8 +6,15 @@ import apiServiceHandler from '../../../service/apiService';
 import { PdfActions } from './ReportPdf';
 import LearnerReportBody, { useLearnerReport, buildLearnerPdf } from './LearnerReportView';
 import s from './Report.module.css';
+import { tokenClaims } from '../../../utils/authSession';
 
 const nameOf = (l) => l?.name || `${l?.firstName || ''} ${l?.lastName || ''}`.trim() || l?.email || 'Learner';
+
+/** A store owner's own learner profile: "(You)" for that owner, "(store owner)" for anyone else. */
+const selfTag = (l, viewerId) => {
+  if (!l?.selfOf) return '';
+  return String(l.selfOf) === String(viewerId) ? ' (You)' : ' (store owner)';
+};
 
 /** The organization's learners, sorted by name; loading is derived (no reset inside an effect). */
 function useOrgLearners(orgId) {
@@ -20,7 +27,8 @@ function useOrgLearners(orgId) {
       .then(res => (Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []))
       .catch(() => [])
       .then(rows => {
-        const list = rows.map(r => ({ id: String(r._id), name: nameOf(r) })).sort((a, b) => a.name.localeCompare(b.name));
+        const viewerId = tokenClaims()?._id;
+        const list = rows.map(r => ({ id: String(r._id), name: nameOf(r) + selfTag(r, viewerId) })).sort((a, b) => a.name.localeCompare(b.name));
         if (!cancelled) setData({ orgId, list });
       });
     return () => { cancelled = true; };

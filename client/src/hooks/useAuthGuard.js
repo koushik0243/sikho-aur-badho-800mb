@@ -6,8 +6,9 @@ import axios from 'axios';
 import { API_URL } from '../lib/constant';
 import {
   ensureActiveSession, forceLogout, goToLogin, sessionProblem,
-  getStoredToken, tokenExpiresAt, TOKEN_RENEWED_EVENT,
+  getStoredToken, tokenExpiresAt, TOKEN_RENEWED_EVENT, isViewSwitch, tokenClaims,
 } from '../utils/authSession';
+import { USER_TYPE_ROUTES } from '../redux/slices/authSlice';
 
 // User actions checked before they run: clicks (buttons, links, menu items, icons — so
 // create / edit / view / delete and link navigation), form submits, key presses and
@@ -74,7 +75,17 @@ export default function useAuthGuard() {
       if (ended) return false;
       const problem = sessionProblem();
       if (problem) { end(problem); return false; }
-      if (getStoredToken() !== startToken) { end('changed', false); return false; } // another login now
+      const current = getStoredToken();
+      if (current !== startToken) {
+        // The same person switched between store and learner view in another tab: follow it.
+        if (isViewSwitch(startToken, current)) {
+          ended = true;
+          window.location.replace(USER_TYPE_ROUTES[tokenClaims(current)?.user_type] || '/login');
+          return false;
+        }
+        end('changed', false); // another login now
+        return false;
+      }
       return true;
     };
 

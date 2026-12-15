@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter, useParams } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
@@ -17,8 +18,15 @@ const BackIcon = () => (
   </svg>
 );
 
+const EditIcon = () => (
+  <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+    <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
+  </svg>
+);
+
+/** Accounts keep one `name`; first / last name and username are from older records. */
 function displayName(u) {
-  return [u?.firstName, u?.lastName].filter(Boolean).join(' ') || u?.username || u?.email || '—';
+  return u?.name || [u?.firstName, u?.lastName].filter(Boolean).join(' ') || u?.username || u?.email || '—';
 }
 
 export default function OrgUserAssignmentEdit() {
@@ -91,7 +99,15 @@ export default function OrgUserAssignmentEdit() {
                 <div className={`${s.userListItem} ${s.assigned}`}>
                   <div className={s.userInfo}>
                     <div className={s.userName}>{displayName(user)}</div>
-                    <div className={s.userEmail}>{user.email}</div>
+                    <div className={s.userEmailRow}>
+                      <span className={s.userEmail}>{user.email}</span>
+                      {/* Edit the learner's details (Users → Edit form); Back / Save return here */}
+                      <Link className={s.userEditLink}
+                        href={`/superadmin/organization-user-assignment/learner/${id}/edit?back=${encodeURIComponent(`/superadmin/organization-user-assignment/edit/${id}`)}`}
+                        title="Edit user details" aria-label={`Edit ${displayName(user)}`}>
+                        <EditIcon /> Edit user
+                      </Link>
+                    </div>
                   </div>
                 </div>
               </div>

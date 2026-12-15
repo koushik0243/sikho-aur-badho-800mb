@@ -220,7 +220,7 @@ export default function OrgLearnerList() {
                 return (
                   <tr key={u._id}>
                     <td>{(page - 1) * LIMIT + idx + 1}</td>
-                    <td className={s.nameCell}>{name}</td>
+                    <td className={s.nameCell}>{name}{u.selfOf && <span className={sPage.selfTag} title="The store owner's own learner profile">Self (owner)</span>}</td>
                     <td>{u.email || '—'}</td>
                     <td>{u.whatsapp_no || '—'}</td>
                     <td className={s.num}>{u.courseCount ?? 0}</td>

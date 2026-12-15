@@ -656,3 +656,32 @@
 }
 .impExit:hover { background: #e6f4f4; }
 .impExit:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+
+/* "Switch to Store view": shown only in a store owner's own learner view (Learn myself). */
+.switchViewBtn.switchViewBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #047279;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
+  color: #fff;
+  font-size: 13px !important;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: box-shadow 0.15s, opacity 0.15s;
+}
+.switchViewBtn.switchViewBtn:hover:not(:disabled) { box-shadow: 0 4px 12px rgba(4, 114, 121, 0.25); }
+.switchViewBtn.switchViewBtn:focus-visible { outline: 3px solid rgba(11, 123, 123, 0.35); outline-offset: 2px; }
+.switchViewBtn.switchViewBtn:disabled { opacity: 0.7; cursor: default; }
+.switchViewIcon { display: inline-flex; width: 15px; height: 15px; }
+.switchViewIcon svg { width: 15px; height: 15px; }
+.switchViewText.switchViewText { font-size: inherit !important; }
+
+@media (max-width: 560px) {
+  .switchViewBtn.switchViewBtn { width: 34px; padding: 0; justify-content: center; }
+  .switchViewText.switchViewText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}

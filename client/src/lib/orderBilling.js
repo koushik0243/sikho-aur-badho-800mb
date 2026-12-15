@@ -21,14 +21,23 @@ export const EMPTY_BILLING = Object.freeze({
   city: '', state: '', country: 'India', pincode: '', po_number: '',
 });
 
+const ownerOf = (org) => (org?.ownerId && typeof org.ownerId === 'object' ? org.ownerId : {});
+/**
+ * The organization's email: its owner account's email (Organizations → Add / Edit → Owner
+ * Account) when `ownerId` is populated, else the organization's own org_email.
+ */
+export const orgContactEmail = (org) => ownerOf(org).email || org?.org_email || '';
+/** The organization's phone: its owner account's WhatsApp No, else the organization's own org_phone. */
+export const orgContactPhone = (org) => ownerOf(org).whatsapp_no || org?.org_phone || '';
+
 /** The organization's saved details as billing details (the form's starting values). */
 export function billingFromOrg(org = {}) {
   return {
     ...EMPTY_BILLING,
     name: org.org_name || '',
     gst_no: org.org_gst_no || '',
-    email: org.org_email || '',
-    phone: org.org_phone || '',
+    email: orgContactEmail(org),
+    phone: orgContactPhone(org),
     address1: org.org_address1 || '',
     address2: org.org_address2 || '',
     city: org.org_city || '',
