@@ -8,6 +8,7 @@ import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./ViewOrganization.module.css";
 import ViewToolbar from '../../ViewToolbar/ViewToolbar';
 import { withAdminKit } from '../AdminKit/AdminKit';
+import OwnerLearnerPanel from './OwnerLearnerPanel';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -194,6 +195,9 @@ export default function ViewOrganization() {
               <span className={s.detailLabel}>Email</span>
               <span className={s.detailValue}>{ownerEmail}</span>
             </div>
+          </div>
+          <div style={{ marginTop: 16 }}>
+            <OwnerLearnerPanel owner={owner} />
           </div>
         </div>
       </div>

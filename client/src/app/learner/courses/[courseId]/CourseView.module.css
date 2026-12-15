@@ -84,22 +84,22 @@
 
 
 /* Watched % badge — top-right corner of video */
+/* Watched % — in the control bar, just before the full-screen button. */
 .watchPctBadge {
-  position: absolute;
-  top: 10px; right: 12px;
-  font-size: 11px; font-weight: 600;
-  color: rgba(255,255,255,0.82);
-  background: rgba(0,0,0,0.45);
-  padding: 3px 9px;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; font-weight: 600;
+  color: #4b5c5c;
+  background: #f0f4f4;
+  padding: 4px 10px;
   border-radius: 20px;
-  pointer-events: none;
-  display: flex; align-items: center; gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 
 .watchPctCompleted {
-  color: #4ade80;
-  display: flex; align-items: center; gap: 4px;
+  color: #15803d;
+  background: #e9f7ee;
 }
 
 
@@ -2400,28 +2400,6 @@
   pointer-events: none;
   user-select: none;
 }
-
-/* Tab/window lost focus: the picture is covered until the learner comes back. */
-.videoObscured {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 16px;
-  border: none;
-  background: #0b1416;
-  color: #fff;
-  text-align: center;
-  cursor: pointer;
-}
-
-.videoObscuredTitle { font-size: 16px; font-weight: 700; }
-
-.videoObscuredText { max-width: 360px; font-size: 13px; line-height: 1.5; color: #c9d6d6; }
 
 @media (max-width: 640px) {
   .videoWatermark { font-size: 11px; }

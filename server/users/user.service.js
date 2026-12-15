@@ -9,6 +9,7 @@ import mongoose from 'mongoose';
 import axios from 'axios';
 import Organization from '../organizations/organization.model.js';
 import { sharedNumberExclusions } from '../_helpers/selfLearner.js';
+import { samePhonePattern, isSamePhone } from '../_helpers/phoneMatch.js';
 const { ObjectId } = mongoose.Types;
 
 export const createUser = async (newUser) => {
@@ -153,12 +154,13 @@ export const listUser = async (filters = {}) => {
    duplicate signups before submitting. excludeUserId lets an edit form check
    without tripping over the record's own current values. A store owner and their own
    linked learner ("Learn myself") may share a WhatsApp number, so editing one of them
-   doesn't match the other (sharedNumberExclusions). */
+   doesn't match the other (sharedNumberExclusions). The number matches however it was
+   typed: "9876543210", "98765 43210" and "+91 9876543210" are the same (phoneMatch.js). */
 export const checkUserExists = async ({ email, whatsapp_no, excludeUserId }) => {
     try {
         const orConditions = [];
         if (email) orConditions.push({ email });
-        if (whatsapp_no) orConditions.push({ whatsapp_no });
+        if (whatsapp_no) orConditions.push({ whatsapp_no: samePhonePattern(whatsapp_no) || whatsapp_no });
         if (orConditions.length === 0) return { emailExists: false, whatsappExists: false };
 
         const query = { deletedAt: null, $or: orConditions };
@@ -169,14 +171,44 @@ export const checkUserExists = async ({ email, whatsapp_no, excludeUserId }) => 
             query.selfOf = { $ne: new ObjectId(excludeUserId) }; // the edited owner's own learner
         }
 
-        const matches = await User.find(query).select('email whatsapp_no').lean();
+        const matches = await User.find(query).select('email whatsapp_no user_type orgId selfOf').lean();
         const emailExists    = !!email && matches.some(u => u.email === email);
-        const whatsappExists = !!whatsapp_no && matches.some(u => u.whatsapp_no === whatsapp_no);
-        return { emailExists, whatsappExists };
+        const whatsappExists = !!whatsapp_no && matches.some(u => isSamePhone(whatsapp_no, u.whatsapp_no));
+        return { emailExists, whatsappExists, storeOwner: await storeOwnerBehind(matches, { email, whatsapp_no }) };
     } catch (error) {
         throw error;
     }
 };
+
+/* When a taken email / WhatsApp No is a store owner's (or that owner's own linked learner's),
+   the owner and their organization — so an add-learner form can point to "add the owner as a
+   learner" (users/self_learner.js) instead of a dead end. Null otherwise. */
+async function storeOwnerBehind(matches, { email, whatsapp_no }) {
+    const ownerSide = matches.filter(u => u.user_type === 'organization' || u.selfOf);
+    const hit = ownerSide.find(u => u.user_type === 'organization') || ownerSide[0];
+    if (!hit) return null;
+    // Which of the values entered are this owner's (their own account or their linked learner).
+    const same = u => String(u.user_type === 'organization' ? u._id : u.selfOf) === String(hit.user_type === 'organization' ? hit._id : hit.selfOf);
+    const fields = [];
+    if (email && ownerSide.some(u => same(u) && u.email === email)) fields.push('email');
+    if (whatsapp_no && ownerSide.some(u => same(u) && isSamePhone(whatsapp_no, u.whatsapp_no))) fields.push('whatsapp_no');
+    const ownerId = hit.user_type === 'organization' ? hit._id : hit.selfOf;
+    const owner = hit.user_type === 'organization'
+        ? hit
+        : await User.collection.findOne({ _id: new ObjectId(String(ownerId)), deletedAt: null }, { projection: { orgId: 1 } });
+    if (!owner) return null;
+    const org = owner.orgId
+        ? await Organization.findOne({ _id: owner.orgId, deletedAt: null }).select('org_name').lean()
+        : await Organization.findOne({ ownerId: new ObjectId(String(ownerId)), deletedAt: null }).select('org_name').lean();
+    const learner = await User.collection.findOne({ selfOf: new ObjectId(String(ownerId)), deletedAt: null }, { projection: { status: 1 } });
+    return {
+        ownerId: String(ownerId),
+        orgId: org ? String(org._id) : null,
+        orgName: org?.org_name || null,
+        learnerStatus: learner ? (learner.status || 'active') : null,
+        fields,
+    };
+}
 
 /* List users with pagination */
 // ?orgId= filter for user lists: "null" = not assigned to any organization

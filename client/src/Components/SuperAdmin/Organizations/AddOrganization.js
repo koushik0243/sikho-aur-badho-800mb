@@ -12,6 +12,8 @@ import { DEFAULT_PHONE_ISO, countryByName, formatIntlPhone, intlPhoneProblem } f
 import sPage from "./AddOrganization.module.css";
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { withAdminKit } from '../AdminKit/AdminKit';
+import OwnerLearnerOption from './OwnerLearnerOption';
+import { addOwnerLearner, learnerNameProblem } from './ownerLearner';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -45,6 +47,8 @@ const OwnerIcon = (
 
 // The owner's WhatsApp No: a country calling code and the number (saved as "+91 9876543210").
 const NO_PHONE = Object.freeze({ iso: DEFAULT_PHONE_ISO, number: '' });
+// "The owner will also take courses": off, or on with the name printed on certificates.
+const NO_OWNER_LEARNER = Object.freeze({ on: false, name: '' });
 
 export default function AddOrganization() {
   const router = useRouter();
@@ -61,6 +65,7 @@ export default function AddOrganization() {
   const [pwReadOnly, setPwReadOnly]             = useState(true);
   const [confirmPwReadOnly, setConfirmPwReadOnly] = useState(true);
   const [address, setAddress]                   = useState(EMPTY_ORG_ADDRESS);
+  const [ownerLearner, setOwnerLearner]         = useState(NO_OWNER_LEARNER);
   const [errors, setErrors]                     = useState({});
   const [submitting, setSubmitting]             = useState(false);
 
@@ -103,6 +108,10 @@ export default function AddOrganization() {
     else if (ownerPassword.length < 6) e.owner_password = 'Password must be at least 6 characters.';
     if (ownerPassword !== ownerConfirmPassword)
       e.owner_confirm = 'Passwords do not match.';
+    if (ownerLearner.on) {
+      const nameError = learnerNameProblem(ownerLearner.name);
+      if (nameError) e.owner_learner_name = nameError;
+    }
     return { ...e, ...addressErrors(address) };
   }
 
@@ -139,7 +148,19 @@ export default function AddOrganization() {
         await apiServiceHandler('PUT', `organization/update/${orgId}`, { ownerId: userId });
       }
 
-      toast.success('Organization created successfully.');
+      // The owner learns too: their own learner profile on the same login and number.
+      if (ownerLearner.on && orgId && userId) {
+        try {
+          await addOwnerLearner(userId, ownerLearner.name);
+        } catch (learnerErr) {
+          toast.warning(`Organization created, but the owner could not be added as a learner: ${learnerErr?.message || 'please try again'}. Use “Add owner as learner” on the organization page.`, { duration: 9000 });
+          router.push(`/superadmin/organizations/${orgId}`);
+          return;
+        }
+        toast.success('Organization created. The owner is also a learner — assign them courses like any learner.');
+      } else {
+        toast.success('Organization created successfully.');
+      }
       router.push('/superadmin/organizations');
     } catch (err) {
       toast.warning(err?.message || 'Failed to create organization. Please try again.');
@@ -282,6 +303,8 @@ export default function AddOrganization() {
                 {errors.owner_confirm && <span className={s.errorMsg}>{errors.owner_confirm}</span>}
               </div>
             </div>
+            <OwnerLearnerOption value={ownerLearner} onChange={setOwnerLearner}
+              error={errors.owner_learner_name} disabled={submitting} />
           </div>
         </div>
 

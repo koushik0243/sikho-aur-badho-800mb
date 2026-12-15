@@ -6,12 +6,13 @@ const Router = express.Router();
 import * as UserHelper from './user.service.js';
 import User from './user.model.js';
 import protect, { requireSuperAdmin } from '../middleware/authMiddleware.js';
+import { requester } from '../middleware/accountAccess.js';
 // Who may read / change / list / create which accounts: user.access.js
 import { canReadUser, canUpdateUser, scopeUserCreate, scopeUserList, superAdminOrStoreOwner } from './user.access.js';
 import { listOrgLearnersPage, listOrgLearnerOptions } from './org_learners.js';
 import { requestEmailChange, verifyEmailChange, changePhone, pendingEmailChange } from './account_identity.js';
 import {
-    getSelfLearner, createSelfLearner, switchToLearner, switchToOwner,
+    getSelfLearner, createSelfLearner, switchToLearner, switchToOwner, getOwnerLearner, createOwnerLearner,
     syncLinkedLearner, isLinkedLearner, viewSessionValid,
 } from './self_learner.js';
 import RolePermission from '../role_permissions/role_permission.model.js';
@@ -436,7 +437,12 @@ const updateUser = async (req, res, next) => {
 const checkUserExists = async (req, res, next) => {
     try {
         const { email, whatsapp_no, excludeUserId } = req.query;
-        const data = await UserHelper.checkUserExists({ email, whatsapp_no, excludeUserId });
+        const { storeOwner, ...data } = await UserHelper.checkUserExists({ email, whatsapp_no, excludeUserId });
+        // Which store owner a taken value belongs to: the super admin sees the owner and their
+        // organization; a store owner is only told when it is their own.
+        const me = await requester(req);
+        if (storeOwner && me?.user_type === 'superadmin') data.storeOwner = storeOwner;
+        else if (storeOwner && me && storeOwner.ownerId === me._id) data.storeOwner = { isYou: true, learnerStatus: storeOwner.learnerStatus, fields: storeOwner.fields };
         res.status(200).json({ status: 200, message: "Successfully checked.", data });
     } catch (error) {
         next(error);
@@ -1101,6 +1107,9 @@ Router.get('/self-learner', protect, getSelfLearner);
 Router.post('/self-learner', protect, createSelfLearner);
 Router.post('/self-learner/switch', protect, switchToLearner);
 Router.post('/self-learner/switch-back', protect, switchToOwner);
+// Super admin: add an organization's owner as a learner (Organizations → Add / View).
+Router.get('/admin/owner-learner/:ownerId', protect, requireSuperAdmin, getOwnerLearner);
+Router.post('/admin/owner-learner/:ownerId', protect, requireSuperAdmin, createOwnerLearner);
 Router.post('/gmail-login', gmLoginUser);
 Router.post('/google-login', gmLoginUser);
 Router.post('/google-signin', gmLoginUser);

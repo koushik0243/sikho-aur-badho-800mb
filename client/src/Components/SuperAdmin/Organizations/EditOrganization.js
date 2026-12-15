@@ -13,6 +13,7 @@ import { DEFAULT_PHONE_ISO, countryByName, formatIntlPhone, intlPhoneProblem, pa
 import sPage from "./EditOrganization.module.css";
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { withAdminKit } from '../AdminKit/AdminKit';
+import OwnerLearnerPanel from './OwnerLearnerPanel';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -352,6 +353,12 @@ export default function EditOrganization() {
                 {errors.owner_confirm && <span className={s.errorMsg}>{errors.owner_confirm}</span>}
               </div>
             </div>
+            {/* The owner learns too (saved straight away, not with Save Organization). */}
+            {ownerUserId && (
+              <div style={{ marginTop: 16 }}>
+                <OwnerLearnerPanel owner={{ _id: ownerUserId, email: ownerEmail }} inForm />
+              </div>
+            )}
           </div>
         </div>
 

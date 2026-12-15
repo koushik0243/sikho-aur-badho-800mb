@@ -197,7 +197,16 @@ export default function AddLearnerPage() {
       const params = new URLSearchParams({ email: form.email.trim() });
       if (form.whatsapp_no.trim()) params.set('whatsapp_no', form.whatsapp_no.trim());
       const res = await apiServiceHandler('GET', `user/admin/check-exists?${params.toString()}`);
-      const { emailExists, whatsappExists } = res?.data ?? res ?? {};
+      const { emailExists, whatsappExists, storeOwner } = res?.data ?? res ?? {};
+
+      // Their own email / number: they learn through their linked learner profile instead.
+      if (storeOwner?.isYou && (emailExists || whatsappExists)) {
+        toast.warning(storeOwner.learnerStatus === 'active'
+          ? 'These are your own details, and you are already a learner. Assign yourself courses from Assign Courses.'
+          : 'These are your own details. To take courses yourself, use “Add myself as a learner” on the Dashboard or in User Management — no second number needed.',
+        { duration: 8000 });
+        return;
+      }
 
       if (emailExists && whatsappExists) {
         toast.warning('A learner with this email and WhatsApp No already exists.');

@@ -180,21 +180,17 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
   const [dur,      setDur]      = useState(0);
   const [speed,    setSpeed]    = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [obscured, setObscured] = useState(false); // tab/window lost focus — video paused & blanked
   const [wmInset, setWmInset] = useState({ right: WATERMARK_MARGIN_PX, bottom: WATERMARK_MARGIN_PX });
 
-  // Recording deterrent: pause and blank the video whenever this tab or window
-  // loses focus (another app, tab, recorder or dev tools takes it).
+  // Pause the video whenever this tab or window loses focus (another app, tab, recorder or
+  // dev tools takes it). The last frame stays on screen; Play resumes from there.
   useEffect(() => {
-    function hide() {
-      videoRef.current?.pause();
-      setObscured(true);
-    }
-    function onVisibility() { if (document.hidden) hide(); }
-    window.addEventListener('blur', hide);
+    function pause() { videoRef.current?.pause(); }
+    function onVisibility() { if (document.hidden) pause(); }
+    window.addEventListener('blur', pause);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('blur', hide);
+      window.removeEventListener('blur', pause);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
@@ -389,6 +385,16 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
   const showRewatch = watched && paused && timeNow < 1;
   // Re-watching a completed lesson: show how far through this viewing is.
   const isRewatching = watched && timeNow >= 1;
+  // Watched % — shown in the control bar, just before the full-screen button.
+  const watchBadge = isRewatching
+    ? <span className={s.watchPctBadge}>{localPct}% re-watched</span>
+    : courseCompleted
+    ? <span className={`${s.watchPctBadge} ${s.watchPctCompleted}`}>{Icon.check} 100% watched</span>
+    : isCompleted
+    ? <span className={`${s.watchPctBadge} ${s.watchPctCompleted}`}>{Icon.check} Completed</span>
+    : displayPct > 0
+      ? <span className={s.watchPctBadge}>{displayPct}% watched</span>
+      : null;
 
   if (videoSrc) {
     return (
@@ -422,7 +428,7 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
             </div>
           )}
 
-          {ended && upNext && !obscured && (
+          {ended && upNext && (
             <div className={s.upNext} role="region" aria-label="Up next">
               <span className={s.upNextKicker}>{upNext.kicker}</span>
               {upNext.title && <span className={s.upNextTitle}>{upNext.title}</span>}
@@ -435,29 +441,6 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
               </div>
             </div>
           )}
-
-          {obscured && (
-            <button type="button" className={s.videoObscured} onClick={() => setObscured(false)}>
-              <span className={s.videoObscuredTitle}>Video paused</span>
-              <span className={s.videoObscuredText}>
-                Playback pauses when you leave this window. Click here, then press play to continue.
-              </span>
-            </button>
-          )}
-
-          {/* Watched % badge — top-right */}
-          <div className={s.watchPctBadge}>
-            {isRewatching
-              ? <span>{localPct}% re-watched</span>
-              : courseCompleted
-              ? <span className={s.watchPctCompleted}>{Icon.check} 100% watched</span>
-              : isCompleted
-              ? <span className={s.watchPctCompleted}>{Icon.check} Completed</span>
-              : displayPct > 0
-                ? <span>{displayPct}% watched</span>
-                : null
-            }
-          </div>
 
         </div>
 
@@ -500,6 +483,7 @@ function VideoPlayer({ videoSrc, imgSrc, isPlaying, onToggle, onPlayStateChange,
             <span className={s.videoTimeTxt}>{fmtT(timeNow)} / {fmtT(dur)}</span>
           </div>
           <div className={s.videoControlRight}>
+            {watchBadge}
             <button
               className={s.videoCtrlIconBtn}
               onClick={toggleFullscreen}

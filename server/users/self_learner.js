@@ -76,29 +76,33 @@ export const getSelfLearner = async (req, res, next) => {
   }
 };
 
-export const createSelfLearner = async (req, res, next) => {
+/**
+ * Adds a store owner's linked learner, or reactivates the existing one (taking the name given).
+ * Shared by the owner's own "Add myself as a learner" and the super admin's "Add owner as a
+ * learner" (Organizations → Add / View).
+ * @param {object} owner the store owner account (raw record)
+ * @param {unknown} rawName the name printed on certificates
+ * @param {any} createdBy who is adding it (the owner, or the super admin)
+ * @returns {Promise<{ learner?: object, reactivated?: boolean, error?: [number, string] }>}
+ */
+async function addLinkedLearner(owner, rawName, createdBy) {
+  const { name, error: nameError } = cleanLearnerName(rawName);
+  if (nameError) return { error: [400, nameError] };
+
+  const existing = await linkedLearnerOf(owner._id);
+  if (existing) {
+    await users().updateOne({ _id: existing._id }, { $set: { status: 'active', name, whatsapp_no: owner.whatsapp_no || null, updatedAt: new Date() } });
+    return { learner: await linkedLearnerOf(owner._id), reactivated: true };
+  }
+
+  const orgId = owner.orgId || await findOwnedOrganizationId(owner._id);
+  if (!orgId) return { error: [400, 'This account is not linked to an organization yet.'] };
+
+  // A deleted profile keeps its record (and progress); free the internal email for the new one.
+  const email = selfEmailFor(owner._id);
+  await users().updateOne({ email, deletedAt: { $ne: null } }, { $set: { email: retiredSelfEmailFor(owner._id) } });
+
   try {
-    const { owner, error } = await ownerFromRequest(req);
-    if (error) return fail(res, error);
-    if (owner.status && owner.status !== 'active') return fail(res, [403, 'Your account is not active.']);
-    const { name, error: nameError } = cleanLearnerName(req.body?.name);
-    if (nameError) return fail(res, [400, nameError]);
-
-    const existing = await linkedLearnerOf(owner._id);
-    if (existing) {
-      // Already there: reactivate it (and take the name given).
-      await users().updateOne({ _id: existing._id }, { $set: { status: 'active', name, whatsapp_no: owner.whatsapp_no || null, updatedAt: new Date() } });
-      const learner = await linkedLearnerOf(owner._id);
-      return res.status(200).json({ status: 200, message: 'Your learner profile is active.', data: { learner: publicLearner(learner) } });
-    }
-
-    const orgId = owner.orgId || await findOwnedOrganizationId(owner._id);
-    if (!orgId) return fail(res, [400, 'Your account is not linked to an organization yet.']);
-
-    // A deleted profile keeps its record (and progress); free the internal email for the new one.
-    const email = selfEmailFor(owner._id);
-    await users().updateOne({ email, deletedAt: { $ne: null } }, { $set: { email: retiredSelfEmailFor(owner._id) } });
-
     const learner = await new User({
       name,
       email,
@@ -106,16 +110,74 @@ export const createSelfLearner = async (req, res, next) => {
       user_type: 'employee',
       orgId,
       orgRole: 'employee',
-      createdBy: owner._id,
+      createdBy: createdBy || owner._id,
       whatsapp_no: owner.whatsapp_no || null,
       status: 'active',
       isVerified: true,
       selfOf: owner._id,
     }).save();
-    console.info(`[self-learner] store owner ${owner._id} added their learner profile ${learner._id} (org ${orgId})`);
-    res.status(200).json({ status: 200, message: 'You are now a learner too.', data: { learner: publicLearner(learner.toObject()) } });
+    console.info(`[self-learner] ${createdBy && String(createdBy) !== String(owner._id) ? `super admin ${createdBy} added` : 'store owner added'} the learner profile ${learner._id} of owner ${owner._id} (org ${orgId})`);
+    return { learner: learner.toObject(), reactivated: false };
   } catch (err) {
-    if (err?.code === 11000) return fail(res, [409, 'Your learner profile was just added. Refresh the page.']);
+    if (err?.code === 11000) return { error: [409, 'The learner profile was just added. Refresh the page.'] };
+    throw err;
+  }
+}
+
+export const createSelfLearner = async (req, res, next) => {
+  try {
+    const { owner, error } = await ownerFromRequest(req);
+    if (error) return fail(res, error);
+    if (owner.status && owner.status !== 'active') return fail(res, [403, 'Your account is not active.']);
+    const result = await addLinkedLearner(owner, req.body?.name, owner._id);
+    if (result.error) return fail(res, result.error);
+    res.status(200).json({
+      status: 200,
+      message: result.reactivated ? 'Your learner profile is active.' : 'You are now a learner too.',
+      data: { learner: publicLearner(result.learner) },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── Super admin: an organization's owner learns too ─────────────────────────────────────
+//   GET  /user/admin/owner-learner/:ownerId           the owner's linked learner ({ learner } or null)
+//   POST /user/admin/owner-learner/:ownerId { name }  add it (or reactivate it)
+// Same linked profile as "Add myself as a learner": one login (the owner's), the owner's
+// WhatsApp number, emails to the owner. Use after requireSuperAdmin.
+
+/** The store owner account behind :ownerId, or an error. */
+async function storeOwnerById(ownerId) {
+  const owner = await accountOf(ownerId);
+  if (!owner || owner.user_type !== STORE_OWNER) return { error: [404, 'Store owner account not found.'] };
+  return { owner };
+}
+
+export const getOwnerLearner = async (req, res, next) => {
+  try {
+    const { owner, error } = await storeOwnerById(req.params.ownerId);
+    if (error) return fail(res, error);
+    const learner = await linkedLearnerOf(owner._id);
+    res.status(200).json({ status: 200, message: 'Successfully fetched.', data: { learner: publicLearner(learner) } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const createOwnerLearner = async (req, res, next) => {
+  try {
+    const { owner, error } = await storeOwnerById(req.params.ownerId);
+    if (error) return fail(res, error);
+    if (owner.status && owner.status !== 'active') return fail(res, [400, 'The owner account is not active. Activate it first.']);
+    const result = await addLinkedLearner(owner, req.body?.name, req.user?._id);
+    if (result.error) return fail(res, result.error);
+    res.status(200).json({
+      status: 200,
+      message: result.reactivated ? 'The owner\'s learner profile is active again.' : 'The owner is now a learner too.',
+      data: { learner: publicLearner(result.learner) },
+    });
+  } catch (err) {
     next(err);
   }
 };

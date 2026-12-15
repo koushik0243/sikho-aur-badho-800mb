@@ -1,0 +1,126 @@
+/* "The owner learns too": the option on Add Organization and the panel on View Organization.
+   Font sizes carry !important (globals.css sets 15px on every element). */
+
+.box {
+  margin-top: 4px;
+  border: 1px solid #d5e6e6;
+  border-radius: 10px;
+  background: #f6fbfb;
+  padding: 14px 16px;
+}
+
+.box.box.on { border-color: #9fcfcf; background: #eef8f8; }
+
+/* Checkbox row */
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.checkText { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+.checkTitle { font-size: 14px !important; font-weight: 600; color: #12302f; line-height: 1.35; }
+
+.checkHint,
+.checkHint strong { font-size: 12.5px !important; color: #4b5c5c; line-height: 1.5; }
+
+.checkHint strong { color: #12302f; }
+
+/* Teal tick (super admin checkboxes are red by default — globals.css). */
+.box .tick.tick { margin-top: 2px; flex-shrink: 0; border-color: #9aa4ae !important; border-radius: 4px !important; }
+.box .tick.tick:checked { background: #0b7b7b !important; border-color: #0b7b7b !important; }
+.box .tick.tick:focus-visible { outline: 2px solid #0b7b7b !important; outline-offset: 2px !important; }
+
+/* Name field shown when ticked */
+.nameRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 0 28px;
+  max-width: 420px;
+}
+
+.label { font-size: 13px !important; font-weight: 600; color: #374151; }
+
+.input.input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 14px !important;
+  color: #111827;
+  outline: none;
+}
+
+.input.input:focus { border-color: #0b7b7b; box-shadow: 0 0 0 2px rgba(11,123,123,.15); }
+
+.input.input[aria-invalid="true"] { border-color: #dc2626; }
+
+.hint { font-size: 12px !important; color: #6b7280; }
+
+.error { font-size: 12px !important; color: #dc2626; }
+
+/* View Organization: the owner's learner profile */
+.panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+
+.panelText { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+.panelTitle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px !important; font-weight: 600; color: #12302f; }
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 20px;
+  font-size: 11.5px !important;
+  font-weight: 600;
+}
+
+.statusOn { background: #e3f4ea; color: #15803d; }
+
+.statusOff { background: #f3f4f6; color: #6b7280; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 8px;
+  background: #0b7b7b;
+  color: #fff;
+  font-size: 13.5px !important;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) { background: #075e5e; }
+
+.btn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* Used with .btn */
+.btnGhost {
+  background: #fff;
+  color: #374151;
+  border: 1px solid #d1d5db;
+}
+
+.btnGhost:hover:not(:disabled) { background: #f3f4f6; }
+
+.form { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 12px; }
+
+.form .field { display: flex; flex-direction: column; gap: 5px; flex: 1 1 260px; max-width: 420px; }
+
+.formActions { display: flex; gap: 8px; padding-top: 23px; }
+
+@media (max-width: 560px) {
+  .nameRow { margin-left: 0; }
+  .formActions { padding-top: 0; }
+}

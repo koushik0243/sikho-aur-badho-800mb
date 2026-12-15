@@ -5,6 +5,7 @@ import useDepartments from '../../../hooks/useDepartments';
 import useDesignations from '../../../hooks/useDesignations';
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { whatsappProblem, phoneInput } from '../../../lib/phone';
+import { ownerTakenMessage } from '../Organizations/ownerLearner';
 
 // Learner details — the same fields, labels and hints as the store owner's
 // Add Learner form, shared by SuperAdmin → User → Add / Edit.
@@ -79,10 +80,16 @@ export async function findDuplicateLearnerFields(form, excludeUserId) {
   if (excludeUserId) params.set('excludeUserId', excludeUserId);
   params.set('t', String(Date.now()));
   const res = await apiServiceHandler('GET', `user/admin/check-exists?${params}`);
-  const { emailExists, whatsappExists } = res?.data ?? res ?? {};
+  const { emailExists, whatsappExists, storeOwner } = res?.data ?? res ?? {};
+  // A store owner's own email / number: point to "Add owner as learner" instead.
+  const ownersField = field => (storeOwner?.fields || []).includes(field);
   const e = {};
-  if (emailExists) e.email = 'A user with this email already exists.';
-  if (whatsappExists) e.whatsapp_no = 'A user with this WhatsApp No already exists.';
+  if (emailExists) {
+    e.email = ownersField('email') ? ownerTakenMessage(storeOwner, 'email') : 'A user with this email already exists.';
+  }
+  if (whatsappExists) {
+    e.whatsapp_no = ownersField('whatsapp_no') ? ownerTakenMessage(storeOwner, 'WhatsApp No') : 'A user with this WhatsApp No already exists.';
+  }
   return e;
 }
 

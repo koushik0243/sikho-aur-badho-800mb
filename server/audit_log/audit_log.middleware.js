@@ -33,6 +33,7 @@ const NAMED = [
     [/^\/user\/self-learner\/switch$/, 'Switched to learner view'],
     [/^\/user\/self-learner\/switch-back$/, 'Switched to store view'],
     [/^\/user\/self-learner$/, 'Added themselves as a learner'],
+    [/^\/user\/admin\/owner-learner\//, 'Added an organization owner as a learner'],
     [/^\/user\/admin\/login\/request-otp$/, 'Requested a sign-in code'],
     [/^\/user\/resend-user-otp$/, 'Requested a new sign-in code'],
     [/^\/user\/forgot-password$/, 'Requested a password reset'],
