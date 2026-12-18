@@ -16,7 +16,7 @@ import { allowsIndexing, NOINDEX_HEADER } from './lib/searchIndexing';
 // Pages must be rendered per request for the nonce: see app/layout.js (connection()).
 
 const isDev = process.env.NODE_ENV === 'development';
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://api1.sikhoaurbadho.com/';
 
 function originOf(url) {
   try { return new URL(url).origin; } catch { return ''; }
