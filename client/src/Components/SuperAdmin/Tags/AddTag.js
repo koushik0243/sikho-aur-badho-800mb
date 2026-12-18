@@ -7,6 +7,7 @@ import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./AddTag.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
+import useUnsavedChangesWarning from '../../../hooks/useUnsavedChangesWarning';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -47,12 +48,17 @@ export default function AddTag() {
       await apiServiceHandler('POST', 'tags/create', { title: title.trim(), desc: desc.trim() });
       toast.success('Tag created successfully.');
       router.push('/superadmin/tags');
-    } catch {
-      toast.warning('Failed to create tag. Please try again.');
+    } catch (err) {
+      // A name already used (QA B3) shows under the field.
+      if (err?.field === 'title') setErrors({ title: err.message });
+      toast.warning(err?.message || 'Failed to create tag. Please try again.');
     } finally {
       setSubmitting(false);
     }
   }
+
+  // Leaving a half-filled form asks first (QA B24).
+  useUnsavedChangesWarning(Boolean(title.trim() || desc.trim()));
 
   return (
     <SuperAdminShell activeSection="tags">

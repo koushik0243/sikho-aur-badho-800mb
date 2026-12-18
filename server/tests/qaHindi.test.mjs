@@ -53,7 +53,12 @@ test('builds the 50-question set with one request per difficulty tier', async ()
     prompts.push(prompt);
     const count = Number(/exactly (\d+) short-answer/.exec(prompt)[1]);
     // The model labels everything "beginner": the tier's own difficulty must win.
-    return { choices: [{ message: { content: JSON.stringify({ questions: Array(count + 3).fill(hindiQ) }) } }] };
+    // distinct questions (a reply that repeats itself is cut down, see qaRepeats.test.mjs)
+    const letters = 'कखगघचछजझटठडढतथदधनपफबभमयरलवशषसह';
+    const L = letters.length;
+    const word = (n) => letters[n % L] + letters[Math.floor(n / L) % L] + letters[Math.floor(n / (L * L)) % L] + 'ा';
+    const distinct = Array.from({ length: count + 3 }, (_, i) => ({ ...hindiQ, question: `${word(prompts.length * 1000 + 3 * i)} ${word(prompts.length * 1000 + 3 * i + 1)} ${word(prompts.length * 1000 + 3 * i + 2)} क्या है?` }));
+    return { choices: [{ message: { content: JSON.stringify({ questions: distinct }) } }] };
   } } } };
   const { questions: qs, warning } = await generateHindiQASet({ client, role: 'a teacher', basis: 'content', contentSection: 'x' });
   assert.equal(prompts.length, QA_TIERS.length);

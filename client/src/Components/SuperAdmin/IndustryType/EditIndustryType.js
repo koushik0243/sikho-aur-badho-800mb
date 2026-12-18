@@ -177,7 +177,7 @@ export default function EditIndustryType() {
                       <option value="">— None (root type) —</option>
                       {parentOptions.map(opt => (
                         <option key={opt._id} value={opt._id}>
-                          {`${'  '.repeat(opt.depth)}${opt.depth > 0 ? '↳ ' : ''}${opt.name}`}
+                          {`${'\u00a0\u00a0\u00a0'.repeat(opt.depth)}${opt.depth > 0 ? '↳ ' : ''}${opt.name}`}
                         </option>
                       ))}
                     </select>

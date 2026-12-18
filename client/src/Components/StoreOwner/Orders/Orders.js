@@ -7,6 +7,10 @@ import { kit as k, PageHeader, Card, Pill, Pager, SkeletonRows, KitIcon } from '
 import KpiRow from '../../SuperAdmin/AdminKit/KpiRow';
 import ListFilterBar, { EMPTY_LIST_FILTERS, isDateRangeInvalid, listFilterParams } from '../../SuperAdmin/ListFilterBar';
 import { isCourseOrder, orderItemLabel, orderItemDetail, orderNumber } from '../../../lib/orderDisplay';
+import { usePaymentMethods } from '../../../lib/paymentMethods';
+import { paymentMethodLabel } from './orderViewUtils';
+import { tileHint } from '../../SuperAdmin/AdminKit/orderTiles';
+import { formatDate } from '../../../lib/dateFormat';
 
 const LIMIT = 10;
 
@@ -35,12 +39,7 @@ const FILTER_NAMES = { orgParam: 'organizer_id', statusParam: 'status' };
 const listParams = (filters, page) => `${listFilterParams(filters, FILTER_NAMES)}&page=${page}&limit=${LIMIT}`;
 const summaryParams = (filters) => listFilterParams({ ...filters, status: '' }, FILTER_NAMES); // tiles show every status
 
-function fmtDate(val) {
-  if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch { return '—'; }
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function fmtAmount(val) {
   const n = val != null ? parseFloat(val) : null;
@@ -65,6 +64,7 @@ function useQuery(url, skip) {
 }
 
 export default function OrdersPage() {
+  const { methods } = usePaymentMethods();
   const router = useRouter();
   const [filters, setFilters] = useState(EMPTY_LIST_FILTERS);
   const [page, setPage]       = useState(1);
@@ -89,7 +89,7 @@ export default function OrdersPage() {
 
   return (
     <div className={k.page}>
-      <PageHeader title="Orders" sub="Every credit and course purchase your organisation has made, newest first." />
+      <PageHeader title="Orders" sub="Every purchase your organization has made, newest first." />
 
       <KpiRow
         dense
@@ -102,7 +102,7 @@ export default function OrdersPage() {
             key: t.key,
             label: t.label,
             value: shown ? tile.count.toLocaleString('en-IN') : '—',
-            hint: shown ? fmtAmount(tile.amount) : '',
+            hint: shown ? tileHint(t.key, summary.res?.data, fmtAmount) : '',
             tone: t.tone,
             icon: t.icon,
             active,
@@ -131,7 +131,7 @@ export default function OrdersPage() {
                 <th>Purchased</th>
                 <th>Details</th>
                 <th className={k.num}>Amount</th>
-                <th>Gateway</th>
+                <th>Payment</th>
                 <th>Invoice Generated</th>
                 <th>Status</th>
                 <th className={k.num}><span className={k.srOnly}>Actions</span></th>
@@ -155,14 +155,16 @@ export default function OrdersPage() {
                     <td className={k.idx}>{(page - 1) * LIMIT + i + 1}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       <span className={`${k.mono} ${k.strong}`}>{orderNumber(o)}</span>
-                      {o.invoice_no && <div className={`${k.mono} ${k.muted}`}>{o.invoice_no}</div>}
+                      {/* An invoice number only once the order's invoice is issued (paid). */}
+                      {o.invoice_generated && o.invoice_no && <div className={`${k.mono} ${k.muted}`}>{o.invoice_no}</div>}
+                      {o.invoice_credit_note && <div className={k.muted}>Cancelled · {o.invoice_credit_note}</div>}
                     </td>
                     <td className={k.nowrap}>{fmtDate(o.purchase_date || o.createdAt)}</td>
                     <td className={k.strong}>{orderItemLabel(o)}</td>
                     <td className={`${k.muted} ${k.nowrap}`}>{isCourseOrder(o) ? orderItemDetail(o) : `${creditRange} credits`}</td>
                     <td className={`${k.num} ${k.strong}`}>{fmtAmount(o.credit_amount)}</td>
-                    <td style={{ textTransform: 'capitalize' }}>{o.payment_gateway || '—'}</td>
-                    {/* Yes once a live invoice exists for the order (invoice_generated, from the server) */}
+                    <td>{paymentMethodLabel(o, methods)}</td>
+                    {/* Yes once the order's invoice is issued (invoice_generated, from the server) */}
                     <td><Pill tone={o.invoice_generated ? 'good' : 'neutral'}>{o.invoice_generated ? 'Yes' : 'No'}</Pill></td>
                     <td><Pill tone={STATUS_TONE[statusKey] || 'neutral'}>{sc.label}</Pill></td>
                     <td>

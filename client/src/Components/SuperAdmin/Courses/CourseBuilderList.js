@@ -2,14 +2,18 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import ConfirmModal from '../ConfirmModal';
+import DeleteCourseDialog, { impactLines } from './DeleteCourseDialog';
 import sPage from "./CourseBuilderList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, TrashIcon, pageItems } from '../AdminKit/ListParts';
+import { subCategoryLabel } from '../../../lib/categoryPath';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -43,12 +47,7 @@ const Icon = {
   ),
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 // A course's length: its lesson videos added up on the server (lessonDurationSec).
 // "1h 25m", "12m 34s", "45s"; '—' when no lesson has a video yet.
@@ -64,7 +63,7 @@ function fmtDuration(totalSec) {
 function StatusLabel({ status }) {
   if (status === 'published') return <span className={s.badgeActive}>Published</span>;
   if (status === 'draft')     return <span className={s.badgeInactive}>Draft</span>;
-  if (status === 'deleted')   return <span className={s.badgeFailed}>Deleted</span>;
+  if (status === 'deleted')   return <span className={s.badgeFailed}>Archived</span>;
   return <span className={s.badgeInactive}>{orDash(status)}</span>;
 }
 
@@ -88,7 +87,11 @@ export default function CourseBuilderList() {
   const [total, setTotal]           = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [selected, setSelected]     = useState([]);
-  const [confirm, setConfirm]       = useState({ show: false, id: null });
+  // Delete = archive (QA B4): the dialog shows what the course has first. The Archived view
+  // lists deleted courses with Restore.
+  const [deleting, setDeleting]     = useState(null);
+  const [restoring, setRestoring]   = useState(null);
+  const [archived, setArchived]     = useState(false);
   const [bulkConfirm, setBulkConfirm] = useState(false);
   const [sortKey, setSortKey]       = useState('createdAt');
   const [sortDir, setSortDir]       = useState('desc');
@@ -107,7 +110,7 @@ export default function CourseBuilderList() {
     return () => clearTimeout(t);
   }, [search]);
 
-  useEffect(() => { setPage(1); }, [debounced, levelFilter, selectedCatIds, selectedSubIds]);
+  useEffect(() => { setPage(1); setSelected([]); }, [debounced, levelFilter, selectedCatIds, selectedSubIds, archived]);
 
   useEffect(() => {
     Promise.all([
@@ -137,6 +140,7 @@ export default function CourseBuilderList() {
     if (levelFilter)           params.set('level', levelFilter.toLowerCase());
     if (selectedCatIds.size)   params.set('catIds', [...selectedCatIds].join(','));
     if (selectedSubIds.size)   params.set('subCatIds', [...selectedSubIds].join(','));
+    if (archived)              params.set('archived', 'true');
     apiServiceHandler('GET', `course/list-pagination?${params}`)
       .then(res => {
         setRows(Array.isArray(res?.data) ? res.data : []);
@@ -145,7 +149,7 @@ export default function CourseBuilderList() {
       })
       .catch(() => setRows([]))
       .finally(() => setLoading(false));
-  }, [page, debounced, levelFilter, selectedCatIds, selectedSubIds]);
+  }, [page, debounced, levelFilter, selectedCatIds, selectedSubIds, archived]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
 
@@ -175,13 +179,18 @@ export default function CourseBuilderList() {
     return <SortArrow active={sortKey === key} dir={sortDir} />;
   }
 
-  function handleDelete(id) { setConfirm({ show: true, id }); }
-  function doDelete() {
-    const id = confirm.id;
-    setConfirm({ show: false, id: null });
-    apiServiceHandler('GET', `course/delete/${id}`)
-      .then(() => { toast.error('Course deleted.'); fetchRows(); })
-      .catch(() => toast.warning('Delete failed'));
+  function handleDelete(row) { setDeleting(row); }
+
+  async function doRestore() {
+    const row = restoring;
+    setRestoring(null);
+    try {
+      const res = await apiServiceHandler('POST', `course/restore/${row._id}`, {});
+      toast.success(res?.message || 'Course restored.');
+      fetchRows();
+    } catch (err) {
+      toast.warning(err?.message || 'The course could not be restored.');
+    }
   }
 
   // "Delete Selected (N)" — same as the other list pages.
@@ -189,15 +198,21 @@ export default function CourseBuilderList() {
   function doBulkDelete() {
     setBulkConfirm(false);
     const ids = [...selected];
-    Promise.allSettled(ids.map(id => apiServiceHandler('GET', `course/delete/${id}`)))
-      .then(results => {
-        const failedIds = ids.filter((_, i) => results[i].status === 'rejected');
-        const done = ids.length - failedIds.length;
-        if (done) toast.error(`${done} course${done !== 1 ? 's' : ''} deleted.`);
-        if (failedIds.length) toast.warning(`${failedIds.length} course${failedIds.length !== 1 ? 's' : ''} could not be deleted.`);
-        setSelected(failedIds); // keep the ones that failed ticked, to try again
-        fetchRows();
-      });
+    // Courses that organizations bought or learners use are left out: each of those is
+    // deleted on its own, after reading what it has and typing its title (QA B4).
+    (async () => {
+      const impacts = await Promise.allSettled(ids.map(id => apiServiceHandler('GET', `course/delete-impact/${id}?t=${Date.now()}`)));
+      const inUse = ids.filter((_, i) => impacts[i].status !== 'fulfilled' || impactLines(impacts[i].value?.data).length > 0);
+      const free = ids.filter(id => !inUse.includes(id));
+      const results = await Promise.allSettled(free.map(id => apiServiceHandler('GET', `course/delete/${id}`)));
+      const failedIds = free.filter((_, i) => results[i].status === 'rejected');
+      const done = free.length - failedIds.length;
+      if (done) toast.success(`${done} course${done !== 1 ? 's' : ''} deleted (archived).`);
+      if (inUse.length) toast.warning(`${inUse.length} course${inUse.length !== 1 ? 's are' : ' is'} in use by organizations or learners — delete ${inUse.length !== 1 ? 'them' : 'it'} one at a time.`, { duration: 9000 });
+      if (failedIds.length) toast.warning(`${failedIds.length} course${failedIds.length !== 1 ? 's' : ''} could not be deleted.`);
+      setSelected([...inUse, ...failedIds]); // still ticked, to deal with them
+      fetchRows();
+    })();
   }
 
   const allIds = rows.map(r => r._id);
@@ -242,18 +257,24 @@ export default function CourseBuilderList() {
 
   return (
     <SuperAdminShell activeSection="course-builder">
+      <DeleteCourseDialog
+        course={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={() => { setDeleting(null); fetchRows(); }}
+      />
       <ConfirmModal
-        show={confirm.show}
-        title="Delete Course"
-        message="Are you sure you want to delete this course? This action cannot be undone."
-        confirmLabel="Delete"
-        onConfirm={doDelete}
-        onCancel={() => setConfirm({ show: false, id: null })}
+        show={Boolean(restoring)}
+        title="Restore course"
+        message={`Restore "${restoring?.title || ''}" with its chapters and lessons? It comes back as it was — published again only if it was published and still has a lesson and a quiz.`}
+        confirmLabel="Restore"
+        confirmVariant="primary"
+        onConfirm={doRestore}
+        onCancel={() => setRestoring(null)}
       />
       <ConfirmModal
         show={bulkConfirm}
         title="Delete Selected Courses"
-        message={`Delete ${selected.length} selected course${selected.length !== 1 ? 's' : ''}? This cannot be undone.`}
+        message={`Delete ${selected.length} selected course${selected.length !== 1 ? 's' : ''}? They are archived and can be restored. Courses bought by organizations or used by learners are skipped: delete those one at a time.`}
         confirmLabel="Delete All"
         onConfirm={doBulkDelete}
         onCancel={() => setBulkConfirm(false)}
@@ -261,13 +282,18 @@ export default function CourseBuilderList() {
 
       <div className={s.pageHeader} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '12px' }}>
         <div>
-          <h1 className={s.pageTitle}>Course Builder</h1>
-          <p className={s.pageSubtitle}>Create and manage courses</p>
+          <h1 className={s.pageTitle}>{archived ? 'Archived courses' : 'Course Builder'}</h1>
+          <p className={s.pageSubtitle}>{archived ? 'Deleted courses, kept with their lessons and files. Restore one to bring it back.' : 'Create and manage courses'}</p>
         </div>
-        <button className={s.btnAdd} onClick={() => router.push('/superadmin/course-builder/add')}>
-          <PlusIcon />
-          New Course
-        </button>
+        <div className={s.headerActions}>
+          {/* "Archived" button hidden for now (the archived view itself still works): when shown, it toggles `archived`. */}
+          {!archived && (
+            <button className={s.btnAdd} onClick={() => router.push('/superadmin/course-builder/add')}>
+              <PlusIcon />
+              New Course
+            </button>
+          )}
+        </div>
       </div>
 
       <div className={s.card}>
@@ -278,6 +304,7 @@ export default function CourseBuilderList() {
             <input
               className={s.filterInput}
               type="text"
+              aria-label="Search courses by name"
               placeholder="Search by name…"
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -326,6 +353,7 @@ export default function CourseBuilderList() {
                   <input
                     type="text"
                     className={s.catDropSearchInput}
+                    aria-label="Search categories"
                     placeholder="Search categories…"
                     value={catSearch}
                     onChange={e => setCatSearch(e.target.value)}
@@ -405,7 +433,7 @@ export default function CourseBuilderList() {
             <thead>
               <tr>
                 <th className={s.checkTh}>
-                  <input type="checkbox" checked={allSelected} onChange={toggleAll} />
+                  <input type="checkbox" aria-label="Select all courses on this page" checked={allSelected} onChange={toggleAll} />
                 </th>
                 <th className={s.numCol}>#</th>
                 <th style={{cursor:'pointer',userSelect:'none',whiteSpace:'nowrap'}} onClick={() => toggleSort('title')}>Title{sortArrow('title')}</th>
@@ -429,6 +457,7 @@ export default function CourseBuilderList() {
                   <td className={s.checkTd}>
                     <input
                       type="checkbox"
+                      aria-label={`Select ${row.title || 'course'}`}
                       checked={selected.includes(row._id)}
                       onChange={() => toggleOne(row._id)}
                     />
@@ -436,7 +465,9 @@ export default function CourseBuilderList() {
                   <td className={s.numCol}>{(page - 1) * LIMIT + idx + 1}</td>
                   <td>
                     <div className={s.titleCell}>
-                      <span className={s.courseTitle}>{orDash(row.title)}</span>
+                      {archived
+                        ? <span className={s.courseTitle}>{orDash(row.title)}</span>
+                        : <Link href={`/superadmin/course-builder/${row._id}/view`} className={s.courseTitle}>{orDash(row.title)}</Link>}
                     </div>
                   </td>
                   <td>{orDash(row.catId?.title)}</td>
@@ -444,7 +475,7 @@ export default function CourseBuilderList() {
                     {Array.isArray(row.subCatIds) && row.subCatIds.length > 0 ? (
                       <div className={s.subCatWrap}>
                         {row.subCatIds.slice(0, 2).map(sc => (
-                          <span key={sc._id ?? sc} className={s.subCatTag}>{sc.name ?? sc}</span>
+                          <span key={sc._id ?? sc} className={s.subCatTag} title={subCategoryLabel(sc)}>{subCategoryLabel(sc) || String(sc)}</span>
                         ))}
                         {row.subCatIds.length > 2 && (
                           <span className={s.subCatMore}>+{row.subCatIds.length - 2}</span>
@@ -459,18 +490,25 @@ export default function CourseBuilderList() {
                   <td>{fmtDate(row.createdAt)}</td>
                   <td>
                     <div className={s.actions} onClick={e => e.stopPropagation()}>
-                      <button data-action="view" className={s.btnView} title="View"
+                      {archived ? (
+                        <button type="button" className={s.btnRestore} title="Restore this course"
+                          onClick={() => setRestoring(row)}>
+                          Restore
+                        </button>
+                      ) : (<>
+                      <button data-action="view" className={s.btnView} title="View" aria-label={`View ${row.title || 'course'}`}
                         onClick={() => router.push(`/superadmin/course-builder/${row._id}/view`)}>
                         {Icon.eye}
                       </button>
-                      <button data-action="edit" className={s.btnEdit} title="Edit"
+                      <button data-action="edit" className={s.btnEdit} title="Edit" aria-label={`Edit ${row.title || 'course'}`}
                         onClick={() => router.push(`/superadmin/course-builder/${row._id}/edit`)}>
                         {Icon.edit}
                       </button>
-                      <button data-action="delete" className={s.btnDelete} title="Delete"
-                        onClick={() => handleDelete(row._id)}>
+                      <button data-action="delete" className={s.btnDelete} title="Delete" aria-label={`Delete ${row.title || 'course'}`}
+                        onClick={() => handleDelete(row)}>
                         {Icon.trash}
                       </button>
+                      </>)}
                     </div>
                   </td>
                 </tr>
@@ -481,7 +519,7 @@ export default function CourseBuilderList() {
 
         <div className={s.tableFooter}>
           <div className={s.footerLeft}>
-            {selected.length > 0 && (
+            {selected.length > 0 && !archived && (
               <button data-bulk-action="delete" className={s.btnBulkDelete} onClick={handleBulkDelete}>
                 <TrashIcon />
                 Delete Selected ({selected.length})

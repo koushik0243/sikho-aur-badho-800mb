@@ -6,7 +6,9 @@ import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import s from './CourseCertificate.module.css';
+import { buildCertificateHtml } from '../../../lib/certificateHtml';
 import OrgFilterField from '../../OrgFilterField/OrgFilterField';
+import { formatDate } from '../../../lib/dateFormat';
 
 const BackArrow = (
   <svg viewBox="0 0 20 20" fill="currentColor">
@@ -23,62 +25,7 @@ function toArr(res) {
   return [];
 }
 
-function fmtDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-}
-
-function certNumber(templateId, userId) {
-  if (!templateId) return '—';
-  const hex = (String(templateId) + String(userId || '')).replace(/[^a-f0-9]/gi, '').toUpperCase();
-  return 'CERT-' + hex.slice(0, 4) + '-' + hex.slice(4, 8);
-}
-
-// Inject learner data into the template HTML by replacing common placeholder tokens
-function buildCertHtml(template, userName, courseName, score, completionDate, chapters, certId) {
-  if (!template?.desc) return null;
-  let html = template.desc;
-  const dateStr = fmtDate(completionDate);
-  const scoreStr = score > 0 ? `${score}%` : '—';
-
-  const pairs = [
-    [/\{\{\s*learner[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*student[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*recipient[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*full[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*name\s*\}\}/gi, userName],
-    [/\{\{\s*course[_\s]?name\s*\}\}/gi, courseName],
-    [/\{\{\s*course[_\s]?title\s*\}\}/gi, courseName],
-    [/\{\{\s*program[_\s]?name\s*\}\}/gi, courseName],
-    [/\{\{\s*course\s*\}\}/gi, courseName],
-    [/\{\{\s*completion[_\s]?date\s*\}\}/gi, dateStr],
-    [/\{\{\s*date\s*\}\}/gi, dateStr],
-    [/\{\{\s*score\s*\}\}/gi, scoreStr],
-    [/\{\{\s*marks\s*\}\}/gi, scoreStr],
-    [/\{\{\s*certificate[_\s]?id\s*\}\}/gi, certId],
-    [/\{\{\s*cert[_\s]?id\s*\}\}/gi, certId],
-    [/\{\{\s*chapters\s*\}\}/gi, String(chapters)],
-    [/\[LEARNER[_ ]NAME\]/gi, userName],
-    [/\[STUDENT[_ ]NAME\]/gi, userName],
-    [/\[NAME\]/gi, userName],
-    [/\[COURSE[_ ]NAME\]/gi, courseName],
-    [/\[COURSE[_ ]TITLE\]/gi, courseName],
-    [/\[DATE\]/gi, dateStr],
-    [/\[SCORE\]/gi, scoreStr],
-    [/\[CERT[_ ]ID\]/gi, certId],
-    [/\{learner_?name\}/gi, userName],
-    [/\{student_?name\}/gi, userName],
-    [/\{name\}/gi, userName],
-    [/\{course_?name\}/gi, courseName],
-    [/\{course\}/gi, courseName],
-    [/\{date\}/gi, dateStr],
-    [/\{score\}/gi, scoreStr],
-    [/\{marks\}/gi, scoreStr],
-    [/\{cert_?id\}/gi, certId],
-  ];
-  pairs.forEach(([pat, val]) => { html = html.replace(pat, val); });
-  return html;
-}
+function fmtDate(d) { return formatDate(d, '—'); }
 
 // Open the certificate HTML in a new window and trigger the print dialog
 function printCertHtml(html) {
@@ -130,7 +77,7 @@ export default function CourseCertificate({ orgId: orgIdProp = '', orgSelect = n
 
   const [courseObj, setCourseObj] = useState(null);
   const [template, setTemplate] = useState(null);
-  // Server-side completion status: every lesson watched + every quiz passed.
+  // Server-side certificate status (completed, date, score, progress, chapters).
   const [status, setStatus] = useState(null); // { completed, completedAt, score, attempted, quizzesPassed, quizzesTotal }
   const [assignedDate, setAssignedDate] = useState(null);
   const [chapters, setChapters] = useState([]);
@@ -284,17 +231,23 @@ export default function CourseCertificate({ orgId: orgIdProp = '', orgSelect = n
   const courseName = courseObj?.title
                     || courseOptions.find(c => c._id === selectedCourse)?.title
                     || '—';
-  // A certificate is earned only once the whole course is complete (every
-  // lesson watched and every quiz passed) — not on a single passed quiz.
+  // A certificate is earned only once the whole course is complete (every lesson watched,
+  // every quiz passed and every assignment approved) — not on a single passed quiz. Score,
+  // date and chapters come from the server exactly as the learner's own certificate page
+  // shows them (GET course-completion/learner-status).
   const passed         = status?.completed === true;
   const attempted      = status?.attempted === true;
   const score          = passed && status?.score != null ? Number(status.score) : 0;
   const completionDate = passed ? status?.completedAt || null : null;
-  const chapterCount   = chapters.length;
+  const chapterCount   = Number(status?.chapters ?? chapters.length);
   const hasData      = selectedLearner && selectedCourse && !loadingData;
-  const certId       = certNumber(template?._id, selectedLearner);
+  // The certificate's own number (stored on the server, checked at /verify/<number>) — QA D4.
+  const certId       = status?.certificateNo || '—';
   // Only a completed course has a certificate to preview or download.
-  const certHtml     = hasData && passed ? buildCertHtml(template, learnerName, courseName, score, completionDate, chapterCount, certId) : null;
+  const certHtml     = hasData && passed ? buildCertificateHtml({
+    template, learnerName, courseName, score, completionDate, chapters: chapterCount,
+    certificateNo: status?.certificateNo || '', signatory: status?.signatory || null,
+  }) : null;
 
   function handleDownload() {
     if (downloading || !certHtml) return;
@@ -418,6 +371,7 @@ export default function CourseCertificate({ orgId: orgIdProp = '', orgSelect = n
               <div className={s.fact}><span className={s.factLbl}>Assigned</span><span className={s.factVal}>{fmtDate(assignedDate)}</span></div>
               <div className={s.fact}><span className={s.factLbl}>Completed</span><span className={s.factVal}>{fmtDate(completionDate)}</span></div>
               <div className={s.fact}><span className={s.factLbl}>Score</span><span className={s.factVal}>{score > 0 ? `${score}%` : '—'}</span></div>
+              {status?.finalAssignment && <div className={s.fact}><span className={s.factLbl}>Final assignment</span><span className={s.factVal}>{status.finalAssignment}</span></div>}
             </div>
           </section>
 
@@ -505,6 +459,7 @@ export default function CourseCertificate({ orgId: orgIdProp = '', orgSelect = n
                     ['Assigned',       fmtDate(assignedDate)],
                     ['Completed',      fmtDate(completionDate)],
                     ['Score',          score > 0 ? `${score}%` : '—'],
+                    ...(status?.finalAssignment ? [['Final assignment', status.finalAssignment]] : []),
                     ['Status',         <span key="st" className={passed ? s.badgePassed : s.badgeInProgress}>{passed ? 'Passed' : attempted ? 'In Progress' : 'Not Attempted'}</span>],
                   ].map(([label, value]) => (
                     <div key={label} className={s.detailRow}>

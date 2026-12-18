@@ -95,8 +95,8 @@
 
 /* ── Order summary ── */
 .summaryCard {
-  position: sticky;
-  top: 16px;
+  /* Scrolls with the page (not pinned), so the whole summary and the pay button can be reached. */
+  position: static;
 }
 
 .summary {
@@ -221,4 +221,21 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   white-space: nowrap;
+}
+
+/* Seat validity of the course (QA C6/G8): how long learners bought now can be assigned. */
+.validity {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.validityTimed {
+  background: #fff7ed;
+  color: #b45309;
 }

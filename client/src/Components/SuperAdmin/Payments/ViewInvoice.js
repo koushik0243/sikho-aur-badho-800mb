@@ -12,7 +12,10 @@ import { withAdminKit } from '../AdminKit/AdminKit';
 import { isCourseOrder, orderItemLabel, orderNumber, createdByText } from '../../../lib/orderDisplay';
 import { invoiceGstLines, gstLineLabel } from '../../../lib/gstLines';
 import PurchasedCoursesBlock from './PurchasedCoursesBlock';
-import { addressRows, invoiceAddress, sameAsBilling } from '../../../lib/addressDisplay';
+import {
+  LEGACY_NO_HINT, invoiceNoText, isCreditNoted, isInvoiceIssued, isLegacyInvoiceNo,
+} from '../../../lib/invoiceStatus';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const vp = withAdminKit(vpPage);
@@ -50,12 +53,7 @@ function OrderStatusBadge({ status }) {
   return <span className={vp.badgeNeutral} style={{ textTransform: 'capitalize' }}>{status || '—'}</span>;
 }
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function fmtAmount(val, currency = 'INR') {
   if (val === null || val === undefined) return '—';
@@ -79,10 +77,22 @@ export default function ViewInvoice() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  async function handleGeneratePDF() {
+  async function handleGeneratePDF(creditNote = false) {
     if (!invoice) return;
     setGenerating(true);
-    try { await generateInvoicePDF(invoice, { paymentMethodLabel }); }
+    try { await generateInvoicePDF(invoice, { paymentMethodLabel, creditNote }); }
+    finally { setGenerating(false); }
+  }
+
+  // "View Invoice": the PDF opens in a new tab. The tab is opened in the click itself (a tab
+  // opened after the PDF is built would be blocked as a pop-up) and filled when the PDF is ready.
+  async function handleViewPDF() {
+    if (!invoice) return;
+    const tab = window.open('', '_blank');
+    if (!tab) return handleGeneratePDF(false);   // pop-ups blocked: download instead
+    setGenerating(true);
+    try { await generateInvoicePDF(invoice, { paymentMethodLabel, viewIn: tab }); }
+    catch (err) { tab.close(); throw err; }
     finally { setGenerating(false); }
   }
 
@@ -107,8 +117,8 @@ export default function ViewInvoice() {
   const statusText = invoice.payment_status
     ? invoice.payment_status.charAt(0).toUpperCase() + invoice.payment_status.slice(1)
     : '—';
-  // No shipping details, or the same as billing: say so instead of a column of dashes.
-  const shipSameAsBilling = sameAsBilling(invoiceAddress(invoice, 'bill'), invoiceAddress(invoice, 'ship'));
+  // An unpaid invoice has no number yet, so there is no GST invoice to download.
+  const issued = Boolean(invoice.invoice_no);
 
   return (
     <SuperAdminShell activeSection="invoices">
@@ -126,21 +136,50 @@ export default function ViewInvoice() {
           <div className={vp.detailHeadLeft}>
             <div className={vp.detailAvatarAmber}>INV</div>
             <div>
-              <h1 className={vp.detailTitle}>{invoice.invoice_no || 'Invoice'}</h1>
+              <h1 className={vp.detailTitle}>{invoice.invoice_no || `Invoice (${invoiceNoText(invoice).toLowerCase()})`}</h1>
               <div className={vp.detailBadges}>
                 <span className={badgeCls}>{statusText}</span>
+                {isCreditNoted(invoice) && <span className={vp.badgeFailed}>Cancelled</span>}
+                {isLegacyInvoiceNo(invoice.invoice_no) && <span className={vp.badgeNeutral} title={LEGACY_NO_HINT}>Legacy number</span>}
               </div>
             </div>
           </div>
-          <button
-            className={vp.btnPDF}
-            onClick={handleGeneratePDF}
-            disabled={generating}
-          >
-            <PdfIcon />
-            {generating ? 'Generating…' : 'Download PDF'}
-          </button>
+          <div className={vp.headActions}>
+            {isCreditNoted(invoice) && (
+              <button type="button" className={vp.btnPDF} onClick={() => handleGeneratePDF(true)} disabled={generating}>
+                <PdfIcon />
+                {generating ? 'Generating…' : 'Credit note PDF'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={vp.btnPDF}
+              onClick={handleViewPDF}
+              disabled={generating || !issued}
+              title={issued ? undefined : 'The invoice PDF is available once the payment is received and the invoice is issued.'}
+            >
+              <PdfIcon />
+              View Invoice
+            </button>
+            <button
+              type="button"
+              className={vp.btnPDF}
+              onClick={() => handleGeneratePDF(false)}
+              disabled={generating || !issued}
+              title={issued ? undefined : 'The invoice PDF is available once the payment is received and the invoice is issued.'}
+            >
+              <PdfIcon />
+              {generating ? 'Generating…' : 'Download PDF'}
+            </button>
+          </div>
         </div>
+
+        {isCreditNoted(invoice) && (
+          <div className={vp.creditNoteBanner} role="note">
+            <strong>Cancelled with credit note {invoice.credit_note_no}</strong> on {fmtDate(invoice.credit_note_date)}.
+            {invoice.credit_note_reason ? <> Reason: {invoice.credit_note_reason}</> : null}
+          </div>
+        )}
 
         <div className={vp.detailSectionsGrid}>
           {/* Organization & Order */}
@@ -158,6 +197,10 @@ export default function ViewInvoice() {
               <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Org Phone</span>
                 <span className={vp.sectionValue}>{invoice.org_id?.org_phone || '—'}</span>
+              </div>
+              <div className={vp.sectionRow}>
+                <span className={vp.sectionLabel}>Reference</span>
+                <span className={vp.sectionValueMono}>{invoice.reference_no || invoice.order_id?.reference_no || '—'}</span>
               </div>
               <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Order No</span>
@@ -242,6 +285,10 @@ export default function ViewInvoice() {
                 <span className={vp.sectionValue}>{fmtDate(invoice.payment_date)}</span>
               </div>
               <div className={vp.sectionRow}>
+                <span className={vp.sectionLabel}>Invoice Date</span>
+                <span className={vp.sectionValue}>{isInvoiceIssued(invoice) ? fmtDate(invoice.issued_at || invoice.createdAt) : 'Not issued yet'}</span>
+              </div>
+              <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Created</span>
                 <span className={vp.sectionValue}>{fmtDate(invoice.createdAt)}</span>
               </div>
@@ -288,24 +335,6 @@ export default function ViewInvoice() {
                 <span className={vp.sectionLabel}>Pincode</span>
                 <span className={vp.sectionValue}>{invoice.bill_pincode || '—'}</span>
               </div>
-            </div>
-          </div>
-
-          {/* Shipping Details */}
-          <div className={vp.sectionBlock}>
-            <div className={vp.sectionTitle}>Shipping Details</div>
-            <div className={vp.sectionRows}>
-              {shipSameAsBilling ? (
-                <div className={vp.sectionRow}>
-                  <span className={vp.sectionLabel}>Address</span>
-                  <span className={vp.sectionValue}>Same as billing details</span>
-                </div>
-              ) : addressRows(invoiceAddress(invoice, 'ship')).map(([label, value]) => (
-                <div className={vp.sectionRow} key={label}>
-                  <span className={vp.sectionLabel}>{label}</span>
-                  <span className={vp.sectionValue}>{value}</span>
-                </div>
-              ))}
             </div>
           </div>
 

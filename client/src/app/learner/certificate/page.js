@@ -4,9 +4,11 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useSelector } from 'react-redux';
 import { selectUser, selectAuthReady } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
-import { fetchCourseCompletion, recordCourseCompletion } from '../../../Components/Learner/courseCompletion';
+import { recordCourseCompletion } from '../../../Components/Learner/courseCompletion';
+import { buildCertificateHtml } from '../../../lib/certificateHtml';
 import pageStyles from "./Certificate.module.css";
 import { withLearnerKit } from '../../../Components/Learner/LearnerKit/LearnerKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared learner page look.
 const s = withLearnerKit(pageStyles);
@@ -33,63 +35,7 @@ function toArr(res) {
   if (Array.isArray(res?.list))       return res.list;
   return [];
 }
-function fmtDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-}
-function certNumber(id) {
-  if (!id) return '—';
-  const hex = String(id).replace(/[^a-f0-9]/gi, '').toUpperCase();
-  return 'CERT-' + hex.slice(0, 4) + '-' + hex.slice(4, 8);
-}
-
-// Inject learner data into the template HTML by replacing common placeholder tokens
-function buildCertHtml(template, userName, courseName, score, completionDate, chapters) {
-  if (!template?.desc) return null;
-  let html = template.desc;
-  const certId  = certNumber(template._id);
-  const dateStr = fmtDate(completionDate);
-  const scoreStr = score > 0 ? `${score}%` : '—';
-
-  const pairs = [
-    [/\{\{\s*learner[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*student[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*recipient[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*full[_\s]?name\s*\}\}/gi, userName],
-    [/\{\{\s*name\s*\}\}/gi, userName],
-    [/\{\{\s*course[_\s]?name\s*\}\}/gi, courseName],
-    [/\{\{\s*course[_\s]?title\s*\}\}/gi, courseName],
-    [/\{\{\s*program[_\s]?name\s*\}\}/gi, courseName],
-    [/\{\{\s*course\s*\}\}/gi, courseName],
-    [/\{\{\s*completion[_\s]?date\s*\}\}/gi, dateStr],
-    [/\{\{\s*date\s*\}\}/gi, dateStr],
-    [/\{\{\s*score\s*\}\}/gi, scoreStr],
-    [/\{\{\s*marks\s*\}\}/gi, scoreStr],
-    [/\{\{\s*certificate[_\s]?id\s*\}\}/gi, certId],
-    [/\{\{\s*cert[_\s]?id\s*\}\}/gi, certId],
-    [/\{\{\s*chapters\s*\}\}/gi, String(chapters)],
-    [/\[LEARNER[_ ]NAME\]/gi, userName],
-    [/\[STUDENT[_ ]NAME\]/gi, userName],
-    [/\[NAME\]/gi, userName],
-    [/\[COURSE[_ ]NAME\]/gi, courseName],
-    [/\[COURSE[_ ]TITLE\]/gi, courseName],
-    [/\[DATE\]/gi, dateStr],
-    [/\[SCORE\]/gi, scoreStr],
-    [/\[CERT[_ ]ID\]/gi, certId],
-    [/\{learner_?name\}/gi, userName],
-    [/\{student_?name\}/gi, userName],
-    [/\{name\}/gi, userName],
-    [/\{course_?name\}/gi, courseName],
-    [/\{course\}/gi, courseName],
-    [/\{date\}/gi, dateStr],
-    [/\{score\}/gi, scoreStr],
-    [/\{marks\}/gi, scoreStr],
-    [/\{cert_?id\}/gi, certId],
-  ];
-  pairs.forEach(([pat, val]) => { html = html.replace(pat, val); });
-  return html;
-}
-
+function fmtDate(d) { return formatDate(d, '—'); }
 // Open the certificate HTML in a new window and trigger the print dialog
 function printCertHtml(html) {
   const win = window.open('', '_blank');
@@ -134,13 +80,10 @@ function CertificatePageInner() {
   const [selectedId,     setSelectedId]     = useState('');
   const [courseObj,      setCourseObj]      = useState(null);
   const [template,       setTemplate]       = useState(null);
-  const [progress,       setProgress]       = useState(null);
-  const [quizScore,      setQuizScore]      = useState(null);
-  const [chapters,       setChapters]       = useState([]);
-  const [topics,         setTopics]         = useState([]);
-  const [quizAttempts,   setQuizAttempts]   = useState([]);
-  const [assignment,     setAssignment]     = useState(null);
-  const [completion,     setCompletion]     = useState(null); // permanent certificate record, or null
+  // The certificate as every viewer sees it (GET course-completion/learner-status — the same
+  // call the store owner / super admin certificate page makes): completed, date, score,
+  // progress and chapters, all worked out on the server.
+  const [status,         setStatus]         = useState(null);
   const [loadingCourses, setLoadingCourses] = useState(true);
   const [loadingData,    setLoadingData]    = useState(false);
   const [downloading,    setDownloading]    = useState(false);
@@ -219,8 +162,7 @@ function CertificatePageInner() {
   // Load certificate data when course is selected
   useEffect(() => {
     if (!selectedId) {
-      setCourseObj(null); setTemplate(null); setProgress(null);
-      setQuizScore(null); setChapters([]); setTopics([]); setQuizAttempts([]); setAssignment(null); setCompletion(null);
+      setCourseObj(null); setTemplate(null); setStatus(null);
       return;
     }
     let cancelled = false;
@@ -253,99 +195,63 @@ function CertificatePageInner() {
           setTemplate(tmplRef);
         }
 
-        const [progRes, quizRes, chRes, topicRes, completionRec] = await Promise.all([
-          apiServiceHandler('GET', `progress/course?courseId=${selectedId}`).catch(() => null),
-          apiServiceHandler('GET', `quiz-attempt/course?courseId=${selectedId}`).catch(() => null),
-          apiServiceHandler('GET', `chapter/list?courseId=${selectedId}`).catch(() => null),
-          apiServiceHandler('GET', `topic/list?courseId=${selectedId}`).catch(() => null),
-          fetchCourseCompletion(selectedId),
-        ]);
+        // Timestamp defeats the 60s GET cache — completion must be current.
+        const statusRes = await apiServiceHandler('GET', `course-completion/learner-status?userId=${userId}&courseId=${selectedId}&t=${Date.now()}`).catch(() => null);
         if (cancelled) return;
-
-        setCompletion(completionRec);
-
-        setProgress(progRes?.data ?? progRes ?? null);
-        setChapters(toArr(chRes));
-        setTopics(toArr(topicRes));
-        setAssignment(entry?.assignment || null);
-        const ql = toArr(quizRes);
-        setQuizAttempts(ql);
-        setQuizScore(ql.length > 0 ? Number(ql[0].totalScore || 0) : null);
+        setStatus(statusRes?.data ?? null);
       } finally {
         if (!cancelled) setLoadingData(false);
       }
     }
     load();
     return () => { cancelled = true; };
-  }, [selectedId]);
+  }, [selectedId, userId]);
 
   // Derived values
   const userName      = user?.name || user?.email || 'Learner';
   const courseName    = courseObj?.title
                       || courses.find(x => String(x.course?._id) === selectedId)?.course?.title
                       || '—';
-  const overallPct    = Number(progress?.overallPercent ?? 0);
-  const score         = quizScore !== null ? quizScore : overallPct;
-  // The certificate counts the chapters the learner actually completed.
-  const chapterCount  = completion ? completion.chapterIds.length : chapters.length;
+  // Everything below is the server's figure, identical for the learner, the store owner and
+  // the super admin: completed and progress by the one completion rule, the date the
+  // certificate was earned, and the certificate score (average best score per quiz).
+  const isCourseComplete = status?.completed === true;
+  const score         = isCourseComplete && status?.score != null ? Number(status.score) : 0;
+  const progressPct   = Number(status?.progress ?? 0);
+  // The certificate counts the chapters the course had when it was earned.
+  const chapterCount  = Number(status?.chapters || 0);
   const hasData       = selectedId && !loadingData;
 
-  // Same completion rule as the course player: a chapter is complete only when
-  // every topic in it is done, and the course only when every chapter is.
-  const passedTopicIds = new Set(
-    quizAttempts.filter(a => a.passed).map(a => String(a.topicId?._id || a.topicId || ''))
-  );
-  const progressByTopic = Object.fromEntries(
-    (Array.isArray(progress?.topics) ? progress.topics : []).map(p => [String(p.topicId), p])
-  );
-  // Assignments are marked done in the course player, which stores them here.
-  let assignDone = {};
-  try {
-    const raw = selectedId && userId ? localStorage.getItem(`lms_assign_${userId}_${selectedId}`) : null;
-    if (raw) assignDone = JSON.parse(raw) || {};
-  } catch { /* unavailable or malformed — treat as none done */ }
-
-  function isTopicDone(t) {
-    const topId = String(t._id);
-    const vt = String(t.video_type || '').toLowerCase();
-    if (vt === 'zoom_link')  return true;
-    if (vt === 'quiz')       return passedTopicIds.has(topId);
-    if (vt === 'assignment') return assignDone[topId] === true;
-    if (!t.videoUrl)         return true;
-    return progressByTopic[topId]?.completed === true;
-  }
-  const topicsInChapter = ch =>
-    topics.filter(t => String(t.chapterId?._id || t.chapterId || '') === String(ch._id));
-  const allChaptersDone = chapters.length > 0
-    && chapters.some(ch => topicsInChapter(ch).length > 0)
-    && chapters.every(ch => topicsInChapter(ch).every(isTopicDone));
-  // The certificate is permanent: chapters the admin adds after the learner
-  // finished the course don't take it away.
-  const isCourseComplete = !!completion || allChaptersDone;
-
-  // Finished but not yet recorded (e.g. the learner came straight here): record it.
-  const completionCourseId = completion ? String(completion.courseId) : '';
+  // Finished but not yet recorded (e.g. the learner came straight here): record it. The
+  // server checks completion again before writing the certificate.
+  const needsRecording = hasData && isCourseComplete && status?.certified === false;
   useEffect(() => {
-    if (!hasData || !allChaptersDone || completionCourseId === selectedId) return;
+    if (!needsRecording) return;
     let cancelled = false;
-    recordCourseCompletion(selectedId).then(rec => { if (!cancelled && rec) setCompletion(rec); });
+    recordCourseCompletion(selectedId).then(rec => {
+      if (!cancelled && rec) setStatus(prev => (prev ? { ...prev, certified: true, completedAt: rec.completedAt, score: rec.score ?? prev.score, certificateNo: rec.certificate_no || prev.certificateNo } : prev));
+    });
     return () => { cancelled = true; };
-  }, [hasData, allChaptersDone, completionCourseId, selectedId]);
-  // A completed course (certificate earned) always reports full video progress.
-  const videoPct = isCourseComplete ? 100 : overallPct;
+  }, [needsRecording, selectedId]);
 
-  // Completion date: most recent passed quiz attempt is the best signal of
-  // "when the learner actually finished" — fall back to the org-assignment
-  // record if no quiz attempts exist (e.g. the course has none).
-  const latestPassedAttemptDate = quizAttempts
-    .filter(a => a.passed)
-    .map(a => a.evaluatedAt || a.createdAt)
-    .filter(Boolean)
-    .sort((a, b) => new Date(b) - new Date(a))[0] || null;
-  const completedDate = completion?.completedAt || latestPassedAttemptDate || assignment?.completedAt || assignment?.updatedAt || null;
-  const certHtml      = hasData ? buildCertHtml(template, userName, courseName, score, completedDate, chapterCount) : null;
+  const completedDate = isCourseComplete ? status?.completedAt || null : null;
+  // The certificate's own number (stored on the server, checked at /verify/<number>) — QA D4.
+  const certId        = status?.certificateNo || '—';
+  const certHtml      = hasData ? buildCertificateHtml({
+    template, learnerName: userName, courseName, score, completionDate: completedDate, chapters: chapterCount,
+    certificateNo: status?.certificateNo || '', signatory: status?.signatory || null,
+  }) : null;
   const canShowCertificate = hasData && isCourseComplete && !!certHtml;
-  const certId        = certNumber(template?._id);
+
+  // The panel can change width without the window resizing (sidebar collapsed, details panel
+  // wrapping below): follow the certificate frame itself (QA D10).
+  useEffect(() => {
+    const node = certFrameRef.current;
+    if (!canShowCertificate || !node || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => recomputeCertScale());
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [canShowCertificate, recomputeCertScale]);
 
   function handleDownload() {
     if (downloading || !canShowCertificate) return;
@@ -502,6 +408,7 @@ function CertificatePageInner() {
                 { label: 'Chapters',       value: chapterCount > 0 ? chapterCount : '—' },
                 { label: 'Date',           value: fmtDate(completedDate) },
                 { label: 'Score',          value: score > 0 ? `${score}%` : '—' },
+                ...(status?.finalAssignment ? [{ label: 'Final assignment', value: status.finalAssignment }] : []),
               ].map(r => (
                 <div key={r.label} className={s.summaryRow}>
                   <span className={s.summaryLabel}>{r.label}</span>
@@ -509,18 +416,18 @@ function CertificatePageInner() {
                 </div>
               ))}
               <div className={s.summaryRow}>
-                <span className={s.summaryLabel}>Video Progress</span>
+                <span className={s.summaryLabel}>Course Progress</span>
                 <div className={s.progressWrap}>
                   <div className={s.progressTrack}>
-                    <div className={s.progressFill} style={{ width: `${videoPct}%` }}/>
+                    <div className={s.progressFill} style={{ width: `${progressPct}%` }}/>
                   </div>
-                  <span className={s.progressPct}>{videoPct}%</span>
+                  <span className={s.progressPct}>{progressPct}%</span>
                 </div>
               </div>
               <div className={s.summaryRow}>
                 <span className={s.summaryLabel}>Status</span>
                 <span className={isCourseComplete ? s.badgePassed : s.badgeInProgress}>
-                  {isCourseComplete ? 'Completed' : overallPct > 0 ? 'In Progress' : 'Not Started'}
+                  {isCourseComplete ? 'Completed' : progressPct > 0 ? 'In Progress' : 'Not Started'}
                 </span>
               </div>
             </div>

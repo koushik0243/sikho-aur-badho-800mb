@@ -69,3 +69,23 @@ export function batchLines(seat) {
     return `${b.remaining} of ${plural(Number(b.learners) || 0, 'learner')} left · ${expiresAt ? `expires ${expiresAt}` : 'no expiry'}`;
   });
 }
+
+/**
+ * A course's seat validity — how long learners bought now can be assigned (course
+ * expiration_days; none = never expires), for the course card, cart and checkout (QA C6/G8).
+ * @param {number|string|null|undefined} days
+ * @returns {{ short: string, long: string, expires: boolean }}
+ *   short: "10-day validity" / "No expiry"; long: a sentence for the cart.
+ */
+export function courseValidity(days) {
+  const n = Number(days);
+  if (!(n > 0)) {
+    return { short: 'No expiry', long: 'No expiry — learners can be assigned at any time.', expires: false };
+  }
+  const span = `${n} day${n === 1 ? '' : 's'}`;
+  return {
+    short: `${n}-day validity`,
+    long: `Valid for ${span} from purchase — assign learners within ${span}.`,
+    expires: true,
+  };
+}

@@ -1,8 +1,12 @@
 import dotenv from 'dotenv';
 dotenv.config();
+// Before any model is compiled: every model records its changes for the audit log.
+import './audit_log/audit_changes.js';
 import './_helpers/db.js';
 import express from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import { toClientError } from './_helpers/friendlyError.js';
 import compression from 'compression';
 import path from 'path';
@@ -13,6 +17,7 @@ import protect, { requireSuperAdmin } from './middleware/authMiddleware.js';
 import { allowAccounts, ALL_ACCOUNTS, SUPERADMIN, STORE_OWNER, LEARNER } from './middleware/accountAccess.js';
 import { guardUploads, mediaTokenRouter, mediaProtect } from './middleware/mediaAuth.js';
 import { resumeVideoConversionsOnStartup } from './_helpers/resumeVideoConversions.js';
+import { isAllowedOrigin } from './_helpers/allowedOrigins.js';
 
 // Recreate __filename and __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -63,7 +68,7 @@ import quizAttemptRouter from './quiz_attempts/quiz_attempt.controller.js';
 import aptitudeQuestionRouter from './aptitude_questions/aptitude_question.controller.js';
 import aptitudeAttemptRouter from './aptitude_attempts/aptitude_attempt.controller.js';
 import progressRouter from './progress/progress.controller.js';
-import courseCompletionRouter from './course_completions/course_completion.controller.js';
+import courseCompletionRouter, { verifyCertificatePublic } from './course_completions/course_completion.controller.js';
 import noteRouter from './notes/note.controller.js';
 import reviewRouter from './reviews/review.controller.js';
 import speechRouter from './speech/speech.controller.js';
@@ -74,10 +79,28 @@ import activityLogRouter from './activity_log/activity_log.controller.js';
 import settingRouter from './settings/setting.controller.js';
 import auditLogRouter from './audit_log/audit_log.controller.js';
 import { auditTrail } from './audit_log/audit_log.middleware.js';
+import { trustProxySetting } from './_helpers/clientIp.js';
 import notificationRouter from './notifications/notification.controller.js';
 import { startNotificationScheduler } from './notifications/scheduler.js';
 
 const app = express();
+app.disable('x-powered-by');
+// Behind a reverse proxy (nginx) req.ip must be the visitor's address (sign-in throttle,
+// audit log) and req.secure must follow the proxy's https (Secure / __Host- sign-in
+// cookies, _helpers/loginSession.js). By default only a proxy on this machine is believed
+// (its X-Forwarded-For / X-Forwarded-Proto): nobody else can set those headers. A proxy on
+// another machine: set TRUST_PROXY (e.g. 1 = one proxy in front, or its address).
+app.set('trust proxy', trustProxySetting(process.env.TRUST_PROXY));
+// The API and its files are never search results, on any site (QA F15).
+app.use((req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive'); next(); });
+// Security headers (QA F14): no MIME sniffing, no framing, HTTPS-only once served over
+// HTTPS, and no browser features. The client (another origin) shows lesson images and
+// videos from /uploads, so those may be loaded cross-origin. API answers are data, never a
+// page, so they get a "load nothing" CSP; files under /uploads are left to their own type
+// (a PDF opened in a new tab must still render).
+app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+const apiCsp = helmet.contentSecurityPolicy({ useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } });
+app.use((req, res, next) => (req.path.startsWith('/uploads/') ? next() : apiCsp(req, res, next)));
 // Gzip/deflate every response above ~1KB (JSON list/pagination payloads are the main
 // beneficiary — every page in the app fetches one of these on load). Cheap CPU cost,
 // large win on payload transfer time, especially over mobile/slow connections.
@@ -90,27 +113,19 @@ app.use(express.urlencoded({ extended: true }));
 // Audit log: every change and sign-in, recorded after the response (audit_log.middleware.js).
 app.use(auditTrail);
 
-const allowedOrigins = [
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:3002',
-    'https://staging1.sikhoaurbadho.com',
-    'https://api1.sikhoaurbadho.com',
-    // Extra origins from the environment (comma-separated), e.g. a test copy of the client.
-    ...String(process.env.EXTRA_CORS_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean),
-];
-
+// Sign-in is kept in httpOnly cookies (_helpers/loginSession.js), so browsers must send
+// them on API calls (credentials) — only from the allowed sites (_helpers/allowedOrigins.js).
+app.use(cookieParser());
 app.use(cors({
-   origin: function (origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'));
-    }
+  origin(origin, callback) {
+    if (isAllowedOrigin(origin)) callback(null, true);
+    else callback(Object.assign(new Error('This site may not use the API.'), { statusCode: 403 }));
   },
+  credentials: true,
   methods: "GET,HEAD,PUT,PATCH,POST,DELETE",
   // Range: the assignment-video access check fetches one byte before streaming (lib/assignmentSubmission.js).
-  allowedHeaders: "Content-Type, Authorization, Origin, X-Requested-With, Accept, currency, timezone, country, Range",
+  // X-Auth-Slot: which sign-in a "Log in as" tab uses (_helpers/loginSession.js).
+  allowedHeaders: "Content-Type, Origin, X-Requested-With, Accept, currency, timezone, country, Range, X-Auth-Slot",
   preflightContinue: false,
   optionsSuccessStatus: 204
 }));
@@ -148,7 +163,7 @@ app.use('/learner-bundle', protect, allowAccounts({ read: [LEARNER], write: [LEA
 // Submitted assignment videos are streamed straight into <video> tags (seekable, no 2 GB
 // download first), so this one route also accepts the media token; see mediaProtect.
 app.get('/topic-activity/submissions/:id/video', mediaProtect, submissionVideo);
-app.use('/topic-activity', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER], routes: { 'POST /review': [SUPERADMIN, STORE_OWNER], 'POST /video-comment': [SUPERADMIN, STORE_OWNER, LEARNER], 'POST /video-review': [SUPERADMIN, STORE_OWNER] } }), topicActivityRouter);
+app.use('/topic-activity', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER], routes: { 'POST /review': [SUPERADMIN, STORE_OWNER], 'POST /video-comment': [SUPERADMIN, STORE_OWNER, LEARNER] } }), topicActivityRouter);
 app.use('/tags', protect, allowAccounts({ read: [SUPERADMIN], write: [SUPERADMIN] }), tagRouter);
 app.use('/certificate-template', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [SUPERADMIN] }), certificateTemplateRouter);
 app.use('/role', protect, allowAccounts({ read: [SUPERADMIN], write: [SUPERADMIN] }), roleRouter);
@@ -167,6 +182,8 @@ app.use('/quiz-attempt',   protect, allowAccounts({ read: ALL_ACCOUNTS, write: [
 app.use('/aptitude-questions', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [SUPERADMIN] }), aptitudeQuestionRouter);
 app.use('/aptitude-attempt', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER] }), aptitudeAttemptRouter);
 app.use('/progress',       protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER] }), progressRouter);
+// Public: anyone can check a certificate number printed on a certificate (QA D4).
+app.get('/certificate-verify/:no', verifyCertificatePublic);
 app.use('/course-completion', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER] }), courseCompletionRouter);
 app.use('/note', protect, allowAccounts({ read: [LEARNER], write: [LEARNER] }), noteRouter);
 app.use('/review', protect, allowAccounts({ read: ALL_ACCOUNTS, write: [LEARNER] }), reviewRouter);
@@ -188,7 +205,12 @@ app.use('/user', userRouter);
 app.use((error, req, res, next) => {
   const { statusCode, message, isTechnical } = toClientError(error);
   if (isTechnical) console.error(`[${req.method} ${req.originalUrl}] ${error.name}: ${error.message}`);
-  res.status(statusCode).json({ status: statusCode, message });
+  // A refusal (4xx) may name the form field it is about and carry details for the page,
+  // e.g. 409 { field: 'title' } or the courses that still use a category.
+  const extra = statusCode >= 400 && statusCode < 500
+    ? { ...(error.field ? { field: error.field } : {}), ...(error.data !== undefined ? { data: error.data } : {}) }
+    : {};
+  res.status(statusCode).json({ status: statusCode, message, ...extra });
 });
 
 // How many new connections may wait to be accepted. Node's default (511) refused

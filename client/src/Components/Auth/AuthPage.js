@@ -9,6 +9,7 @@ import {
   selectDashboardRoute,
   setResetToken,
   setWelcomeData,
+  selectResetToken,
 } from '../../redux/slices/authSlice';
 import AuthSlider from './AuthSlider';
 import LoginForm from './LoginForm';
@@ -21,7 +22,11 @@ import styles from './Auth.module.css';
 import { toast } from 'sonner';
 import { LOGOUT_REASONS, afterLoginPath } from '../../utils/authSession';
 
-export default function AuthPage() {
+/**
+ * The sign-in page. `initialView="forgotPassword"` is the /forgot-password route (QA F9):
+ * the same screen with its own address, so it can be linked and the Back button works.
+ */
+export default function AuthPage({ initialView = null }) {
   const dispatch = useDispatch();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -29,6 +34,8 @@ export default function AuthPage() {
   const authView = useSelector(selectAuthView);
   const isAuthenticated = useSelector(selectIsAuthenticated);
   const dashboardRoute = useSelector(selectDashboardRoute);
+  // A reset link (?token=) or, for a super admin whose password must change, the sign-in step.
+  const stateResetToken = useSelector(selectResetToken);
 
   // Handle reset-password token from URL (?token=xxx)
   useEffect(() => {
@@ -69,7 +76,10 @@ export default function AuthPage() {
   }, [isAuthenticated, dashboardRoute, next, router]);
 
   function renderForm() {
-    switch (authView) {
+    // On /forgot-password the form stays until the link is sent; "login" there means the
+    // initial state, not a request to leave (the Back link navigates to /login itself).
+    const view = initialView && authView === 'login' ? initialView : authView;
+    switch (view) {
       case 'otp':
         return <OtpForm />;
       case 'forgotPassword':
@@ -77,7 +87,7 @@ export default function AuthPage() {
       case 'resetLinkSent':
         return <ResetLinkSentForm />;
       case 'setNewPassword':
-        return <SetNewPasswordForm resetToken={searchParams.get('token')} />;
+        return <SetNewPasswordForm resetToken={searchParams.get('token') || stateResetToken} />;
       case 'welcome':
         return <WelcomeScreen />;
       case 'login':

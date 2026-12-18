@@ -13,23 +13,16 @@ import {
 } from '../../redux/slices/authSlice';
 import styles from './Auth.module.css';
 
+// Super admin sign-in, step 2: the code the server emailed after the password
+// (server/users/login_otp.js). Valid 10 minutes, 5 tries; a new one every 30 seconds.
 const OTP_LENGTH = 6;
-const RESEND_SECONDS = 42;
-
-function maskIdentifier(id) {
-  if (!id) return '';
-  if (id.includes('@')) {
-    const [local, domain] = id.split('@');
-    return `${local.slice(0, 3)}****@${domain}`;
-  }
-  return `+91 ${id.slice(0, 4)}****${id.slice(-2)}`;
-}
+const RESEND_SECONDS = 30;
 
 export default function OtpForm() {
   const dispatch = useDispatch();
   const loading = useSelector(selectAuthLoading);
   const error = useSelector(selectAuthError);
-  const identifier = useSelector(selectOtpIdentifier);
+  const sentTo = useSelector(selectOtpIdentifier); // already masked, e.g. ab***@example.com
 
   const [digits, setDigits] = useState(Array(OTP_LENGTH).fill(''));
   const [countdown, setCountdown] = useState(RESEND_SECONDS);
@@ -72,14 +65,14 @@ export default function OtpForm() {
   function handleVerify() {
     const otp = digits.join('');
     if (otp.length < OTP_LENGTH) return;
-    dispatch(verifyOtp({ otp, identifier }));
+    dispatch(verifyOtp({ otp }));
   }
 
   function handleResend() {
     if (countdown > 0) return;
     setDigits(Array(OTP_LENGTH).fill(''));
     setCountdown(RESEND_SECONDS);
-    dispatch(resendOtp({ identifier }));
+    dispatch(resendOtp());
   }
 
   const otp = digits.join('');
@@ -90,23 +83,23 @@ export default function OtpForm() {
   return (
     <div className={styles.formBox}>
       {/* Logo */}
-      <img src="/logo.png" alt="sikhoaurbadho" className={styles.logoImg} />
+      <img src="/logo.png" alt="SikhoAurBadho" className={styles.logoImg} />
       <p className={styles.tagline}>Sign in to continue</p>
 
-      <h2 className={`${styles.formTitle} ${styles.otpHeader}`}>Enter OTP</h2>
+      <h2 className={`${styles.formTitle} ${styles.otpHeader}`}>Enter sign-in code</h2>
       <p className={styles.otpSubtext}>
-        Sent to {maskIdentifier(identifier)}
+        Sent to {sentTo || 'your email'}
       </p>
 
       <div className={styles.infoBox}>
-        <span>❓</span>
-        OTP delivered via SMS or email. Check your messages.
+        <span>✉️</span>
+        Super admin accounts need a one-time code as well as the password. Check your email — the code is valid for 10 minutes.
       </div>
 
       {error && <div className={styles.errorBanner}>{error}</div>}
 
       <p className={styles.label} style={{ alignSelf: 'flex-start', marginBottom: 8 }}>
-        6-digit OTP
+        6-digit code
       </p>
 
       <div className={styles.otpBoxRow} onPaste={handlePaste}>
@@ -121,7 +114,7 @@ export default function OtpForm() {
             onChange={(e) => handleDigitChange(i, e.target.value)}
             onKeyDown={(e) => handleKeyDown(i, e)}
             className={`${styles.otpBox} ${d ? styles.otpBoxFilled : ''}`}
-            aria-label={`OTP digit ${i + 1}`}
+            aria-label={`Code digit ${i + 1}`}
           />
         ))}
       </div>
@@ -137,7 +130,7 @@ export default function OtpForm() {
           disabled={countdown > 0 || loading}
           style={{ opacity: countdown > 0 ? 0.5 : 1 }}
         >
-          Resend OTP
+          Resend code
         </button>
       </div>
 
@@ -147,7 +140,7 @@ export default function OtpForm() {
         onClick={handleVerify}
         disabled={otp.length < OTP_LENGTH || loading}
       >
-        {loading ? 'Verifying…' : 'Verify OTP'}
+        {loading ? 'Verifying…' : 'Verify and sign in'}
       </button>
 
       <button

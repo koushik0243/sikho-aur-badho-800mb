@@ -1,10 +1,12 @@
 /*
  * Per-tab login for "Log in as store owner" (super admin → Organizations → Log in).
  *
- * The app keeps its login in localStorage, which every tab shares. A tab opened from the
- * Log in icon gets the store owner's login in its own sessionStorage instead (see
- * src/app/impersonate/page.js), and installTabSession() makes that tab read and write its
- * login keys there. The super admin's tabs are untouched.
+ * The app keeps its sign-in marker in localStorage, which every tab shares. A tab opened
+ * from the Log in icon gets the store owner's (or learner's) marker in its own
+ * sessionStorage instead (see src/app/impersonate/page.js), and installTabSession() makes
+ * that tab read and write its login keys there. The marker names the tab's own cookie slot
+ * (utils/authSession.js authHeaders): the server keeps that sign-in in separate cookies, so
+ * the super admin's own sign-in in their other tabs is untouched.
  *
  * It must run before any app code reads the login, so it is called from
  * src/instrumentation-client.js, which Next.js runs before the app loads and hydrates.
@@ -18,7 +20,7 @@
 
 const FLAG = 'impersonation';
 const PREFIX = 'imp:';
-const KEYS = Object.freeze({ adminToken: true, BHARAT_TOKEN: true, authUser: true, authUserType: true });
+const KEYS = Object.freeze({ authSession: true, adminToken: true, BHARAT_TOKEN: true, authUser: true, authUserType: true });
 const isLoginKey = (key) => Object.prototype.hasOwnProperty.call(KEYS, key);
 
 export function installTabSession() {
@@ -62,10 +64,10 @@ export function installTabSession() {
       sharedLogin(key) {
         return isLoginKey(key) ? get.call(shared, key) : null;
       },
-      /** Save the store owner login for this tab only. */
+      /** Save the "Log in as" sign-in (its marker, with the cookie slot) for this tab only. */
       start(login, info) {
         set.call(tab, FLAG, JSON.stringify(info || {}));
-        set.call(tab, PREFIX + 'adminToken', login.token);
+        set.call(tab, PREFIX + 'authSession', JSON.stringify(login.session));
         set.call(tab, PREFIX + 'authUser', JSON.stringify(login.user));
         set.call(tab, PREFIX + 'authUserType', login.userType || '');
       },

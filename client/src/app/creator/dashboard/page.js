@@ -1,22 +1,18 @@
 'use client';
 
 import { useSelector, useDispatch } from 'react-redux';
-import { useRouter } from 'next/navigation';
 import { selectUser, selectUserType, clearAuth } from '../../../redux/slices/authSlice';
+import { signOut } from '../../../utils/authSession';
 
 export default function CreatorDashboard() {
   const user = useSelector(selectUser);
   const userType = useSelector(selectUserType);
   const dispatch = useDispatch();
-  const router = useRouter();
 
+  // Same as the other portals: the login is ended on the server too (utils/authSession.js).
   function handleLogout() {
     dispatch(clearAuth());
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('adminToken');
-      localStorage.removeItem('BHARAT_TOKEN');
-    }
-    router.replace('/login');
+    signOut();
   }
 
   return (

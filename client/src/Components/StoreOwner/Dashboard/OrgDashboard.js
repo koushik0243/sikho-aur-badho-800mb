@@ -7,6 +7,8 @@ import apiServiceHandler from '../../../service/apiService';
 import s from "./OrgDashboard.module.css";
 import { kit as k, PageHeader, KpiTiles, Card, Pill, KitIcon } from '../PageKit/PageKit';
 import SelfLearnerPanel from '../SelfLearner/SelfLearnerPanel';
+import { currentAccountId } from '../../../utils/authSession';
+import { formatDate } from '../../../lib/dateFormat';
 
 // ── Course completion: one horizontal bar per course (0–100%), hover/focus shows the detail ──
 function CompletionBars({ rows }) {
@@ -46,14 +48,15 @@ function fmtRelative(iso) {
   const days = Math.floor(hrs / 24);
   if (days === 1) return 'Yesterday';
   if (days < 30) return `${days} Days Ago`;
-  return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  return formatDate(iso);
 }
 
 const EMPTY_SUMMARY = {
   learnerCount: 0, newLearnersThisMonth: 0,
-  coursesAssignedCount: 0, newCoursesThisMonth: 0,
+  coursesAssignedCount: 0, newCoursesThisMonth: 0, coursesBoughtCount: 0,
   completionRate: 0,
   totalCredits: 0, creditsLeft: 0, isLowOnCredits: false,
+  seatsBought: 0, seatsLeft: 0, seatsExpired: 0,
   courseCompletion: [], topPerformers: [], bottomPerformers: [], activity: [],
 };
 
@@ -70,9 +73,9 @@ function Performer({ p, rank, tone, badge }) {
           {badge && <Pill tone={tone}>{badge}</Pill>}
         </div>
         <div className={s.performerMeta}>
-          Courses passed {p.coursesPassed}/{p.coursesAssigned} · Avg. score <strong>{score}%</strong>
+          Courses completed {p.coursesPassed}/{p.coursesAssigned} · <span title="The average of the learner's best score on each quiz — the same &quot;My score&quot; the learner sees">Avg. best quiz score</span> <strong>{score}%</strong>
         </div>
-        <span className={s.scoreTrack} role="progressbar" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100} aria-label={`${p.name} average score`}>
+        <span className={s.scoreTrack} role="progressbar" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100} aria-label={`${p.name} average best quiz score`}>
           <span className={`${s.scoreFill} ${s[`score_${tone}`] || ''}`} style={{ width: `${Math.max(score, 2)}%` }} />
         </span>
       </div>
@@ -85,22 +88,13 @@ export default function OrganizationDashboard() {
   const [summary, setSummary]   = useState(EMPTY_SUMMARY);
   const [loading, setLoading]   = useState(true);
 
-  function getTokenUserId() {
-    if (typeof window === 'undefined') return null;
-    try {
-      const token = localStorage.getItem('adminToken');
-      if (!token) return null;
-      const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      return payload._id || null;
-    } catch { return null; }
-  }
 
   const loadSummary = useCallback(async () => {
     setLoading(true);
     try {
       let effectiveOrgId = user?.orgId ? String(user.orgId) : null;
       if (!effectiveOrgId) {
-        const uid = user?._id || getTokenUserId();
+        const uid = user?._id || currentAccountId();
         if (uid) {
           const r = await apiServiceHandler('GET', `user/admin/edit/${uid}`);
           const rec = r?.data ?? r;
@@ -122,33 +116,39 @@ export default function OrganizationDashboard() {
 
   const {
     learnerCount, newLearnersThisMonth,
-    coursesAssignedCount, newCoursesThisMonth,
-    completionRate, totalCredits, creditsLeft, isLowOnCredits,
+    coursesAssignedCount, newCoursesThisMonth, coursesBoughtCount,
+    completionRate,
+    seatsBought, seatsLeft, seatsExpired,
     courseCompletion, topPerformers, bottomPerformers, activity,
   } = summary;
 
-  const creditsPct = totalCredits > 0 ? Math.round((creditsLeft / totalCredits) * 100) : 0;
-  const creditsTone = loading || totalCredits === 0 ? '' : isLowOnCredits ? 'warn' : 'good';
-  const creditsHint = totalCredits === 0 ? 'No credits purchased yet'
-    : `${totalCredits} issued${isLowOnCredits ? ' · running low' : ''}`;
-  const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  // Learner seats (bought with courses) are the only thing this tile counts; credits are no
+  // longer a product (QA C8).
+  const seatsTone = loading || seatsBought === 0 ? '' : seatsLeft === 0 ? 'warn' : 'good';
+  const seatsHint = seatsBought === 0 ? 'No learner seats bought yet'
+    : `${seatsBought} bought${seatsExpired > 0 ? ` · ${seatsExpired} expired` : ''}`;
+  const coursesHint = [
+    newCoursesThisMonth > 0 ? `↑ ${newCoursesThisMonth} new this month` : 'Given to learners',
+    coursesBoughtCount > coursesAssignedCount ? `${coursesBoughtCount} bought` : '',
+  ].filter(Boolean).join(' · ');
+  const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
 
   return (
     <div className={k.page}>
-      <PageHeader title="Dashboard" sub={`Your organisation at a glance · ${today}`} />
+      <PageHeader title="Dashboard" sub={`Your organization at a glance · ${today}`} />
 
       {/* "Learn myself": add yourself as a learner, or open your learner view */}
       {user?._id && <SelfLearnerPanel owner={user} />}
 
       <KpiTiles items={[
         { label: 'Total learners',    value: loading ? '—' : learnerCount, icon: KitIcon.users,
-          hint: newLearnersThisMonth > 0 ? `↑ ${newLearnersThisMonth} this month` : 'In your organisation' },
+          hint: newLearnersThisMonth > 0 ? `↑ ${newLearnersThisMonth} this month` : 'In your organization' },
         { label: 'Courses assigned',  value: loading ? '—' : coursesAssignedCount, icon: KitIcon.layers,
-          hint: newCoursesThisMonth > 0 ? `↑ ${newCoursesThisMonth} new this month` : 'Across all learners' },
+          hint: loading ? '' : coursesHint },
         { label: 'Completion rate',   value: loading ? '—' : `${completionRate}%`, icon: KitIcon.check,
           hint: 'Assigned courses completed' },
-        { label: 'Credits remaining', value: loading ? '—' : creditsLeft, icon: KitIcon.coins, tone: creditsTone,
-          hint: loading ? '' : `${creditsHint}${totalCredits > 0 ? ` · ${creditsPct}% left` : ''}` },
+        { label: 'Learner seats left', value: loading ? '—' : seatsLeft, icon: KitIcon.coins, tone: seatsTone,
+          hint: loading ? '' : seatsHint },
       ]} />
 
       <div className={s.twoCol}>
@@ -161,7 +161,7 @@ export default function OrganizationDashboard() {
           </Card>
 
           <div className={s.performersGrid}>
-            <Card title="Top performers" sub="Highest average quiz scores.">
+            <Card title="Top performers" sub="Highest average best quiz scores.">
               {topPerformers.length === 0 ? (
                 <p className={s.emptyText}>{loading ? 'Loading…' : 'No quiz attempts yet.'}</p>
               ) : (
@@ -173,7 +173,7 @@ export default function OrganizationDashboard() {
               )}
             </Card>
 
-            <Card title="Needs attention" sub="Lowest average quiz scores — worth a check-in.">
+            <Card title="Needs attention" sub="Lowest average best quiz scores — worth a check-in.">
               {bottomPerformers.length === 0 ? (
                 <p className={s.emptyText}>
                   {loading ? 'Loading…' : topPerformers.length > 0

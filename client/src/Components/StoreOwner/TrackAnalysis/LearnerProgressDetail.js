@@ -86,19 +86,19 @@ export default function LearnerProgressDetail() {
         const chapters = toArr(chRes);
         const topics    = toArr(topRes);
         const progData  = progRes?.data ?? progRes;
-        const progressRecords = Array.isArray(progData?.topics) ? progData.topics : [];
-        const progressByTopic = {};
-        progressRecords.forEach(p => { progressByTopic[String(p.topicId)] = p; });
+        const chapterProgress = Object.fromEntries((Array.isArray(progData?.chapters) ? progData.chapters : []).map(c => [String(c.chapterId), c]));
+        // The course progress % every screen shows (the learner's course page, reports, certificate).
+        const coursePct = Number(progData?.overallPercent) || 0;
 
         const attempts = toArr(quizRes).filter(a => String(a.userId?._id || a.userId || '') === String(learnerId));
-        const latestAttemptByTopic = {};
+        // Per quiz: passed once any attempt passed, and the best score — the quiz's score
+        // everywhere (after passing, one more attempt is allowed and the better one counts).
+        const quizByTopic = {};
         attempts.forEach(a => {
           const tid = String(a.topicId?._id || a.topicId || '');
           if (!tid) return;
-          const existing = latestAttemptByTopic[tid];
-          if (!existing || new Date(a.createdAt) > new Date(existing.createdAt)) {
-            latestAttemptByTopic[tid] = a;
-          }
+          const q = quizByTopic[tid] || { passed: false, best: 0 };
+          quizByTopic[tid] = { passed: q.passed || Boolean(a.passed), best: Math.max(q.best, Number(a.totalScore) || 0) };
         });
 
         const topicsByChapter = {};
@@ -111,25 +111,21 @@ export default function LearnerProgressDetail() {
         const rows = chapters.map((ch, idx) => {
           const chId = String(ch._id || '');
           const chTopics = topicsByChapter[chId] || [];
-          const lessonTopics = chTopics.filter(t => getTopicType(t) === 'lesson');
           const quizTopics   = chTopics.filter(t => getTopicType(t) === 'quiz');
 
-          let chapterPct = null;
-          if (lessonTopics.length > 0) {
-            const totalDur = lessonTopics.reduce((sum, t) => sum + (progressByTopic[String(t._id)]?.durationSeconds || 0), 0);
-            const totalWatched = lessonTopics.reduce((sum, t) => {
-              const p = progressByTopic[String(t._id)];
-              return sum + Math.min(p?.watchedSeconds || 0, p?.durationSeconds || 0);
-            }, 0);
-            chapterPct = totalDur > 0 ? Math.min(100, Math.round((totalWatched / totalDur) * 100)) : 0;
-          }
+          // The server's chapter progress — lessons watched, quizzes passed and assignments
+          // approved (server/progress/course_progress.js), as the learner's own course page counts.
+          // null = nothing in the chapter to complete.
+          const chapterProg = chapterProgress[chId];
+          const chapterPct = chapterProg && chapterProg.itemsTotal > 0 ? chapterProg.percent
+            : chapterProg?.completed ? 100 : null;
 
           const quizTopic = quizTopics[0] || null;
-          const quizAttempt = quizTopic ? latestAttemptByTopic[String(quizTopic._id)] : null;
+          const quiz = quizTopic ? quizByTopic[String(quizTopic._id)] : null;
           const quizStatus = !quizTopic ? 'none'
-            : !quizAttempt ? 'not-attempted'
-            : quizAttempt.passed ? 'passed' : 'failed';
-          const quizScore = quizAttempt ? Number(quizAttempt.totalScore || 0) : null;
+            : !quiz ? 'not-attempted'
+            : quiz.passed ? 'passed' : 'failed';
+          const quizScore = quiz ? Math.round(quiz.best) : null;
 
           return {
             idx,
@@ -142,7 +138,7 @@ export default function LearnerProgressDetail() {
           };
         });
 
-        return { course, rows };
+        return { course, rows, coursePct };
       }));
 
       setCourses(courseData);
@@ -207,13 +203,10 @@ export default function LearnerProgressDetail() {
             </div>
           ) : (
             <div className={s.courseList}>
-              {courses.map(({ course, rows }) => {
+              {courses.map(({ course, rows, coursePct }) => {
                 const cid = String(course._id);
                 const isOpen = expanded[cid] !== false; // default open
-                const lessonRows = rows.filter(r => r.chapterPct !== null);
-                const avgPct = lessonRows.length > 0
-                  ? Math.round(lessonRows.reduce((sum, r) => sum + r.chapterPct, 0) / lessonRows.length)
-                  : 0;
+                const avgPct = coursePct;
                 const quizRows = rows.filter(r => r.quizStatus !== 'none');
                 const passedCount = quizRows.filter(r => r.quizStatus === 'passed').length;
 
@@ -265,7 +258,7 @@ export default function LearnerProgressDetail() {
                                     <span className={s.rowProgressPct}>{r.chapterPct}%</span>
                                   </div>
                                 ) : (
-                                  <span className={s.noDataNote}>No lessons</span>
+                                  <span className={s.noDataNote}>Nothing to complete</span>
                                 )}
                               </div>
                               <div className={s.colQuiz}>

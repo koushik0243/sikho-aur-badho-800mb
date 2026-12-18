@@ -33,11 +33,22 @@ export function daysLeft(expiresAt, now = new Date()) {
     return Number.isFinite(left) && left > 0 ? Math.ceil(left / DAY_MS) : 0;
 }
 
-/** "today" / "tomorrow" / "in N days" for reminder text. */
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * When it ends, for reminder text — never a day rounded up (QA G9/E1): "within the hour",
+ * "in 5 hours" (under a day), "in N days" beyond; "today" once it has passed.
+ */
 export function inDaysText(expiresAt, now = new Date()) {
+    const left = toTime(expiresAt) - now.getTime();
+    if (!Number.isFinite(left) || left <= 0) return 'today';
+    if (left < HOUR_MS) return 'within the hour';
+    if (left < DAY_MS) {
+        const hours = Math.floor(left / HOUR_MS);
+        return `in ${hours} hour${hours === 1 ? '' : 's'}`;
+    }
     const n = daysLeft(expiresAt, now);
-    if (n <= 0) return 'today';
-    return n === 1 ? 'within a day' : `in ${n} days`;
+    return `in ${n} days`;
 }
 
 /** The end of the reminder window: anything expiring before it may need a reminder. */

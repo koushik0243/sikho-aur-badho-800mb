@@ -9,6 +9,7 @@ import ConfirmModal from '../ConfirmModal';
 import sPage from './TagsList.module.css';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -65,14 +66,7 @@ const Icon = {
   ),
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}-${mm}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function plural(count, word) {
   return `${count} ${word}${count !== 1 ? 's' : ''}`;
@@ -202,7 +196,7 @@ export default function TagsList() {
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `tags/delete/${id}`)
       .then(() => {
-        toast.error('Tag deleted.');
+        toast.success('Tag deleted.');
         setSelected(prev => prev.filter(x => x !== id));
         fetchRows();
       })
@@ -217,7 +211,7 @@ export default function TagsList() {
       .then(results => {
         const failedIds = ids.filter((_, i) => results[i].status === 'rejected');
         const done = ids.length - failedIds.length;
-        if (done) toast.error(`${plural(done, 'tag')} deleted.`);
+        if (done) toast.success(`${plural(done, 'tag')} deleted.`);
         if (failedIds.length) toast.warning(`${plural(failedIds.length, 'tag')} could not be deleted.`);
         setSelected(failedIds); // keep the ones that failed ticked, to try again
         fetchRows();

@@ -128,9 +128,15 @@ async function applyLessonVideo(body, files) {
     if (file) {
         body.videoUrl = `/uploads/lesson-videos/${file.filename}`;
         const { status, durationSec } = await checkUploadedVideo(file.path);
+        // Progress is judged by the video's length, so a lesson video must have one (QA D3).
+        if (!(durationSec > 0)) {
+            const err = new Error("We couldn't read the length of this video, so learners' progress on it couldn't be tracked. Please export it again (MP4 recommended) and upload that file.");
+            err.statusCode = 400;
+            throw err;
+        }
         body.videoStatus = status;
-        // The length read from the file itself wins over what the browser sent.
-        if (durationSec > 0) Object.assign(body, durationFields(durationSec));
+        // The length read from the file itself (header, else measured) wins over what the browser sent.
+        Object.assign(body, durationFields(durationSec));
         // Claimed by topic.transcript.js startCompressedVideo right after saving.
         Object.assign(body, NO_COMPRESSED_VIDEO, { compressedVideoStatus: 'processing' });
         return;
@@ -141,6 +147,21 @@ async function applyLessonVideo(body, files) {
         body.videoStatus = null; // video removed, or replaced by an external URL
         Object.assign(body, NO_COMPRESSED_VIDEO);
     }
+}
+
+const LENGTH_FIELDS = ['duration_hr', 'duration_min', 'duration_sec'];
+
+/**
+ * An uploaded lesson video's length is measured from the file (QA C16/D11): a save that keeps
+ * the same uploaded video never overwrites it with a typed length. A typed length still counts
+ * for an external video (YouTube, Vimeo…), which can't be measured.
+ */
+async function keepMeasuredLength(topicId, body, files) {
+    if (files.lesson_video?.[0]) return;                  // new upload: measured in applyLessonVideo
+    if (body.videoUrl !== undefined) return;              // video removed or set to an external URL
+    if (!LENGTH_FIELDS.some(f => f in body)) return;
+    const current = await Topic.findOne({ _id: topicId, deletedAt: null }).select('videoUrl').lean();
+    if (isLocalUploadPath(current?.videoUrl)) LENGTH_FIELDS.forEach(f => delete body[f]);
 }
 
 // The lesson's video is being replaced or removed by this request.
@@ -224,6 +245,7 @@ const updateTopic = async (req, res, next) => {
                 body.imageUrl = `/uploads/lesson-images/${files.lesson_image[0].filename}`;
             }
             await applyLessonVideo(body, files);
+            await keepMeasuredLength(req.params.id, body, files);
             // The compressed copy of a replaced/removed video is deleted once the lesson is saved.
             const previous = changesLessonVideo(body, files)
                 ? await Topic.findOne({ _id: req.params.id, deletedAt: null }).select('compressedVideoUrl').lean()

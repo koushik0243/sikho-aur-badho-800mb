@@ -74,7 +74,10 @@ test('reminderThreshold: 1d within a day, 7d within a week, otherwise none', () 
 test('daysLeft rounds up; inDaysText reads naturally', () => {
   assert.equal(daysLeft(at(2.2 * DAY_MS), NOW), 3);
   assert.equal(daysLeft(at(-HOUR), NOW), 0);
-  assert.equal(inDaysText(at(5 * HOUR), NOW), 'within a day');
+  assert.equal(inDaysText(at(5 * HOUR), NOW), 'in 5 hours');        // hours, not "a day" (QA G9/E1)
+  assert.equal(inDaysText(at(30 * 60 * 1000), NOW), 'within the hour');
+  assert.equal(inDaysText(at(HOUR), NOW), 'in 1 hour');
+  assert.equal(inDaysText(at(1.5 * DAY_MS), NOW), 'in 2 days');
   assert.equal(inDaysText(at(6.5 * DAY_MS), NOW), 'in 7 days');
   assert.equal(inDaysText(at(-HOUR), NOW), 'today');
   assert.equal(reminderWindowEnd(NOW).getTime(), NOW.getTime() + 7 * DAY_MS);

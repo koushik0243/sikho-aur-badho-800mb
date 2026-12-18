@@ -10,6 +10,7 @@ import sPage from './DepartmentsList.module.css';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, TrashIcon, pageItems } from '../AdminKit/ListParts';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -47,12 +48,7 @@ const BASE = '/superadmin/departments';
 const LIMIT = 50;
 const SEARCH_DEBOUNCE_MS = 350;
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 export default function DepartmentsList() {
   const router = useRouter();
@@ -96,7 +92,7 @@ export default function DepartmentsList() {
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `department/delete/${id}`)
       .then(() => {
-        toast.error('Department deleted.');
+        toast.success('Department deleted.');
         setSelected(prev => prev.filter(x => x !== id));
         fetchItems();
       })
@@ -113,7 +109,7 @@ export default function DepartmentsList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `department/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} department${ids.length !== 1 ? 's' : ''} deleted.`); fetchItems(); })
+      .then(() => { toast.success(`${ids.length} department${ids.length !== 1 ? 's' : ''} deleted.`); fetchItems(); })
       .catch(() => { toast.warning('Some deletes failed'); fetchItems(); });
   }
 

@@ -4,8 +4,9 @@ import CourseSeat from '../course_seats/course_seat.model.js';
 import CourseCompletion from '../course_completions/course_completion.model.js';
 // Registered for the populate() calls below (organization and course names).
 import '../organizations/organization.model.js';
-import '../courses/course.model.js';
+import Course from '../courses/course.model.js';
 import { recentAuditLog } from '../audit_log/audit_log.service.js';
+import { unassignedLearnerSummary } from '../users/unassigned_learners.js';
 
 // The super admin dashboard's reporting section, counted by the database:
 //   orders (by status) · revenue (paid orders only) · courses sold · learners who are not
@@ -44,10 +45,14 @@ async function orderReport() {
     });
     const paid = byStatus.find(r => r._id === 'success');
     const s = sold[0];
+    // Sold courses that were deleted since are counted apart (QA B4: "7 sold" with 6 courses).
+    const archivedCourses = s?.courses?.length
+        ? await Course.countDocuments({ _id: { $in: s.courses }, $or: [{ deletedAt: { $ne: null } }, { status: 'deleted' }] })
+        : 0;
     return {
         orders: { total, byStatus: status },
         revenue: { paid: round2(paid?.amount), gst: round2(paid?.gst), net: round2((paid?.amount || 0) - (paid?.gst || 0)) },
-        coursesSold: { purchases: s?.lines || 0, learnerSeats: s?.learners || 0, distinctCourses: s?.courses?.length || 0, orders: s?.orders?.length || 0 },
+        coursesSold: { purchases: s?.lines || 0, learnerSeats: s?.learners || 0, distinctCourses: (s?.courses?.length || 0) - archivedCourses, archivedCourses, orders: s?.orders?.length || 0 },
         cancelled: {
             count: status.canceled.count,
             amount: status.canceled.amount,
@@ -65,29 +70,18 @@ async function orderReport() {
 
 async function learnerReport() {
     const learnerMatch = { deletedAt: null, user_type: 'employee' };
-    const [total, unlinked, unassigned] = await Promise.all([
+    // "Unassigned" = a learner with no course assigned — the same list as the Unassigned
+    // User page (users/unassigned_learners.js, QA A9). unlinked: how many of them have no
+    // organization.
+    const [total, unassigned] = await Promise.all([
         User.countDocuments(learnerMatch),
-        User.countDocuments({ ...learnerMatch, orgId: null }),
-        User.aggregate([
-            { $match: { ...learnerMatch, orgId: { $ne: null } } },
-            { $lookup: { from: 'course_assignments', let: { uid: '$_id' }, pipeline: [{ $match: { $expr: { $eq: ['$userId', '$$uid'] } } }, { $limit: 1 }, { $project: { _id: 1 } }], as: 'assigned' } },
-            { $match: { assigned: { $size: 0 } } },
-            { $facet: {
-                count: [{ $count: 'n' }],
-                recent: [
-                    { $sort: { createdAt: -1 } },
-                    { $limit: RECENT },
-                    { $lookup: { from: 'organizations', localField: 'orgId', foreignField: '_id', as: 'org' } },
-                    { $project: { name: 1, email: 1, createdAt: 1, orgName: { $first: '$org.org_name' } } },
-                ],
-            } },
-        ]),
+        unassignedLearnerSummary(RECENT),
     ]);
     return {
         total,
-        unlinked,
-        unassigned: unassigned[0]?.count?.[0]?.n || 0,
-        unassignedRecent: unassigned[0]?.recent || [],
+        unlinked: unassigned.noOrganization,
+        unassigned: unassigned.count,
+        unassignedRecent: unassigned.recent,
     };
 }
 

@@ -46,11 +46,11 @@ export async function generateMyProgressPDF(report, { course, output } = {}) {
   pdf.section('Phase status');
   pdf.table(
     [{ label: 'Course', width: 40, wrap: true }, { label: 'Aptitude', width: 26, wrap: true }, { label: 'Lessons', width: 20 }, { label: 'Quizzes', width: 26, wrap: true },
-      { label: 'HW & Zoom', width: 22 }, { label: 'Completion', wrap: true }],
+      { label: 'Homework', width: 20 }, { label: 'Zoom', width: 16 }, { label: 'Completion', width: 22 }, { label: 'Certificate', wrap: true }],
     report.courses.map(c => [c.course, ...report.phases.map(p => (c.phases[p.key].status === 'none' ? '-' : phaseText(p.key, c.phases[p.key])))]),
     'You have no courses yet.',
   );
-  pdf.note('Phases: 1 aptitude test, 2 lessons watched, 3 chapter quizzes passed, 4 homework & Zoom, 5 completion & certificate. "-" = not part of the course.');
+  pdf.note('Phases: 1 aptitude test, 2 lessons watched, 3 chapter quizzes passed, 4 homework, 5 Zoom, 6 completion, 7 certificate. "-" = not part of the course.');
 
   pdf.section('Tests');
   pdf.table(

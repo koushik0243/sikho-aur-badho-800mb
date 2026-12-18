@@ -5,7 +5,8 @@ import mongoose from 'mongoose';
 //                       older records were a "Mark as Done" click and have no video)
 //   'zoom_joined'     — clicked "Join" on a Zoom session
 // One record per learner + topic + type. For homework it keeps every video the learner
-// uploads (Video 1, 2, …), each with the reviewer's comment.
+// uploads (Video 1, 2, …), each with the reviewer's comment, and every review decision:
+// a rejection opens a new attempt (assignment_attempts.js) and the old one stays as history.
 
 // The reviewer's comment on one video.
 const VideoCommentSchema = new mongoose.Schema({
@@ -16,9 +17,9 @@ const VideoCommentSchema = new mongoose.Schema({
   reviewedAt:   { type: Date, default: null },
 }, { _id: false });
 
-// Approve / Reject on one video, by a super admin or the learner's store owner. Either of
-// them can change it (the latest decision stands); each sees who decided. It is a note on
-// the video only — the homework is complete only through the assignment's own `review`.
+// The decision shown on one video: the assignment's own review of the attempt the video was
+// sent in (QA D7 — one review action, topic_activity.controller.js saveReview). Older records
+// may hold a per-video decision from before; the homework is complete only through `review`.
 const VideoDecisionSchema = new mongoose.Schema({
   status:       { type: String, enum: ['approved', 'rejected'], required: true },
   reviewedBy:   { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -40,8 +41,10 @@ const SubmissionSchema = new mongoose.Schema({
   comments:     { type: [VideoCommentSchema], default: undefined },
   // The latest comment (older records only have this one).
   comment:      { type: VideoCommentSchema, default: null },
-  // Approve / Reject on this video (null = not decided yet).
+  // The review decision of its attempt (null = not reviewed yet).
   decision:     { type: VideoDecisionSchema, default: null },
+  // Which attempt it was sent in (assignment_attempts.js). Older videos have none = attempt 1.
+  attempt:      { type: Number, default: undefined },
 }, { _id: false });
 
 const ReviewSchema = new mongoose.Schema({
@@ -49,7 +52,10 @@ const ReviewSchema = new mongoose.Schema({
   note:       { type: String, default: '', maxlength: 1000 },
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   reviewerName: { type: String, default: '' },
+  reviewerRole: { type: String, enum: ['superadmin', 'owner', ''], default: '' },
   reviewedAt: { type: Date, default: null },
+  // The attempt this decision is about (older records have none = the only attempt).
+  attempt:    { type: Number, default: undefined },
 }, { _id: false });
 
 const TopicActivitySchema = new mongoose.Schema({
@@ -67,6 +73,9 @@ const TopicActivitySchema = new mongoose.Schema({
   //   approved — marked complete (possible even without a video)
   //   reupload — the learner must upload a new video; the homework counts as NOT done meanwhile
   review: { type: ReviewSchema, default: null },
+  // Every Approved / Rejected decision, oldest first (`review` mirrors the latest state).
+  // Kept so the learner and reviewers can see earlier attempts. Older records only have `review`.
+  reviews: { type: [ReviewSchema], default: undefined },
 }, { timestamps: true });
 
 TopicActivitySchema.index({ userId: 1, topicId: 1, type: 1 }, { unique: true });

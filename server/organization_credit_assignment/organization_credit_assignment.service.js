@@ -3,7 +3,7 @@ import OrgCreditAssignment from './organization_credit_assignment.model.js';
 import Credit from '../credits/credit.model.js';
 import Organization from '../organizations/organization.model.js';
 import Order from '../orders/order.model.js';
-import Invoice from '../invoices/invoice.model.js';
+import { saveInvoice } from '../invoices/invoice.service.js';
 import User from '../users/user.model.js';
 import { gstOnTopFields } from '../settings/setting.service.js';
 import { gstRatesForOrg } from '../settings/gst_place.js';
@@ -97,7 +97,8 @@ export const createOrgCreditAssignment = async (data, assignedBy = null, created
             created_by:      createdBy,
         }).save();
 
-        await new Invoice({
+        // Paid already, so the invoice is issued now and takes the next invoice number.
+        await saveInvoice({
             org_id:         data.orgId,
             order_id:       order._id,
             currency:       'INR',
@@ -118,7 +119,7 @@ export const createOrgCreditAssignment = async (data, assignedBy = null, created
             bill_country:   org?.org_country  || null,
             bill_pincode:   org?.org_zipcode  || null,
             status:         'active',
-        }).save();
+        });
 
         return assignment;
     } catch (error) {

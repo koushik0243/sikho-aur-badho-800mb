@@ -12,6 +12,7 @@ import { ISSUE_TYPES, PRIORITIES } from '../../../lib/supportTickets';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -33,12 +34,7 @@ const TrashIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const STATUS_MAP = {
   open:         { label: 'Open',         cls: 'badgeOpen' },
@@ -148,7 +144,7 @@ export default function SupportTicketsList() {
     const id = confirm.id;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `support-ticket/delete/${id}`)
-      .then(() => { toast.error('Ticket deleted.'); fetchTickets(); })
+      .then(() => { toast.success('Ticket deleted.'); fetchTickets(); })
       .catch(() => toast.warning('Delete failed.'));
   }
 
@@ -162,7 +158,7 @@ export default function SupportTicketsList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `support-ticket/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} ticket${ids.length !== 1 ? 's' : ''} deleted.`); fetchTickets(); })
+      .then(() => { toast.success(`${ids.length} ticket${ids.length !== 1 ? 's' : ''} deleted.`); fetchTickets(); })
       .catch(() => toast.warning('Some deletes failed.'));
   }
 

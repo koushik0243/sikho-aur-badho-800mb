@@ -1,0 +1,34 @@
+/* Super admin → Organizations → Deleted organizations. Layout and table come from AdminKit. */
+
+.orgName { font-weight: 600; color: #1f2d2d; }
+.numCol { text-align: right; font-variant-numeric: tabular-nums; }
+.muted { color: #7a8a8a; font-size: 13px; }
+
+.accountList { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.accountList li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: center; }
+.accountName { font-weight: 600; color: #263838; overflow-wrap: anywhere; }
+.accountMeta { grid-column: 1; font-size: 12.5px; color: #6b7c7c; overflow-wrap: anywhere; }
+.badgeOrgDeleted {
+  grid-column: 2; grid-row: 1 / span 2; align-self: center;
+  padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  color: #8a4b08; background: #fff4e0; border: 1px solid #f3d6a6;
+}
+
+.rowActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btnRestore, .btnRemove {
+  height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+  background: #fff; transition: background 0.15s, border-color 0.15s;
+}
+.btnRestore { color: #0b6767; border: 1px solid #9fd0d0; }
+.btnRestore:hover { background: #eef8f8; border-color: #0b7b7b; }
+.btnRemove { color: #b42318; border: 1px solid #f1b8b2; }
+.btnRemove:hover:not(:disabled) { background: #fff1ef; border-color: #d92d20; }
+.btnRemove:disabled { opacity: 0.45; cursor: not-allowed; }
+.btnRestore:focus-visible, .btnRemove:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+
+.paginationBtns { display: flex; gap: 6px; flex-wrap: wrap; }
+
+@media (max-width: 768px) {
+  .accountList li { grid-template-columns: minmax(0, 1fr); }
+  .badgeOrgDeleted { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 2px; }
+}

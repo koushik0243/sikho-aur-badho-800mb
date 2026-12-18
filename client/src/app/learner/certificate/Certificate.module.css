@@ -137,10 +137,13 @@
 /* ── Layout ─────────────────────────────────────────────── */
 .layout {
   display: grid;
-  grid-template-columns: 1fr 360px;
+  /* minmax(0, …): the certificate preview (a 1000px document scaled down) must never widen
+     the column and push the details panel off-screen (QA D10). */
+  grid-template-columns: minmax(0, 1fr) 360px;
   gap: 20px;
   align-items: start;
 }
+.layout > * { min-width: 0; }
 
 
 
@@ -179,7 +182,9 @@
 
 .certIframe {
   /* Width/height/transform are set inline (page.js): rendered at the template's natural
-     width so nothing reflows, then scaled down/up to fit certFrame's actual width. */
+     width so nothing reflows, then scaled down/up to fit certFrame's actual width.
+     Absolutely placed, so its natural width never counts in the page layout (QA D10). */
+  position: absolute; top: 0; left: 0;
   border: none; display: block;
   border-radius: 10px;
   transform-origin: top left;
@@ -372,7 +377,7 @@
 .achieveText  { font-size: 12.5px; color: rgba(255,255,255,0.8); margin: 0; line-height: 1.5; }
 
 
-@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 
 
 
@@ -380,7 +385,7 @@
 
 
 @media (max-width: 1080px) {
-  .layout { grid-template-columns: 1fr; } }
+  .layout { grid-template-columns: minmax(0, 1fr); } }
 
 
 @media (max-width: 480px) {

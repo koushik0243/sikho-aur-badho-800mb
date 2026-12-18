@@ -1,4 +1,5 @@
 // Formatting and wording for the store owner order detail page (ViewOrder).
+import { orderPaymentValue, paymentMethodName } from '../../../lib/paymentMethods';
 
 /** Pill tone, label and — for orders that were not paid — what that means for the store owner. */
 export const ORDER_STATUS = {
@@ -36,16 +37,24 @@ export function fmtDateTime(val) {
   });
 }
 
-const readable = value => String(value).replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+/**
+ * How the order was paid, in words — the same names as the payment methods list (lib/paymentMethods.js):
+ * Card, UPI, Net Banking…; older orders: Razorpay (online), Online / Offline (method not recorded), free…
+ * @param {object} order
+ * @param {{ slug: string, name: string }[]} [methods] the master list, when loaded
+ */
+export function paymentMethodLabel(order, methods = []) {
+  const value = orderPaymentValue(order);
+  if (String(value).toLowerCase() === 'none' && Number(order?.credit_amount) > 0) return 'Not recorded';
+  return paymentMethodName(value, methods);
+}
 
-/** How the order was paid, in words: Razorpay, online/offline (entered by the admin), free… */
-export function paymentMethodLabel(order) {
-  const gateway = String(order?.payment_gateway || '').toLowerCase();
-  if (order?.razorpay_payment_id || gateway === 'razorpay') return 'Razorpay';
-  if (order?.payment_mode === 'online') return 'Online payment';
-  if (order?.payment_mode === 'offline') return 'Offline payment';
-  if (gateway === 'none') return Number(order?.credit_amount) > 0 ? 'Not recorded' : 'Free — nothing to pay';
-  return gateway ? readable(gateway) : '—';
+/** Why the payment failed, as the gateway reported it: "Payment declined by bank (BAD_REQUEST_ERROR)". */
+export function paymentFailureText(order) {
+  const e = order?.payment_error;
+  if (!e) return '';
+  const text = e.description || (e.reason ? String(e.reason).replace(/_/g, ' ') : 'The payment failed.');
+  return e.code ? `${text} (${e.code})` : text;
 }
 
 /**

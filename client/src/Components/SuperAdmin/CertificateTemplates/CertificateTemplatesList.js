@@ -9,8 +9,10 @@ import SuperAdminShell from '../SuperAdminShell';
 import ConfirmModal from '../ConfirmModal';
 import sPage from "./CertificateTemplatesList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { previewSafeHtml } from '../../../lib/certificateHtml';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, TrashIcon, pageItems } from '../AdminKit/ListParts';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -34,7 +36,7 @@ function TemplateThumb({ html, onClick }) {
         ref={frameRef}
         className={s.templateThumbFrame}
         style={frameStyle}
-        srcDoc={html}
+        srcDoc={previewSafeHtml(html)}
         title="Certificate template thumbnail"
         sandbox="allow-same-origin"
         onLoad={handleLoad}
@@ -73,14 +75,7 @@ const Icon = {
   ),
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}-${mm}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const LIMIT = 50;
 
@@ -450,7 +445,7 @@ export default function CertificateTemplatesList() {
     const id = confirm.id;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `certificate-template/delete/${id}`)
-      .then(() => { toast.error('Certificate template deleted.'); fetchRows(); })
+      .then(() => { toast.success('Certificate template deleted.'); fetchRows(); })
       .catch(() => toast.warning('Delete failed'));
   }
 
@@ -460,7 +455,7 @@ export default function CertificateTemplatesList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `certificate-template/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} template${ids.length !== 1 ? 's' : ''} deleted.`); fetchRows(); })
+      .then(() => { toast.success(`${ids.length} template${ids.length !== 1 ? 's' : ''} deleted.`); fetchRows(); })
       .catch(() => toast.warning('Some deletes failed'));
   }
 
@@ -672,7 +667,7 @@ export default function CertificateTemplatesList() {
           </div>
           <iframe
             className={s.previewFrame}
-            srcDoc={previewTpl.desc}
+            srcDoc={previewSafeHtml(previewTpl.desc)}
             title="Certificate Preview"
             sandbox="allow-same-origin"
             onClick={e => e.stopPropagation()}

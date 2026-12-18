@@ -61,7 +61,7 @@
 .table.table { width: 100%; border-collapse: collapse; }
 .table.table th {
   padding: 10px 14px; background: #f8fbfb; border-bottom: 1px solid #eef3f3; text-align: left;
-  color: #6b7d7d; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; font-size: 11px !important;
+  color: #566868; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; font-size: 11px !important;
 }
 .table.table td { padding: 11px 14px; border-bottom: 1px solid #f1f5f5; color: #2b4141; vertical-align: middle; background: transparent; font-size: 14px !important; }
 .table.table tbody tr { transition: background 0.12s; background: transparent; }

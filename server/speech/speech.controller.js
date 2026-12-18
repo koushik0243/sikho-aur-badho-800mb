@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import * as SpeechService from './speech.service.js';
+import { speakText, allowTts } from './speech_tts.js';
 
 const Router = express.Router();
 
@@ -30,5 +31,18 @@ const transcribeAudio = async (req, res, next) => {
 };
 
 Router.post('/transcribe', upload.single('audio'), transcribeAudio);
+
+// Natural-voice reading of a piece of text (hooks/useReadAloud.js on the client).
+Router.post('/tts', async (req, res, next) => {
+  try {
+    if (!allowTts(String(req.user?._id || req.ip))) {
+      return res.status(429).json({ status: 429, message: 'Too many read-aloud requests. Please wait a moment.' });
+    }
+    const data = await speakText(req.body?.text);
+    res.status(200).json({ status: 200, message: 'Spoken.', data });
+  } catch (error) {
+    next(error);
+  }
+});
 
 export default Router;

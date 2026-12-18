@@ -8,6 +8,9 @@ import apiServiceHandler from '../../../service/apiService';
 import { kit as k, PageHeader, KpiTiles, Card, Pill, Pager, SkeletonRows, KitIcon } from '../PageKit/PageKit';
 import { usePaymentMethods } from '../../../lib/paymentMethods';
 import { orderNumber } from '../../../lib/orderDisplay';
+import { LEGACY_NO_HINT, invoiceNoText, isCreditNoted, isLegacyInvoiceNo } from '../../../lib/invoiceStatus';
+import { currentAccountId } from '../../../utils/authSession';
+import { formatDate } from '../../../lib/dateFormat';
 
 const LIMIT = 10;
 
@@ -19,26 +22,12 @@ const PAYMENT_STATUS_CFG = {
 };
 const STATUS_TONE = {"paid":"good","pending":"warn","failed":"bad","refunded":"info"};
 
-function getTokenUserId() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const token = localStorage.getItem('adminToken');
-    if (!token) return null;
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return payload._id || null;
-  } catch { return null; }
-}
 
-function fmtDate(val) {
-  if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch { return '—'; }
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function fmtAmount(val) {
   const n = val != null ? parseFloat(val) : null;
-  return n != null && !isNaN(n) ? `₹${n.toLocaleString('en-IN')}` : '—';
+  return n != null && !isNaN(n) ? `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
 }
 
 export default function InvoicesPage() {
@@ -55,7 +44,7 @@ export default function InvoicesPage() {
     try {
       let effectiveOrgId = user?.orgId ? String(user.orgId) : null;
       if (!effectiveOrgId) {
-        const uid = user?._id || getTokenUserId();
+        const uid = user?._id || currentAccountId();
         if (uid) {
           const r = await apiServiceHandler('GET', `user/admin/edit/${uid}`);
           const rec = r?.data ?? r;
@@ -93,7 +82,7 @@ export default function InvoicesPage() {
 
   return (
     <div className={k.page}>
-      <PageHeader title="Invoices" sub="Invoices for your credit purchases — open one to view or download it." />
+      <PageHeader title="Invoices" sub="Invoices for your purchases — open one to view or download it." />
 
       <KpiTiles items={[
         { label: 'Total invoices', value: loading ? '—' : stats.total,   icon: KitIcon.doc,   hint: 'All time' },
@@ -129,7 +118,10 @@ export default function InvoicesPage() {
                   <tr key={inv._id ?? i}>
                     <td className={k.idx}>{(page - 1) * LIMIT + i + 1}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <span className={`${k.mono} ${k.strong}`}>{inv.invoice_no || '—'}</span>
+                      {inv.invoice_no
+                        ? <span className={`${k.mono} ${k.strong}`}>{inv.invoice_no}</span>
+                        : <span className={k.muted}>{invoiceNoText(inv)}</span>}
+                      {isLegacyInvoiceNo(inv.invoice_no) && <> <span title={LEGACY_NO_HINT}><Pill tone="neutral">Legacy</Pill></span></>}
                       <div className={`${k.mono} ${k.muted}`}>{inv.order_no || (inv.order_id ? orderNumber(typeof inv.order_id === 'object' ? inv.order_id : { _id: inv.order_id }) : '—')}</div>
                     </td>
                     <td className={k.nowrap}>{fmtDate(inv.payment_date || inv.createdAt)}</td>
@@ -138,7 +130,10 @@ export default function InvoicesPage() {
                     <td className={`${k.num} ${k.muted}`}>{fmtAmount(inv.tax)}</td>
                     <td className={`${k.num} ${k.strong}`}>{fmtAmount(inv.total_amount)}</td>
                     <td>{paymentMethodLabel(inv.payment_method)}</td>
-                    <td><Pill tone={STATUS_TONE[psKey] || 'neutral'}>{sc.label}</Pill></td>
+                    <td>
+                      <Pill tone={STATUS_TONE[psKey] || 'neutral'}>{sc.label}</Pill>
+                      {isCreditNoted(inv) && <div className={k.muted} style={{ whiteSpace: 'nowrap', marginTop: 3 }}>Cancelled · {inv.credit_note_no}</div>}
+                    </td>
                     <td>
                       <div className={k.actions}>
                         <button data-action="view" className={k.iconBtn} title="View invoice" aria-label={`View invoice ${inv.invoice_no || ''}`}

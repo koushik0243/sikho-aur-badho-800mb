@@ -132,7 +132,7 @@ export function emailChangedMessage({ name, oldEmail, newEmail, at = new Date() 
           ['Changed on', esc(istTime(at))],
         ])}
         ${reassurance}
-        ${notYouBox('Contact your organisation’s administrator straight away so they can secure your account. This address will no longer receive sign-in emails.')}`,
+        ${notYouBox('Contact your organization’s administrator straight away so they can secure your account. This address will no longer receive sign-in emails.')}`,
     }),
   };
 }
@@ -155,7 +155,7 @@ export function phoneChangedMessage({ name, oldPhone, newPhone, at = new Date() 
         ])}
         ${button('Review my profile', profileUrl())}
         ${reassurance}
-        ${notYouBox('Change your password and contact your organisation’s administrator straight away.')}`,
+        ${notYouBox('Change your password and contact your organization’s administrator straight away.')}`,
     }),
   };
 }

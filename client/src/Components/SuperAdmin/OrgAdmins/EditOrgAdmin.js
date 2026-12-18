@@ -65,7 +65,7 @@ export default function EditOrgAdmin() {
       e.email = 'Enter a valid email address.';
     }
     if (form.password) {
-      if (form.password.length < 6) e.password = 'Password must be at least 6 characters.';
+      if (form.password.length < 8) e.password = 'Password must be at least 8 characters.';
       if (form.password !== form.confirm_password) e.confirm_password = 'Passwords do not match.';
     }
     return e;

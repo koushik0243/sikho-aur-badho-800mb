@@ -1,10 +1,10 @@
 import crypto from 'crypto';
-import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import User from './user.model.js';
 import { markLoggedIn } from './user.service.js';
 import { findOwnedOrganizationId } from '../organizations/organization.service.js';
 import { requester, STORE_OWNER } from '../middleware/accountAccess.js';
+import { replaceSessionClaims } from '../_helpers/loginSession.js';
 import {
   selfEmailFor, retiredSelfEmailFor, switchProblem, switchedClaims, cleanLearnerName,
 } from '../_helpers/selfLearner.js';
@@ -19,7 +19,7 @@ import {
 //
 // A switched session is an ordinary session of the other account, so every existing
 // permission check applies unchanged: in learner view nothing of the store is reachable.
-// Its token ends when the current one does. Each switch is in the audit log
+// The sign-in continues (same session, same end — _helpers/loginSession.js). Each switch is in the audit log
 // (audit_log.middleware.js). Emails for the learner go to the owner (sendEmail).
 
 const PASSWORD_BYTES = 32;        // a random password nobody knows: this profile never signs in
@@ -49,19 +49,12 @@ const publicLearner = (l) => (l ? {
   _id: String(l._id), name: l.name, status: l.status, whatsapp_no: l.whatsapp_no || null, createdAt: l.createdAt,
 } : null);
 
-/** A login response, like the sign-in one (user fields + secret). */
-function loginData(user, secret, extra = {}) {
+/** A login response, like the sign-in one (user fields + the public session info). */
+function loginData(user, session, extra = {}) {
   return {
     _id: String(user._id), name: user.name, email: user.email, user_type: user.user_type,
-    orgId: user.orgId || null, orgRole: user.orgRole || null, status: user.status, secret, ...extra,
+    orgId: user.orgId || null, orgRole: user.orgRole || null, status: user.status, session, ...extra,
   };
-}
-
-function signClaims(claims) {
-  const { exp, ...rest } = claims;
-  return Number.isFinite(exp)
-    ? jwt.sign({ ...rest, exp }, process.env.JWT_SECRET)
-    : jwt.sign(rest, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE });
 }
 
 export const getSelfLearner = async (req, res, next) => {
@@ -189,13 +182,13 @@ export const switchToLearner = async (req, res, next) => {
     const learner = owner ? await linkedLearnerOf(owner._id) : null;
     const problem = switchProblem('toLearner', { claims: req.user, owner, learner });
     if (problem) return fail(res, problem);
-    const secret = signClaims(switchedClaims('toLearner', { claims: req.user, owner, learner }));
+    const session = await replaceSessionClaims(req, res, switchedClaims('toLearner', { claims: req.user, owner, learner }));
     if (!req.user?.impersonatedBy) markLoggedIn(learner._id);
     console.info(`[self-learner] store owner ${owner._id} switched to learner view (${learner._id})`);
     // The learner is shown with the owner's email (its own is internal).
     res.status(200).json({
       status: 200, message: 'Switched to learner view.',
-      data: loginData({ ...learner, email: owner.email }, secret, { viewAsOwner: true }),
+      data: loginData({ ...learner, email: owner.email }, session, { viewAsOwner: true }),
     });
   } catch (err) {
     next(err);
@@ -209,9 +202,9 @@ export const switchToOwner = async (req, res, next) => {
     const owner = ownerId && mongoose.isValidObjectId(ownerId) ? await accountOf(ownerId) : null;
     const problem = switchProblem('toOwner', { claims: req.user, owner, learner });
     if (problem) return fail(res, problem);
-    const secret = signClaims(switchedClaims('toOwner', { claims: req.user, owner, learner }));
+    const session = await replaceSessionClaims(req, res, switchedClaims('toOwner', { claims: req.user, owner, learner }));
     console.info(`[self-learner] store owner ${owner._id} switched back to store view`);
-    res.status(200).json({ status: 200, message: 'Switched to store view.', data: loginData(owner, secret) });
+    res.status(200).json({ status: 200, message: 'Switched to store view.', data: loginData(owner, session) });
   } catch (err) {
     next(err);
   }

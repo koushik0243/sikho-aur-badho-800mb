@@ -134,7 +134,7 @@
 
 .sliderCaption p {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.85);
+  color: #fff;
   max-width: 380px;
   line-height: 1.6;
 }
@@ -560,10 +560,10 @@
     min-height: 100vh;
   }
 
+  /* The slider is hidden on phones so the sign-in form is the first thing seen, not below the
+     fold (QA F11). */
   .sliderPanel {
-    flex: 0 0 auto;
-    width: 100%;
-    min-height: 300px;
+    display: none;
   }
 
   .imageWrap {

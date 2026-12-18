@@ -1,7 +1,7 @@
 import OrganizationSignup from '../../../Components/Auth/OrganizationSignup';
 
 export const metadata = {
-  title: 'Create Your Organization — SikhoAurBadho',
+  title: 'Create your organization',
   description: 'Sign up as a store owner to create your organization.',
 };
 

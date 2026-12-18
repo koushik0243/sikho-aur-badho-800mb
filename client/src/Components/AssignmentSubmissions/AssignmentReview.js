@@ -4,7 +4,12 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../service/apiService';
-import { loadSubmissionVideo, formatBytes, formatDayDate, videoComments, pauseOtherVideos } from '../../lib/assignmentSubmission';
+import {
+  loadSubmissionVideo, formatBytes, formatDayDate, videoComments, pauseOtherVideos,
+  currentAttemptOf, currentAttemptVideos, pastAttempts, reviewerRoleLabel,
+} from '../../lib/assignmentSubmission';
+import { numberChapters, isFinalChapter } from '../../lib/assignmentChapters';
+import ChapterOptions from './ChapterOptions';
 import q from '../StoreOwner/QuizResult/QuizResult.module.css';
 import s from './AssignmentReview.module.css';
 
@@ -13,6 +18,8 @@ import s from './AssignmentReview.module.css';
 // uploaded (free seeking), Approve / Reject and comment on each one (super admin and store owner
 // see each other's decisions and either can change them), then give the final review: Approved
 // (complete — locked from then on) or Rejected (the learner is emailed and must upload again).
+// A rejection closes that attempt: the learner's re-upload is the next attempt, and every
+// earlier attempt (videos, comments, decision) stays below as read-only history.
 
 const toArr = res => (Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : Array.isArray(res?.data?.data) ? res.data.data : []);
 const fmtDateTime = d => (d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -24,9 +31,14 @@ const STATUS = {
   pending: { label: 'Waiting for review', cls: 'pillInfo' },
   none: { label: 'Not submitted', cls: 'pillMuted' },
 };
-const statusOf = item => (item.review?.status || (item.submission ? 'pending' : 'none'));
+// The server's `state` (open | pending | rejected | approved); older responses only have `review`.
+const STATE_TO_STATUS = { approved: 'approved', pending: 'pending', rejected: 'reupload', open: 'none' };
+const statusOf = item => STATE_TO_STATUS[item.state] || item.review?.status || (item.submission ? 'pending' : 'none');
 
 const BackArrow = <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" /></svg>;
+const TickIcon = <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16" aria-hidden="true"><path fillRule="evenodd" d="M16.704 5.296a1 1 0 010 1.408l-7.5 7.5a1 1 0 01-1.408 0l-3.5-3.5a1 1 0 111.408-1.408L8.5 12.09l6.796-6.794a1 1 0 011.408 0z" clipRule="evenodd"/></svg>;
+const CrossIcon = <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16" aria-hidden="true"><path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd"/></svg>;
+const ClockIcon = <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16" aria-hidden="true"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd"/></svg>;
 const Chevron = <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" /></svg>;
 
 /** Video `n` of the submission with normal controls: play, pause, seek and drag freely. */
@@ -53,62 +65,59 @@ const initials = (name) => (String(name || 'R').split(/[\s\-_.]+/).filter(Boolea
 const ROLE_LABEL = { superadmin: 'Super Admin', owner: 'Store owner' };
 
 /**
- * Approve / Reject on one video. A super admin and the learner's store owner both see the
- * current decision (and who made it) and can change it until the assignment is approved.
+ * Where one video stands (QA D7: the assignment has ONE review action, the Final review). The
+ * decision of the video's attempt is shown on it — saved on the video when the review is made;
+ * for older records it is taken from the attempt's review (`outcome`).
+ * @param {{ video: object, outcome: 'approved'|'rejected'|'pending'|'replaced', review?: object }} props
  */
-function VideoDecision({ video, locked, canReview, learnerId, topicId, onSaved }) {
-  const [saving, setSaving] = useState('');
-  const d = video.decision;
-
-  async function decide(status) {
-    if (saving || d?.status === status) return;
-    setSaving(status);
-    try {
-      const res = await apiServiceHandler('POST', 'topic-activity/video-review', { userId: learnerId, topicId, video: video.n, status });
-      toast.success(res?.message || 'Saved.');
-      onSaved(res?.data);
-    } catch (err) {
-      toast.warning(err?.response?.data?.message || 'Could not save the decision.');
-    } finally {
-      setSaving('');
-    }
-  }
-
+function VideoDecision({ video, outcome, review }) {
+  const fromReview = (outcome === 'approved' || outcome === 'rejected') && review
+    ? { status: outcome, reviewerName: review.reviewerName, reviewerRole: review.reviewerRole, reviewedAt: review.reviewedAt }
+    : null;
+  // The attempt's decision wins (an older per-video note may disagree); none while undecided.
+  // While the assignment waits, the reviewer's own mark on this video (Approve / Reject) shows.
+  const d = fromReview || video.decision || null;
   const tone = d?.status === 'approved' ? s.vDecisionApproved : d?.status === 'rejected' ? s.vDecisionRejected : '';
   return (
     <div className={`${s.vDecision} ${tone}`}>
+      <span className={`${s.vDecisionIcon} ${d?.status === 'approved' ? s.vIconOk : d?.status === 'rejected' ? s.vIconNo : s.vIconWait}`} aria-hidden="true">
+        {d?.status === 'approved' ? TickIcon : d?.status === 'rejected' ? CrossIcon : ClockIcon}
+      </span>
       <span className={s.vDecisionText} aria-live="polite">
         {d ? (
           <>
             <strong>{d.status === 'approved' ? 'Approved' : 'Rejected'}</strong>
-            <span>by {d.reviewerName || 'Reviewer'} ({ROLE_LABEL[d.reviewerRole] || 'Reviewer'}){d.reviewedAt ? ` · ${fmtDateTime(d.reviewedAt)}` : ''}</span>
+            <span>{outcome === 'pending' ? '' : 'with the assignment, '}by {d.reviewerName || 'Reviewer'} ({ROLE_LABEL[d.reviewerRole] || 'Reviewer'}){d.reviewedAt ? ` · ${fmtDateTime(d.reviewedAt)}` : ''}</span>
           </>
-        ) : <span>Not approved or rejected yet.</span>}
+        ) : outcome === 'replaced'
+          ? <span>Not reviewed — a newer attempt replaced it.</span>
+          : <span>Waiting for review — approve or reject this video, then give your decision below.</span>}
       </span>
-      {!locked && canReview && (
-        <div className={s.vDecisionBtns} role="group" aria-label={`Decision on Video ${video.n}`}>
-          <button type="button" aria-pressed={d?.status === 'approved'}
-            className={`${s.vDecisionBtn} ${s.vApprove} ${d?.status === 'approved' ? s.vApproveOn : ''}`}
-            disabled={Boolean(saving) || d?.status === 'approved'} onClick={() => decide('approved')}>
-            {saving === 'approved' ? 'Saving…' : d?.status === 'approved' ? 'Approved' : 'Approve'}
-          </button>
-          <button type="button" aria-pressed={d?.status === 'rejected'}
-            className={`${s.vDecisionBtn} ${s.vReject} ${d?.status === 'rejected' ? s.vRejectOn : ''}`}
-            disabled={Boolean(saving) || d?.status === 'rejected'} onClick={() => decide('rejected')}>
-            {saving === 'rejected' ? 'Saving…' : d?.status === 'rejected' ? 'Rejected' : 'Reject'}
-          </button>
-        </div>
-      )}
     </div>
   );
 }
 
-/** One uploaded video: player (free seeking), Approve / Reject, its comments, and a box to add a comment. */
-function VideoReviewItem({ recordId, video, latest, locked, canReview, learnerId, topicId, onSaved }) {
+/** One uploaded video: player (free seeking), its attempt's decision, its comments, and a box to add a comment. */
+function VideoReviewItem({ recordId, video, latest, locked, canReview, learnerId, topicId, onSaved, outcome = 'pending', review = null }) {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [marking, setMarking] = useState('');
   // Newest comment first, oldest last
   const comments = videoComments(video).filter(cm => cm.note).reverse();
+
+  async function markVideo(status) {
+    if (marking) return;
+    setMarking(status);
+    try {
+      const res = await apiServiceHandler('POST', 'topic-activity/video-decision', { userId: learnerId, topicId, video: video.n, status });
+      toast.success(res?.message || 'Saved.');
+      onSaved(res?.data);
+    } catch (err) {
+      toast.warning(err?.response?.data?.message || 'Could not save your mark on this video.');
+    } finally {
+      setMarking('');
+    }
+  }
 
   async function saveComment() {
     if (!note.trim()) return;
@@ -142,7 +151,19 @@ function VideoReviewItem({ recordId, video, latest, locked, canReview, learnerId
           <span className={s.vSize}>{formatBytes(video.size)}</span>
         </div>
 
-        <VideoDecision video={video} locked={locked} canReview={canReview} learnerId={learnerId} topicId={topicId} onSaved={onSaved} />
+        <VideoDecision video={video} outcome={outcome} review={review} />
+        {!locked && canReview && outcome === 'pending' && (
+          <div className={s.vMarkBtns} role="group" aria-label={`Mark Video ${video.n}`}>
+            <button type="button" className={`${s.vMarkBtn} ${s.vMarkOk} ${video.decision?.status === 'approved' ? s.vMarkOn : ''}`}
+              onClick={() => markVideo('approved')} disabled={Boolean(marking)} aria-pressed={video.decision?.status === 'approved'}>
+              {TickIcon} {marking === 'approved' ? 'Saving…' : 'Approve video'}
+            </button>
+            <button type="button" className={`${s.vMarkBtn} ${s.vMarkNo} ${video.decision?.status === 'rejected' ? s.vMarkOn : ''}`}
+              onClick={() => markVideo('rejected')} disabled={Boolean(marking)} aria-pressed={video.decision?.status === 'rejected'}>
+              {CrossIcon} {marking === 'rejected' ? 'Saving…' : 'Reject video'}
+            </button>
+          </div>
+        )}
 
         {(comments.length > 0 || !locked) && (
           <div className={s.vCmts}>
@@ -183,6 +204,59 @@ function VideoReviewItem({ recordId, video, latest, locked, canReview, learnerId
   );
 }
 
+const DECISION_LABEL = { approved: 'Approved', reupload: 'Rejected' };
+
+/** One final decision in the history: status, reviewer (and role), date and note. */
+function DecisionLine({ review }) {
+  const role = reviewerRoleLabel(review.reviewerRole);
+  return (
+    <li className={`${s.histDecision} ${review.status === 'approved' ? s.histDecisionOk : ''}`}>
+      <span><strong>{DECISION_LABEL[review.status] || review.status}</strong> by {review.reviewerName || 'Reviewer'}{role ? ` (${role})` : ''} · {fmtDateTime(review.reviewedAt)}</span>
+      {review.note && <span className={s.histNote}>“{review.note}”</span>}
+    </li>
+  );
+}
+
+/**
+ * The learner's earlier attempts, newest first: each with its final decision and its videos
+ * (comments and per-video decisions included). Read-only — they were already reviewed.
+ */
+function AttemptHistory({ recordId, attempts, learnerId, topicId }) {
+  return (
+    <div className={s.history}>
+      <h4 className={s.finalTitle}>Earlier attempts <span className={s.vCount}>{attempts.length}</span></h4>
+      {attempts.map(a => <HistoryAttempt key={a.n} attempt={a} recordId={recordId} learnerId={learnerId} topicId={topicId} />)}
+    </div>
+  );
+}
+
+/** One earlier attempt, collapsed: its videos load only once it is opened. */
+function HistoryAttempt({ attempt: a, recordId, learnerId, topicId }) {
+  const [open, setOpen] = useState(false);
+  const last = a.reviews[a.reviews.length - 1];
+  return (
+    <details className={s.histItem} onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className={s.histSummary}>
+        <span>Attempt {a.n}</span>
+        <span className={`${s.pill} ${s[last?.status === 'approved' ? 'pillGood' : 'pillWarn']}`}>
+          {DECISION_LABEL[last?.status] || 'Replaced'}
+        </span>
+        <span className={s.histMeta}>{a.videos.length} video{a.videos.length === 1 ? '' : 's'}</span>
+      </summary>
+      {a.reviews.length > 0 && <ul className={s.histDecisions}>{a.reviews.map((r, i) => <DecisionLine key={i} review={r} />)}</ul>}
+      {open && a.videos.length > 0 && (
+        <ul className={s.vGrid}>
+          {[...a.videos].reverse().map(v => (
+            <VideoReviewItem key={v.n} recordId={recordId} video={v} latest={false}
+              locked canReview={false} learnerId={learnerId} topicId={topicId} onSaved={() => {}}
+              outcome={last?.status === 'approved' ? 'approved' : last?.status === 'reupload' ? 'rejected' : 'replaced'} review={last} />
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
 /** One assignment: every video with its comment, then the final Approved / Rejected review. */
 function AssignmentCard({ item, learnerId, learner, canReview, onSaved }) {
   const current = statusOf(item);
@@ -190,14 +264,25 @@ function AssignmentCard({ item, learnerId, learner, canReview, onSaved }) {
   const [choice, setChoice] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
-  const videos = Array.isArray(item.videos) ? item.videos : [];
+  // The attempt under review now; earlier (rejected) attempts are shown as history below.
+  const attempt = currentAttemptOf(item);
+  const videos = Array.isArray(item.videos) ? currentAttemptVideos(item) : [];
+  const history = pastAttempts(item);
   const hasVideo = videos.length > 0;
-  const st = STATUS[current];
+  // Rejecting needs videos waiting in this attempt (an attempt can't be rejected twice).
+  const canReject = hasVideo && current === 'pending';
+  // Header status: with marks on the videos, "Approved" when every video is approved, or the counts.
+  const marks = videos.map(v => v.decision?.status);
+  const nOk = marks.filter(m => m === 'approved').length;
+  const nNo = marks.filter(m => m === 'rejected').length;
+  const st = current !== 'pending' || nOk + nNo === 0 ? STATUS[current]
+    : nNo === 0 && nOk === videos.length ? STATUS.approved
+      : { label: `Accepted: ${nOk}, Rejected: ${nNo}`, cls: nNo ? 'pillWarn' : 'pillInfo' };
   const groupName = `review-${item.topicId}`;
   const topicId = String(item.topicId);
 
   async function submitReview() {
-    if (!choice || (choice === 'reupload' && !hasVideo)) return;
+    if (!choice || (choice === 'reupload' && !canReject)) return;
     setSaving(true);
     try {
       const res = await apiServiceHandler('POST', 'topic-activity/review', { userId: learnerId, topicId, status: choice, note });
@@ -217,9 +302,12 @@ function AssignmentCard({ item, learnerId, learner, canReview, onSaved }) {
         <div className={s.cardHeadText}>
           <h3 id={`asg-${item.topicId}`} className={s.cardTitle}>{item.title}</h3>
           <p className={s.cardMeta}>
+            {history.length > 0 && <>Attempt {attempt} · </>}
             {hasVideo
               ? <>{videos.length} video{videos.length === 1 ? '' : 's'} uploaded · latest {fmtDateTime(videos[videos.length - 1].uploadedAt)}</>
-              : `${learnerName(learner)} hasn't uploaded a video for this assignment yet.`}
+              : current === 'reupload'
+                ? `Waiting for ${learnerName(learner)} to upload again.`
+                : `${learnerName(learner)} hasn't uploaded a video for this assignment yet.`}
           </p>
         </div>
         <span className={`${s.pill} ${s[st.cls]}`}>{st.label}</span>
@@ -229,47 +317,58 @@ function AssignmentCard({ item, learnerId, learner, canReview, onSaved }) {
         {locked && (
           <div className={s.lockedNote} role="status">
             <strong>Approved</strong>
-            <span>{item.review?.reviewerName || 'A reviewer'} approved this assignment on {fmtDateTime(item.review?.reviewedAt)} — it can no longer be changed.</span>
+            <span>
+              {item.review?.reviewerName || 'A reviewer'}{reviewerRoleLabel(item.review?.reviewerRole) ? ` (${reviewerRoleLabel(item.review.reviewerRole)})` : ''} approved this assignment on {fmtDateTime(item.review?.reviewedAt)} — it can no longer be changed.
+            </span>
             {item.review?.note && <span className={s.lockedNoteText}>“{item.review.note}”</span>}
           </div>
         )}
 
-        {/* ── Every uploaded video, each with its own comment ── */}
+        {/* ── Every video of the current attempt, each with its own comment ── */}
         {hasVideo ? (
           <ul className={s.vGrid}>
             {[...videos].reverse().map(v => (
-              <VideoReviewItem key={v.n} recordId={String(item.recordId)} video={v} latest={v.n === videos.length}
-                locked={locked} canReview={canReview} learnerId={learnerId} topicId={topicId} onSaved={rec => onSaved(item.topicId, rec)} />
+              <VideoReviewItem key={v.n} recordId={String(item.recordId)} video={v} latest={v.n === videos[videos.length - 1].n}
+                locked={locked} canReview={canReview} learnerId={learnerId} topicId={topicId} onSaved={rec => onSaved(item.topicId, rec)}
+                outcome={locked ? 'approved' : 'pending'} review={item.review} />
             ))}
           </ul>
         ) : (
-          <div className={`${s.videoBox} ${s.videoEmpty}`}><p className={s.videoNote}>No video uploaded</p></div>
+          <div className={`${s.videoBox} ${s.videoEmpty}`}>
+            <p className={s.videoNote}>{current === 'reupload' ? `No new video yet for attempt ${attempt}` : 'No video uploaded'}</p>
+          </div>
         )}
 
         {/* ── Final review (after all the videos) — not shown once approved, nor where reviewing is off ── */}
         {!locked && canReview && (
           <div className={s.finalReview}>
-            <h4 className={s.finalTitle}>Final review</h4>
+            <h4 className={s.finalTitle}>Your decision{current === 'pending' && <span className={s.finalBadge}>Action needed</span>} <span className={s.finalHint}>applies to all {videos.length || ''} video{videos.length === 1 ? '' : 's'} of this assignment</span></h4>
             {current === 'reupload' && item.review?.reviewedAt && (
               <p className={s.lastReview}>
                 Last decision: Rejected · {item.review.reviewerName || 'Reviewer'} · {fmtDateTime(item.review.reviewedAt)}
-                {item.review.note ? ` — “${item.review.note}”` : ''}. The learner has been asked to upload again.
+                {item.review.note ? ` — “${item.review.note}”` : ''}. The learner has been asked to upload again — you can review their new video once it arrives.
               </p>
             )}
             <fieldset className={s.choicesRow}>
               <legend className={s.srOnly}>Final review</legend>
               <label className={`${s.choice} ${choice === 'approved' ? s.choiceOn : ''}`}>
                 <input type="radio" name={groupName} value="approved" checked={choice === 'approved'} onChange={() => setChoice('approved')} />
+                <span className={`${s.choiceIcon} ${s.choiceIconOk}`} aria-hidden="true">{TickIcon}</span>
                 <span>
-                  <strong>Approved</strong>
+                  <strong>Approve</strong>
                   <small>The assignment is complete{hasVideo ? '' : ' (even without a video)'}. It can’t be changed afterwards.</small>
                 </span>
               </label>
-              <label className={`${s.choice} ${s.choiceReject} ${choice === 'reupload' ? s.choiceOn : ''} ${hasVideo ? '' : s.choiceOff}`}>
-                <input type="radio" name={groupName} value="reupload" checked={choice === 'reupload'} disabled={!hasVideo} onChange={() => setChoice('reupload')} />
+              <label className={`${s.choice} ${s.choiceReject} ${choice === 'reupload' ? s.choiceOn : ''} ${canReject ? '' : s.choiceOff}`}>
+                <input type="radio" name={groupName} value="reupload" checked={choice === 'reupload'} disabled={!canReject} onChange={() => setChoice('reupload')} />
+                <span className={`${s.choiceIcon} ${s.choiceIconNo}`} aria-hidden="true">{CrossIcon}</span>
                 <span>
-                  <strong>Rejected</strong>
-                  <small>{hasVideo ? 'The learner is notified and must upload the video again.' : 'Available once the learner has uploaded a video.'}</small>
+                  <strong>Reject</strong>
+                  <small>
+                    {canReject ? 'The learner is notified and can upload a new attempt. This attempt is kept in the history.'
+                      : current === 'reupload' ? 'Already rejected — available again once the learner uploads a new video.'
+                        : 'Available once the learner has uploaded a video.'}
+                  </small>
                 </span>
               </label>
             </fieldset>
@@ -279,12 +378,17 @@ function AssignmentCard({ item, learnerId, learner, canReview, onSaved }) {
                 placeholder={choice === 'reupload' ? 'e.g. The audio is missing — please record again with sound.' : 'e.g. Well done!'} />
             </label>
             <div className={s.actions}>
-              <button type="button" className={s.saveBtn} onClick={submitReview} disabled={saving || !choice || (choice === 'reupload' && !hasVideo)}>
+              <button type="button" className={`${s.saveBtn} ${choice === 'reupload' ? s.saveBtnReject : choice === 'approved' ? s.saveBtnApprove : ''}`} onClick={submitReview} disabled={saving || !choice || (choice === 'reupload' && !canReject)}>
                 {saving ? 'Saving…' : choice === 'approved' ? 'Approve assignment' : choice === 'reupload' ? 'Reject assignment' : 'Submit review'}
               </button>
               {!choice && <span className={s.lastReview}>Choose Approved or Rejected.</span>}
             </div>
           </div>
+        )}
+
+        {/* ── Earlier attempts: their videos, comments and decisions (read-only) ── */}
+        {history.length > 0 && (
+          <AttemptHistory recordId={String(item.recordId)} attempts={history} learnerId={learnerId} topicId={topicId} />
         )}
       </div>
     </section>
@@ -296,7 +400,7 @@ function AssignmentCard({ item, learnerId, learner, canReview, onSaved }) {
  * initialLearnerId / initialCourseId / initialChapterId open it already filtered (Assignment Result → Results).
  * showFilters=false leaves out the "Assignment Review" box (learner / course / chapter dropdowns).
  */
-export default function AssignmentReview({ orgId, orgName = '', backHref = '', canReview = true, initialLearnerId = '', initialCourseId = '', initialChapterId = '', showFilters = true }) {
+export default function AssignmentReview({ orgId, orgName = '', backHref = '', canReview = true, initialLearnerId = '', initialCourseId = '', initialChapterId = '', showFilters = true, queue = null }) {
   const router = useRouter();
 
   const [learners, setLearners] = useState([]);
@@ -353,7 +457,8 @@ export default function AssignmentReview({ orgId, orgName = '', backHref = '', c
         const withAssignment = new Set(toArr(topicRes)
           .filter(t => String(t?.video_type || '').toLowerCase() === 'assignment' && !t.deletedAt)
           .map(t => String(t.chapterId)));
-        setChapters(toArr(chRes).map((ch, i) => ({ ...ch, n: i + 1 })).filter(ch => withAssignment.has(String(ch._id))));
+        // The Final Course Assignment is not numbered and is listed on its own.
+        setChapters(numberChapters(toArr(chRes)).filter(ch => withAssignment.has(String(ch._id))));
       })
       .catch(() => { if (!cancelled) setChapters([]); });
     return () => { cancelled = true; };
@@ -376,7 +481,12 @@ export default function AssignmentReview({ orgId, orgName = '', backHref = '', c
   const onSaved = (topicId, rec) => setItems(prev => (prev ? {
     ...prev,
     list: prev.list.map(it => (String(it.topicId) === String(topicId)
-      ? { ...it, recordId: it.recordId || rec?._id || null, review: rec?.review || it.review, videos: Array.isArray(rec?.videos) ? rec.videos : it.videos, done: rec?.review?.status === 'approved' }
+      ? {
+        ...it, recordId: it.recordId || rec?._id || null, review: rec?.review || it.review, videos: Array.isArray(rec?.videos) ? rec.videos : it.videos,
+        // the attempt history and where it stands now
+        reviews: Array.isArray(rec?.reviews) ? rec.reviews : it.reviews, attempt: rec?.attempt ?? it.attempt, state: rec?.state || it.state,
+        done: rec?.review?.status === 'approved',
+      }
       : it)),
   } : prev));
 
@@ -387,6 +497,7 @@ export default function AssignmentReview({ orgId, orgName = '', backHref = '', c
   return (
       <div className={q.page}>
         <button className={q.backBtn} onClick={() => (backHref ? router.push(backHref) : router.back())}>{BackArrow} Back</button>
+        {queue}
 
         {showFilters && (
         <div className={q.filterCard}>
@@ -418,7 +529,7 @@ export default function AssignmentReview({ orgId, orgName = '', backHref = '', c
               <div className={q.selectWrap}>
                 <select id="asg-chapter" className={q.select} value={chapterId} onChange={e => setChapterId(e.target.value)} disabled={!courseId}>
                   <option value="">{!courseId || chapters.length ? '— Select a chapter —' : 'No chapter with an assignment'}</option>
-                  {chapters.map(ch => <option key={String(ch._id)} value={String(ch._id)}>Ch {ch.n} – {ch.title || `Chapter ${ch.n}`}</option>)}
+                  <ChapterOptions chapters={chapters} />
                 </select>
                 <span className={q.selectArrow}>{Chevron}</span>
               </div>
@@ -448,6 +559,9 @@ export default function AssignmentReview({ orgId, orgName = '', backHref = '', c
           </div>
         ) : (
           <div className={s.list}>
+            {isFinalChapter(chapters.find(c => String(c._id) === chapterId)) && (
+              <p className={s.finalBanner} role="note"><strong>Final Course Assignment</strong><span>Not one of the numbered chapters — it is the last step before the course certificate.</span></p>
+            )}
             {current.list.map(item => (
               <AssignmentCard key={`${learnerId}-${item.topicId}`} item={item} learnerId={learnerId} learner={learner} canReview={canReview} onSaved={onSaved} />
             ))}

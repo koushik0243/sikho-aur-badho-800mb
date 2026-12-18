@@ -43,7 +43,7 @@ export async function generateEmployeeProgressPDF(report, { employee, course, ou
   pdf.table(
     [...(oneEmployee ? [] : [{ label: 'Employee', width: 33, wrap: true }]), ...(oneCourse ? [] : [{ label: 'Course', width: 28, wrap: true }]),
       { label: 'Aptitude', width: oneEmployee && oneCourse ? 34 : 22, wrap: true }, { label: 'Lessons', width: 16 }, { label: 'Quizzes', width: 22, wrap: true },
-      { label: 'HW & Zoom', width: 19 }, { label: 'Completion', width: 22, wrap: true }, { label: 'Progress', align: 'right' }],
+      { label: 'Homework', width: 19 }, { label: 'Zoom', width: 14 }, { label: 'Completion', width: 20, wrap: true }, { label: 'Certificate', width: 20, wrap: true }, { label: 'Progress', align: 'right' }],
     report.enrollments.map(r => [
       ...(oneEmployee ? [] : [r.name]), ...(oneCourse ? [] : [r.course]),
       ...report.phases.map(p => phaseCell(p.key, r.phases[p.key])),
@@ -51,7 +51,7 @@ export async function generateEmployeeProgressPDF(report, { employee, course, ou
     ]),
     'No enrolled courses for this selection.',
   );
-  pdf.note('Phases: 1 aptitude test, 2 lessons watched, 3 chapter quizzes passed, 4 homework & Zoom, 5 completion & certificate. "-" = not part of the course.');
+  pdf.note('Phases: 1 aptitude test, 2 lessons watched, 3 chapter quizzes passed, 4 homework, 5 Zoom, 6 completion, 7 certificate. "-" = not part of the course.');
 
   pdf.section('Results per employee');
   pdf.table(

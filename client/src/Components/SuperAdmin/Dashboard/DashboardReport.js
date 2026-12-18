@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import s from './DashboardReport.module.css';
+import { timeLeftText } from '../../../lib/accessExpiry';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Super admin dashboard → "Business Report": orders, revenue, courses sold, learners who
 // are unassigned / not linked to an organization, course completions, course validity /
@@ -14,24 +16,21 @@ const UNASSIGNED_PATH = '/superadmin/employees';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ACCOUNT_LABEL = { superadmin: 'Super admin', organization: 'Store owner', employee: 'Learner' };
 
-const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
-const inr2 = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Money is shown the same way everywhere (Orders, Invoices, Dashboard): rupees with paise.
+const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const count = (n) => (Number(n) || 0).toLocaleString('en-IN');
 const plural = (n, word) => `${count(n)} ${word}${Number(n) === 1 ? '' : 's'}`;
 
-function fmtDate(value) {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(value) { return formatDate(value, '—'); }
 function fmtDateTime(value) {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '—';
   return `${fmtDate(d)} ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
 }
-function daysLeft(value) {
+/** Days left as a number for colouring, and how to show it: hours today, "Tomorrow", else days (QA G9/E1). */
+function timeLeft(value) {
   const ms = new Date(value).getTime() - Date.now();
-  return Number.isFinite(ms) ? Math.max(0, Math.ceil(ms / DAY_MS)) : null;
+  return { days: Number.isFinite(ms) ? Math.max(0, ms / DAY_MS) : null, text: timeLeftText(value) || '—' };
 }
 
 const Icon = {
@@ -100,18 +99,18 @@ function ValidityPanel({ v }) {
         <div className={s.tableWrap}>
           <table className={s.table}>
             <thead>
-              <tr><th>Organization</th><th>Course</th><th className={s.num}>Seats left</th><th>Expires on</th><th className={s.num}>Days left</th></tr>
+              <tr><th>Organization</th><th>Course</th><th className={s.num}>Seats left</th><th>Expires on</th><th className={s.num}>Time left</th></tr>
             </thead>
             <tbody>
               {v.upcoming.map((row, i) => {
-                const left = daysLeft(row.expiresAt);
+                const left = timeLeft(row.expiresAt);
                 return (
                   <tr key={`${row._id}-${i}`}>
                     <td>{row.orgName || '—'}</td>
                     <td>{row.course || '—'}</td>
                     <td className={s.num}>{count(row.remaining)} / {count(row.learners)}</td>
                     <td>{fmtDateTime(row.expiresAt)}</td>
-                    <td className={s.num}><span className={`${s.pill} ${left <= v.soonDays ? s.pillWarn : s.pillOk}`}>{left}</span></td>
+                    <td className={s.num}><span className={`${s.pill} ${left.days !== null && left.days <= v.soonDays ? s.pillWarn : s.pillOk}`}>{left.text}</span></td>
                   </tr>
                 );
               })}
@@ -147,8 +146,8 @@ function CompletionsPanel({ c }) {
 
 function UnassignedPanel({ l }) {
   return (
-    <Panel title="Unassigned / Unlinked Learners" fixed
-      meta={`${plural(l.unassigned, 'learner')} without a course · ${plural(l.unlinked, 'learner')} not linked to an organization`}
+    <Panel title="Unassigned Learners" fixed
+      meta={`${plural(l.unassigned, 'learner')} without a course · ${count(l.unlinked)} of them with no organization`}
       action={<Link className={s.viewAll} href={UNASSIGNED_PATH}>View</Link>}>
       {l.unassignedRecent?.length ? (
         <ul className={s.list}>
@@ -169,7 +168,7 @@ function UnassignedPanel({ l }) {
 
 function CancelledPanel({ c }) {
   return (
-    <Panel title="Cancelled Orders" fixed meta={`${plural(c.count, 'order')} · ${inr2(c.amount)} not collected`}
+    <Panel title="Cancelled Orders" fixed meta={`${plural(c.count, 'order')} · ${inr(c.amount)} not collected`}
       action={<Link className={s.viewAll} href={ORDERS_PATH}>View orders</Link>}>
       {c.recent?.length ? (
         <ul className={s.list}>
@@ -180,7 +179,7 @@ function CancelledPanel({ c }) {
                 <span className={s.listSub}>{row.what} · #{String(row._id).slice(-8).toUpperCase()}</span>
               </div>
               <div className={s.listRight}>
-                <span className={s.amount}>{inr2(row.amount)}</span>
+                <span className={s.amount}>{inr(row.amount)}</span>
                 <span className={s.listSide}>{fmtDate(row.at)}</span>
               </div>
             </li>
@@ -204,10 +203,10 @@ function AuditPanel({ rows }) {
                 <tr key={row._id}>
                   <td className={s.nowrap}>{fmtDateTime(row.at)}</td>
                   <td>
-                    <span className={s.who}>{row.userName || row.userEmail || 'Unknown'}</span>
-                    <span className={s.whoType}>{ACCOUNT_LABEL[row.userType] || 'Signed out'}</span>
+                    <span className={s.who}>{row.userName || row.userEmail || 'Not signed in'}</span>
+                    <span className={s.whoType}>{ACCOUNT_LABEL[row.userType] || 'Not signed in'}</span>
                   </td>
-                  <td>{row.action}</td>
+                  <td>{row.action}{row.target?.name ? ` · ${row.target.name}` : ''}</td>
                   <td><span className={`${s.pill} ${row.ok ? s.pillOk : s.pillBad}`}>{row.ok ? 'Done' : `Failed (${row.status})`}</span></td>
                 </tr>
               ))}
@@ -238,11 +237,11 @@ export default function DashboardReport({ report, loading }) {
         <Tile icon={Icon.revenue} tone="amber" label="Total Revenue" loading={!ready} value={inr(r.revenue?.paid)}
           sub={`Paid orders · incl. ${inr(r.revenue?.gst)} GST`} />
         <Tile icon={Icon.courses} tone="blue" label="Courses Sold" loading={!ready} value={count(r.coursesSold?.purchases)}
-          sub={`${plural(r.coursesSold?.learnerSeats, 'learner seat')} · ${plural(r.coursesSold?.distinctCourses, 'course')}`} />
+          sub={`${plural(r.coursesSold?.learnerSeats, 'learner seat')} · ${plural(r.coursesSold?.distinctCourses, 'course')}${r.coursesSold?.archivedCourses ? ` (+${count(r.coursesSold.archivedCourses)} archived)` : ''}`} />
         <Tile icon={Icon.completed} tone="green" label="Learners Completed" loading={!ready} value={count(r.completions?.learners)}
           sub={plural(r.completions?.completions, 'course completion')} />
         <Tile icon={Icon.unassigned} tone="slate" label="Unassigned Learners" loading={!ready} value={count(r.learners?.unassigned)}
-          sub={`${count(r.learners?.unlinked)} not linked to an organization`} />
+          sub={`Without a course · ${count(r.learners?.unlinked)} with no organization`} />
         <Tile icon={Icon.cancelled} tone="red" label="Cancelled Orders" loading={!ready} value={count(r.cancelled?.count)}
           sub={`${inr(r.cancelled?.amount)} not collected`} />
       </div>

@@ -296,7 +296,7 @@
   padding: 4px 7px;
   text-align: left;
   font-weight: 700;
-  color: #188985;
+  color: #0f6b68;
   background: #f9fafb;
   border-bottom: 1px solid #e5e7eb;
   white-space: nowrap;
@@ -1265,3 +1265,34 @@
 /* Sub-category values: black text, like the other columns */
 .subCatTag.subCatTag.subCatTag { color: #111827 !important; }
 .subCatMore.subCatMore.subCatMore { color: #111827 !important; }
+
+/* Header buttons: Archived / Back to courses + New Course (QA B4). */
+.headerActions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+
+/* Archived view: Restore in the row actions. */
+.btnRestore.btnRestore {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; min-width: 76px; padding: 0 14px; border-radius: 8px;
+  font-size: 13px !important; font-weight: 700; line-height: 1; cursor: pointer; white-space: nowrap;
+  color: #fff !important; background: #0b7b7b !important; border: 1px solid #0b7b7b !important; opacity: 1 !important;
+  transition: background 0.15s, border-color 0.15s;
+}
+.btnRestore.btnRestore:hover { background: #096565 !important; border-color: #096565 !important; }
+.btnRestore:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+
+/* ── Narrow screens (about 1024–1280px): the table scrolls sideways, but the title keeps a
+   readable width and the Action column stays pinned on the right (QA A14). ── */
+@media (max-width: 1280px) {
+  .tableWrap { position: relative; }
+  .table.table { min-width: 1000px; }
+  .table.table th:nth-child(3), .table.table td:nth-child(3) { min-width: 200px; }
+  .table.table th:last-child, .table.table td:last-child {
+    position: sticky; right: 0; z-index: 1; background: #fff;
+    box-shadow: -8px 0 8px -8px rgba(15, 40, 40, 0.25);
+  }
+  .table.table th:last-child { background: #f9fafb; }
+  .table.table tbody tr:hover td:last-child { background: #fafcfc; }
+}
+
+/* Course titles are links (QA A16): look like the title, underline on hover/focus. */
+a.courseTitle { color: inherit; text-decoration: none; }
+a.courseTitle:hover, a.courseTitle:focus-visible { text-decoration: underline; color: #0b7b7b; }

@@ -468,17 +468,30 @@
 
 
 .noteDeleteBtn {
-  background: none; border: none;
-  color: #c0cece; font-size: 12px;
-  cursor: pointer; padding: 0;
-  width: 28px; height: 28px;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 4px; line-height: 1;
-  transition: color 0.15s, background 0.15s;
+  background: none; border: 1px solid transparent;
+  color: #b45b5b; font-size: 12px; font-weight: 600;
+  cursor: pointer; padding: 0 9px;
+  height: 28px; gap: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 6px; line-height: 1;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
+.noteDeleteBtn, .noteDeleteBtn span { font-size: 12px !important; }
 
 
-.noteDeleteBtn:hover { color: #dc2626; background: #fef2f2; }
+.noteDeleteBtn:hover { color: #dc2626; background: #fef2f2; border-color: #fecaca; }
+.noteDeleteBtn:focus-visible { outline: 2px solid #dc2626; outline-offset: 2px; }
+
+/* "Delete this note?" — asked in place before a note is removed for good. */
+.noteConfirm { display: inline-flex; align-items: center; gap: 6px; }
+.noteConfirm, .noteConfirm span, .noteConfirm button { font-size: 12px !important; }
+.noteConfirm > span { color: #7f1d1d; font-weight: 600; }
+.noteConfirmYes, .noteConfirmNo { height: 26px; padding: 0 10px; border-radius: 6px; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
+.noteConfirmYes { background: #dc2626; color: #fff; }
+.noteConfirmYes:hover:not(:disabled) { background: #b91c1c; }
+.noteConfirmNo { background: #fff; color: #4b5b5b; border-color: #d4dede; }
+.noteConfirmNo:hover:not(:disabled) { background: #f3f7f7; }
+.noteConfirmYes:disabled, .noteConfirmNo:disabled { opacity: 0.6; cursor: wait; }
 
 
 .noteItemText {
@@ -1610,23 +1623,29 @@
 }
 
 
-.quizBackBtn {
-  padding: 11px 24px;
-  background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
-  color: #fff;
-  border: none;
+/* Previous / Next: step through every question in order (outlined, so the
+   filled Submit button stays the main action). */
+.quizNavBtn {
+  padding: 10px 20px;
+  background: #fff;
+  color: #047279;
+  border: 1.5px solid #047279;
   border-radius: 9px;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 0.15s;
+  white-space: nowrap;
+  transition: background-color 0.15s, opacity 0.15s;
 }
 
 
-.quizBackBtn:hover { opacity: 0.88; }
+.quizNavBtn:hover:not(:disabled) { background: #eef8f7; }
+.quizNavBtn:focus-visible { outline: 2px solid #299c8f; outline-offset: 2px; }
+.quizNavBtn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 
 .quizSubmitAnswerBtn {
+  margin-left: auto;
   padding: 11px 24px;
   background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
   color: #fff;
@@ -1641,22 +1660,6 @@
 
 .quizSubmitAnswerBtn:hover { opacity: 0.88; }
 .quizSubmitAnswerBtn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-
-.quizSkipBtn {
-  padding: 11px 24px;
-  background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
-  color: #fff;
-  border: none;
-  border-radius: 9px;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-
-
-.quizSkipBtn:hover { opacity: 0.88; }
 
 
 .assignDoneBadge {
@@ -2782,3 +2785,150 @@
 .access_soon.access_soon { background: #fff7e6; color: #b45309; border-color: #fde3b3; }
 .access_expired.access_expired { background: #fdecec; color: #b91c1c; border-color: #f8cccc; }
 .accessEndedHint.accessEndedHint { margin: 4px 0 0; color: #4a6060; font-size: 13.5px !important; }
+
+/* ── Assignment: earlier attempts (rejected / replaced), read-only history ── */
+.attHist { width: 100%; max-width: 760px; text-align: left; margin-top: 4px; }
+.attItem { border: 1px solid #e2ecec; border-radius: 12px; background: #fbfdfd; margin: 0 0 10px; }
+.attItem[open] { background: #fff; }
+.attSummary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; color: #12302f; font-weight: 700; font-size: 14px !important; }
+.attSummary:focus-visible { outline: 2px solid #0b6767; outline-offset: 2px; border-radius: 12px; }
+.attPill { padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: 12px !important; }
+.attPillBad { background: #fff1e6; color: #9a3412; }
+.attPillOk { background: #dcfce7; color: #15803d; }
+.attMeta { margin-left: auto; color: #6b7d7d; font-weight: 500; font-size: 12.5px !important; }
+.attDecisions { list-style: none; margin: 0; padding: 0 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.attDecision { padding: 10px 12px; border-radius: 10px; background: #fff7ed; border-left: 3px solid #f59e0b; }
+.attDecisionHead { color: #4d3a26; font-size: 13px !important; }
+.attDecisionNote { margin: 4px 0 0; color: #1a2b2b; overflow-wrap: anywhere; font-size: 13.5px !important; }
+.attItem .vidGrid { padding: 0 14px 14px; }
+
+/* A locked chapter can be opened to look inside; its items stay disabled. */
+.chapterLocked .chapterHeader { cursor: pointer; }
+.lockedPreviewNote { margin: 0; padding: 8px 14px 4px; font-size: 12px; color: #8a6d1d; line-height: 1.4; }
+
+/* ─── Overview content under "Course introduction": easier to read ───────────────────────
+   The course description reads as a lead paragraph in a soft card, "Chapter logic" gets an
+   accent heading, and its points are a numbered-style list with check marks. */
+.overviewSection .overviewDesc.overviewDesc {
+  margin: 0 0 22px; padding: 16px 18px; width: 100%; max-width: none; box-sizing: border-box;
+  background: #f4fafa; border: 1px solid #dcebeb; border-left: 4px solid #0b7b7b; border-radius: 10px;
+  color: #2f4545; font-size: 14.5px; line-height: 1.75; white-space: pre-line; overflow-wrap: anywhere;
+}
+.overviewSection .overviewTitle.overviewTitle {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 14px;
+  font-size: 15px; font-weight: 700; color: #143030; letter-spacing: 0.01em;
+}
+.overviewSection .overviewTitle.overviewTitle::before {
+  content: ''; width: 4px; height: 18px; border-radius: 2px; background: #0b7b7b; flex-shrink: 0;
+}
+.overviewSection .bulletList.bulletList { gap: 8px; width: 100%; max-width: none; }
+.overviewSection .bulletList.bulletList li {
+  align-items: flex-start; gap: 12px; padding: 10px 14px;
+  background: #fff; border: 1px solid #e3ecec; border-radius: 10px;
+  color: #34494a; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-line;
+}
+.overviewSection .bulletList.bulletList li::before {
+  content: '✓'; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #e1f3f3; color: #0b7b7b; font-size: 12px; font-weight: 700;
+}
+
+/* Introduction and Description use the whole width of the content area. */
+.overviewSection .introSection.introSection,
+.overviewSection .introDocs, .overviewSection .introDocList { width: 100%; max-width: none; }
+.overviewSection .introVideo.introVideo, .overviewSection .introVideoLoading.introVideoLoading { width: 100%; max-width: none; }
+
+/* ── Assignment · professional layout: header, progress stepper, download + upload side by side ── */
+.assignPanel.assignPanel { justify-content: flex-start; gap: 18px; padding: 26px 30px 30px; min-height: 0; }
+.asgHeader { display: flex; align-items: center; gap: 14px; width: 100%; padding-bottom: 18px; border-bottom: 1px solid #e3ecec; text-align: left; }
+.asgHeaderIcon { width: 52px; height: 52px; flex-shrink: 0; display: grid; place-items: center; border-radius: 14px; background: #eaf2ff; color: #2563eb; }
+.asgIconGood { background: #e8f8ee; color: #16a34a; }
+.asgIconWait { background: #fff4e0; color: #d97706; }
+.asgIconWarn { background: #fef0ec; color: #dc4a26; }
+.asgHeaderText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.asgKicker { font-size: 11.5px !important; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #6b7d7d; }
+.asgTitle.asgTitle { margin: 0; font-size: 20px !important; font-weight: 800; color: #12302f; line-height: 1.3; overflow-wrap: anywhere; }
+.asgChip { flex-shrink: 0; padding: 6px 14px; border-radius: 999px; font-size: 12.5px !important; font-weight: 800; border: 1px solid transparent; white-space: nowrap; }
+.asgChipGood { background: #e8f8ee; color: #15803d; border-color: #bbf7d0; }
+.asgChipWait { background: #fff4e0; color: #b45309; border-color: #fde2a8; }
+.asgChipWarn { background: #fef0ec; color: #b93a1a; border-color: #fcc9bb; }
+.asgChipIdle { background: #eef3f6; color: #475b66; border-color: #d9e3ea; }
+
+.asgStepper { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.asgStepItem { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid #e3ecec; background: #fafcfc; min-width: 0; }
+.asgStepDot { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: #e6eded; color: #6b7d7d; font-size: 13px !important; font-weight: 800; }
+.asgStepText { display: flex; flex-direction: column; min-width: 0; }
+.asgStepText strong { font-size: 13.5px !important; color: #12302f; font-weight: 800; }
+.asgStepText small { font-size: 11.5px !important; color: #7a8c8c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asgStep_active { border-color: #0b7b7b; background: #f1faf9; box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.1); }
+.asgStep_active .asgStepDot { background: #0b7b7b; color: #fff; }
+.asgStep_done { background: #f4fbf6; border-color: #cdebd7; }
+.asgStep_done .asgStepDot { background: #16a34a; color: #fff; }
+.asgStep_warn { background: #fff7f3; border-color: #fcc9bb; }
+.asgStep_warn .asgStepDot { background: #dc4a26; color: #fff; }
+@media (max-width: 640px) { .asgStepper { grid-template-columns: minmax(0, 1fr); } .asgHeader { flex-wrap: wrap; } }
+
+.asgGrid { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.asgGridSingle { grid-template-columns: minmax(0, 1fr); }
+.asgGrid > * { min-width: 0; }
+.assignPanel .asgGrid .dlCard { flex-direction: column; align-items: stretch; gap: 14px; padding: 18px; border-radius: 16px; background: #fff; border: 1px solid #dfe9e9; box-shadow: 0 1px 3px rgba(15, 60, 60, 0.06); }
+.assignPanel .asgGrid .dlCard .dlIcon { width: 48px; height: 48px; }
+.assignPanel .asgGrid .dlCard .dlFile { white-space: normal; overflow-wrap: anywhere; }
+.assignPanel .asgGrid .dlBtn.dlBtn { width: 100%; justify-content: center; }
+.assignPanel .asgGrid .asgSection { margin: 0; padding: 18px; border: 1px solid #dfe9e9; border-radius: 16px; background: #fff; box-shadow: 0 1px 3px rgba(15, 60, 60, 0.06); }
+.assignPanel .asgGrid .asgHeading { font-size: 15px !important; }
+.assignPanel .vidSection { padding: 18px; border: 1px solid #dfe9e9; border-radius: 16px; background: #fcfefe; }
+.assignPanel .assignComplete, .assignPanel .assignWaiting, .assignPanel .reuploadNote { border-radius: 14px; padding: 14px 18px; }
+
+/* Overview tab: Introduction and Description are two boxes, each 300px tall, that scroll inside */
+.overviewSection .overviewBox { width: 100%; height: 300px; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; border: 1px solid #e3ecec; border-radius: 12px; background: #fcfefe; scrollbar-width: thin; scrollbar-color: #c5d9d9 transparent; text-align: left; }
+.overviewSection .overviewBox:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+.overviewSection .overviewBox > :first-child { margin-top: 0; }
+.overviewSection .overviewBox:empty { display: none; } /* no introduction added: no empty box */
+.overviewSection .overviewBox.overviewBoxFit { height: auto; max-height: 300px; } /* supporting documents: as tall as the list */
+.overviewSection .overviewBox + .overviewBox { margin-top: 14px; }
+.overviewSection .overviewBox .introSection.introSection { margin: 0 0 14px; padding-bottom: 0; border-bottom: 0; }
+.overviewSection .overviewBox .overviewDesc.overviewDesc { margin-bottom: 0; }
+
+/* Overview boxes · scrolling: a slim floating thumb (no arrow buttons, no full-height track),
+   kept off the card's edge, plus soft fades that show there is more to scroll. */
+.overviewSection .overviewBox {
+  scrollbar-width: auto; scrollbar-color: auto; /* let the ::-webkit-scrollbar rules below apply */
+  padding-right: 10px;
+  background:
+    linear-gradient(#fff 30%, rgba(255, 255, 255, 0)) top / 100% 28px no-repeat local,
+    linear-gradient(rgba(255, 255, 255, 0), #fff 70%) bottom / 100% 28px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(11, 123, 123, 0.16), rgba(11, 123, 123, 0)) top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(11, 123, 123, 0.16), rgba(11, 123, 123, 0)) bottom / 100% 10px no-repeat scroll,
+    #fff;
+  scroll-behavior: smooth;
+}
+.overviewSection .overviewBox::-webkit-scrollbar { width: 14px; }
+.overviewSection .overviewBox::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.overviewSection .overviewBox::-webkit-scrollbar-track { background: transparent; margin: 14px 0; }
+.overviewSection .overviewBox::-webkit-scrollbar-thumb {
+  background: #7fb8b4; border-radius: 999px; border: 4px solid transparent; background-clip: padding-box; min-height: 40px;
+}
+.overviewSection .overviewBox::-webkit-scrollbar-thumb:hover { background: #0b7b7b; background-clip: padding-box; }
+@supports not selector(::-webkit-scrollbar) {
+  .overviewSection .overviewBox { scrollbar-width: thin; scrollbar-color: #7fb8b4 transparent; }
+}
+
+/* ── Uploaded videos · tile design: a poster-style stage with badges, the file name as the title ── */
+.assignPanel .vidGrid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.assignPanel .vidTile { border-radius: 16px; border: 1px solid #dfe9e9; box-shadow: 0 1px 3px rgba(15, 60, 60, 0.06); transition: box-shadow 0.18s ease, transform 0.18s ease; }
+.assignPanel .vidTile:hover { box-shadow: 0 10px 24px rgba(15, 60, 60, 0.12); transform: translateY(-2px); }
+.assignPanel .vidStage { position: relative; background: radial-gradient(120% 120% at 50% 0%, #1d3b3b 0%, #0b1414 70%); }
+.assignPanel .vidStageLive { background: #000; }
+.vidStageNum, .vidStageSize { position: absolute; top: 10px; padding: 4px 10px; border-radius: 999px; font-size: 11.5px !important; font-weight: 700; letter-spacing: 0.02em; backdrop-filter: blur(4px); }
+.vidStageNum { left: 10px; background: rgba(255, 255, 255, 0.16); color: #fff; border: 1px solid rgba(255, 255, 255, 0.22); }
+.vidStageSize { right: 10px; background: rgba(0, 0, 0, 0.35); color: #d6e6e6; font-variant-numeric: tabular-nums; }
+.assignPanel .vidPlay { gap: 8px; height: 48px; padding: 0 22px 0 16px; border-radius: 999px; background: rgba(255, 255, 255, 0.95); color: #0b5f5f; font-weight: 800; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35); transition: transform 0.15s ease, background 0.15s ease; }
+.assignPanel .vidPlay svg { width: 26px; height: 26px; color: #0b7b7b; }
+.assignPanel .vidPlay:hover:not(:disabled) { transform: scale(1.06); background: #fff; }
+.assignPanel .vidInfo { gap: 8px; padding: 12px 14px 14px; }
+.assignPanel .vidTop { align-items: center; }
+.vidLabel { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.vidFileIcon { width: 18px; height: 18px; flex-shrink: 0; color: #0b7b7b; }
+.vidFileName { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px !important; font-weight: 800; color: #12302f; }
+.assignPanel .vidMeta.vidMeta { padding: 3px 10px; border-radius: 999px; background: #f0f5f5; color: #566b6b; font-size: 12px !important; }

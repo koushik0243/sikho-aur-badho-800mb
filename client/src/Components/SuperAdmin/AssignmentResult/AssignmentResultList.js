@@ -4,11 +4,15 @@ import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
+import ReviewQueue from '../../AssignmentSubmissions/ReviewQueue';
 import SuperAdminShell from '../SuperAdminShell';
 import sBase from '../OrgCourseAssignment/OrgCourseAssignmentList.module.css';
 import sOwn from './AssignmentResult.module.css';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, ResultCount, SkeletonRows, pageItems } from '../AdminKit/ListParts';
+import { formatDate } from '../../../lib/dateFormat';
+import { numberChapters } from '../../../lib/assignmentChapters';
+import ChapterOptions from '../../AssignmentSubmissions/ChapterOptions';
 
 // Shared list styles + this page's own + the super admin look.
 const s = withAdminKit({ ...sBase, ...sOwn });
@@ -19,15 +23,8 @@ const LIMIT = 10;
 const toArr = (res) => (Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []);
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
 const isAssignment = (t) => String(t?.video_type || '').toLowerCase() === 'assignment' && !t.deletedAt;
-// Numbered by its place in the whole course (as on the review page), not in the filtered list.
-const chapterLabel = (ch) => `Ch ${ch.n} – ${ch.title || 'Untitled'}`;
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 /** The row's overall state for the chapter, most urgent first. hasResults: there is something to open. */
 function statusOf(r) {
@@ -39,9 +36,11 @@ function statusOf(r) {
   return { label: 'Not submitted', cls: 'stNone', hasResults: false };
 }
 
+// The "view" (eye) icon of the Action column.
 const ResultsIcon = () => (
   <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-    <path d="M2 6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V6zM14.553 7.106A1 1 0 0014 8v4a1 1 0 00.553.894l2 1A1 1 0 0018 13V7a1 1 0 00-1.447-.894l-2 1z" />
+    <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
+    <path fillRule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clipRule="evenodd" />
   </svg>
 );
 
@@ -73,8 +72,9 @@ export default function AssignmentResultList() {
       .then(([chRes, topicRes]) => {
         if (cancelled) return;
         const withAssignment = new Set(toArr(topicRes).filter(isAssignment).map(t => String(t.chapterId)));
-        const list = toArr(chRes).filter(c => !c.deletedAt).sort(byOrder)
-          .map((c, i) => ({ ...c, n: i + 1 }))
+        // Numbered by its place in the whole course (as on the review page), not in the filtered
+        // list; the Final Course Assignment is not numbered and is listed on its own.
+        const list = numberChapters(toArr(chRes).filter(c => !c.deletedAt).sort(byOrder))
           .filter(c => withAssignment.has(String(c._id)));
         setChapters(list);
         // A chapter from the URL that has no assignment can't stay selected.
@@ -145,7 +145,7 @@ export default function AssignmentResultList() {
           {/* Nothing to open until the learner has submitted */}
           {st.hasResults ? (
             <div className={s.actions} style={{ justifyContent: 'center' }}>
-              <button data-action="video" type="button" className={s.btnView} title="Results" aria-label={`Assignment results of ${r.name || r.email}`} onClick={() => openResults(r)}>
+              <button data-action="video" type="button" className={s.btnView} title="View results" aria-label={`Assignment results of ${r.name || r.email}`} onClick={() => openResults(r)}>
                 <ResultsIcon />
               </button>
             </div>
@@ -164,6 +164,8 @@ export default function AssignmentResultList() {
         </div>
       </div>
 
+      <ReviewQueue showOrg />
+
       <div className={s.card}>
         <div className={`${s.filterBar} ${s.arFilters}`}>
           <label className={s.arField}>
@@ -177,7 +179,7 @@ export default function AssignmentResultList() {
             <span>Chapter</span>
             <select className={s.orgSelect} value={chapterId} onChange={e => pickChapter(e.target.value)} disabled={!courseId}>
               <option value="">{!courseId ? 'Select a course first' : chapters.length ? '— Select a chapter —' : 'No chapter with an assignment'}</option>
-              {chapters.map(c => <option key={c._id} value={c._id}>{chapterLabel(c)}</option>)}
+              <ChapterOptions chapters={chapters} />
             </select>
           </label>
         </div>

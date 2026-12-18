@@ -6,9 +6,11 @@ import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import ConfirmModal from '../ConfirmModal';
+import DeleteCategoryDialog from './DeleteCategoryDialog';
 import { ResultCount } from '../AdminKit/ListParts';
 import c from './CategoryTree.module.css';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 const svg = (d, evenOdd = true) => (
   <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
@@ -28,12 +30,7 @@ const Icon = {
   plus:   svg('M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z'),
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function buildTree(items) {
   const map = {};
@@ -69,7 +66,8 @@ export default function CategorySubcategoryList() {
   const [loading, setLoading]     = useState(true);
   const [search, setSearch]       = useState('');
   const [page, setPage]           = useState(1);
-  const [confirm, setConfirm]     = useState({ show: false, id: null, type: null });
+  // The row being deleted (DeleteCategoryDialog checks which courses use it first — QA B5).
+  const [deleting, setDeleting]   = useState(null);
   const [selected, setSelected]   = useState([]);
   const [bulkConfirm, setBulkConfirm] = useState(false);
   const [sortKey, setSortKey] = useState('');
@@ -198,17 +196,7 @@ export default function CategorySubcategoryList() {
   const expandAll = () => setCollapsed(new Set());
   const collapseAll = () => { setCollapsed(new Set(parentIds)); setPage(1); };
 
-  function handleDelete(id, type, source) { setConfirm({ show: true, id, type, source }); }
-  function doDelete() {
-    const { id, source } = confirm;
-    setConfirm({ show: false, id: null, type: null, source: null });
-    const endpoint = source === 'subcategory'
-      ? `course-subcategory/delete/${id}`
-      : `course-category/delete-tree/${id}`;
-    apiServiceHandler('GET', endpoint)
-      .then(() => { toast.error('Deleted successfully.'); fetchItems(); })
-      .catch(() => toast.warning('Delete failed.'));
-  }
+  function handleDelete(item) { setDeleting(item); }
 
   const allIds = pageItems.map(item => item._id);
   const allSelected = allIds.length > 0 && allIds.every(id => selected.includes(id));
@@ -220,15 +208,27 @@ export default function CategorySubcategoryList() {
     const ids = [...selected];
     setSelected([]);
     const itemMap = new Map(filtered.map(item => [item._id, item]));
-    Promise.all(ids.map(id => {
-      const item = itemMap.get(id);
-      const endpoint = item?.source === 'subcategory'
-        ? `course-subcategory/delete/${id}`
-        : `course-category/delete-tree/${id}`;
-      return apiServiceHandler('GET', endpoint);
-    }))
-      .then(() => { toast.error(`${ids.length} item${ids.length !== 1 ? 's' : ''} deleted.`); fetchItems(); })
-      .catch(() => toast.warning('Some deletes failed'));
+    // One at a time: deleting a parent also deletes its children, and any still used by a
+    // course is refused by the server (QA B5) — those are named afterwards.
+    (async () => {
+      let deleted = 0;
+      const inUse = [];
+      for (const id of ids) {
+        const item = itemMap.get(id);
+        const endpoint = item?.source === 'subcategory'
+          ? `course-subcategory/delete/${id}`
+          : `course-category/delete-tree/${id}`;
+        try {
+          await apiServiceHandler('GET', endpoint);
+          deleted += 1;
+        } catch (err) {
+          inUse.push(`${item?.name || 'An item'}: ${err?.message || 'not deleted'}`);
+        }
+      }
+      if (deleted) toast.success(`${deleted} item${deleted !== 1 ? 's' : ''} deleted.`);
+      if (inUse.length) toast.warning(`Not deleted — ${inUse.join(' · ')}`, { duration: 10000 });
+      fetchItems();
+    })();
   }
 
   const viewUrl = item => (item.source === 'subcategory'
@@ -247,18 +247,16 @@ export default function CategorySubcategoryList() {
 
   return (
     <SuperAdminShell activeSection="category-subcategory">
-      <ConfirmModal
-        show={confirm.show}
-        title="Delete Item"
-        message="Are you sure you want to delete this category / sub-category? Deleting a parent will also remove its children."
-        confirmLabel="Delete"
-        onConfirm={doDelete}
-        onCancel={() => setConfirm({ show: false, id: null })}
+      <DeleteCategoryDialog
+        item={deleting}
+        items={flatList}
+        onClose={() => setDeleting(null)}
+        onDeleted={() => { setDeleting(null); fetchItems(); }}
       />
       <ConfirmModal
         show={bulkConfirm}
         title="Delete Selected Items"
-        message={`Delete ${selected.length} selected item${selected.length !== 1 ? 's' : ''}? This action cannot be undone.`}
+        message={`Delete ${selected.length} selected item${selected.length !== 1 ? 's' : ''}? Items still used by a course are not deleted. This action cannot be undone.`}
         confirmLabel="Delete All"
         onConfirm={doBulkDelete}
         onCancel={() => setBulkConfirm(false)}
@@ -376,7 +374,7 @@ export default function CategorySubcategoryList() {
                         <div className={c.actions} onClick={e => e.stopPropagation()}>
                           <button data-action="view" type="button" className={c.iconBtn} title="View" aria-label={`View ${item.name}`} onClick={() => router.push(viewUrl(item))}>{Icon.eye}</button>
                           <button data-action="edit" type="button" className={c.iconBtn} title="Edit" aria-label={`Edit ${item.name}`} onClick={() => router.push(editUrl(item))}>{Icon.edit}</button>
-                          <button data-action="delete" type="button" className={`${c.iconBtn} ${c.iconDanger}`} title="Delete" aria-label={`Delete ${item.name}`} onClick={() => handleDelete(item._id, item.type, item.source)}>{Icon.trash}</button>
+                          <button data-action="delete" type="button" className={`${c.iconBtn} ${c.iconDanger}`} title="Delete" aria-label={`Delete ${item.name}`} onClick={() => handleDelete(item)}>{Icon.trash}</button>
                         </div>
                       </td>
                     </tr>

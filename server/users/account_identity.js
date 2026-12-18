@@ -1,9 +1,9 @@
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import User from './user.model.js';
 import { sendEmail } from '../_helpers/sendEmail.js';
+import { replaceSessionClaims } from '../_helpers/loginSession.js';
 import { assertLoginAllowed, recordLoginFailure, recordLoginSuccess } from '../_helpers/loginThrottle.js';
 import { emailCodeMessage, emailChangedMessage, phoneChangedMessage } from './identity_emails.js';
 
@@ -95,12 +95,15 @@ const emailTaken = (email, exceptId) => User.exists({
 /** Another current account signs in with this phone number. */
 const phoneTaken = (phone, exceptId) => User.exists({ _id: { $ne: exceptId }, deletedAt: null, phone });
 
-/** A fresh sign-in token with the new details (same shape as the login token). */
-const signToken = (user) => jwt.sign(
-  { _id: user._id, email: user.email, name: user.name, user_type: user.user_type },
-  process.env.JWT_SECRET,
-  { expiresIn: process.env.JWT_EXPIRE },
-);
+/**
+ * The same sign-in continues with the new details (_helpers/loginSession.js): new login
+ * cookies, the same session and end. A super admin's "Log in as" stays marked as one.
+ * @returns {Promise<object>} the public session info for the response
+ */
+const renewSignIn = (req, res, user) => replaceSessionClaims(req, res, {
+  _id: String(user._id), email: user.email, name: user.name, user_type: user.user_type,
+  ...(req.user?.impersonatedBy ? { impersonatedBy: req.user.impersonatedBy } : {}),
+});
 
 /** What the browser keeps about the signed-in account (the login response's shape). */
 const sessionUser = (user) => ({
@@ -199,7 +202,7 @@ export const verifyEmailChange = async (req, res, next) => {
     res.status(200).json({
       status: 200,
       message: 'Your email address has been changed.',
-      data: { user: sessionUser(saved), secret: signToken(saved) },
+      data: { user: sessionUser(saved), session: await renewSignIn(req, res, saved) },
     });
   } catch (error) {
     next(error);
@@ -225,7 +228,7 @@ export const changePhone = async (req, res, next) => {
     res.status(200).json({
       status: 200,
       message: 'Your mobile number has been changed.',
-      data: { user: sessionUser(saved), secret: signToken(saved) },
+      data: { user: sessionUser(saved), session: await renewSignIn(req, res, saved) },
     });
   } catch (error) {
     next(error);

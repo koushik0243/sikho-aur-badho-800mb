@@ -72,7 +72,18 @@ const deleteTag = async (req, res, next) => {
     }
 };
 
+// GET /tags/check?title=&excludeId= — is the name already used (QA B3)?
+const checkTagTitle = async (req, res, next) => {
+    try {
+        const data = await TagService.checkTagTitle(req.query.title, req.query.excludeId || null);
+        res.status(200).json({ status: 200, message: "Successfully checked.", data });
+    } catch (error) {
+        next(error);
+    }
+};
+
 Router.post('/create', createTag);
+Router.get('/check', checkTagTitle);
 Router.get('/list', listTags);
 Router.get('/list-pagination', listTagsPagination);
 Router.get('/details/:id', getTag);

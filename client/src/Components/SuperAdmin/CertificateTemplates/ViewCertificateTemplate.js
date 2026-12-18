@@ -8,6 +8,8 @@ import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./ViewCertificateTemplate.module.css";
 import ViewToolbar from '../../ViewToolbar/ViewToolbar';
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { previewSafeHtml } from '../../../lib/certificateHtml';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -18,12 +20,7 @@ const BackArrow = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function Row({ label, value }) {
   return (
@@ -80,7 +77,7 @@ export default function ViewCertificateTemplate() {
                 ref={frameRef}
                 className={s.previewPaneFrame}
                 style={frameStyle}
-                srcDoc={tpl.desc}
+                srcDoc={previewSafeHtml(tpl.desc)}
                 title="Certificate Preview"
                 sandbox="allow-same-origin"
                 onLoad={handleLoad}

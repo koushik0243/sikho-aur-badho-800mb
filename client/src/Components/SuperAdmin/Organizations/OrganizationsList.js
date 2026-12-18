@@ -9,6 +9,7 @@ import ConfirmModal from '../ConfirmModal';
 import sPage from "./OrganizationsList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -75,15 +76,7 @@ const Icon = {
   ),
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}-${mm}-${yyyy}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const LIMIT = 50;
 
@@ -131,7 +124,7 @@ export default function OrganizationsList() {
     const id = confirm.id;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `organization/delete/${id}`)
-      .then(() => { toast.error('Organization deleted.'); setSelected(prev => prev.filter(x => x !== id)); fetchOrgs(); })
+      .then((res) => { toast.success(res?.message || 'Organization deleted.'); setSelected(prev => prev.filter(x => x !== id)); fetchOrgs(); })
       .catch(() => toast.warning('Delete failed'));
   }
 
@@ -139,7 +132,15 @@ export default function OrganizationsList() {
   function doBulkDelete() {
     setBulkConfirm(false);
     Promise.all(selected.map(id => apiServiceHandler('GET', `organization/delete/${id}`)))
-      .then(() => { toast.error('Organizations deleted.'); setSelected([]); fetchOrgs(); })
+      .then((results) => {
+        const disabled = results.reduce((sum, r) => sum + (Number(r?.disabledAccounts) || 0), 0);
+        const plural = disabled !== 1 ? 's' : '';
+        toast.success(disabled
+          ? `Organizations deleted. Their store owners and learners (${disabled} account${plural}) can no longer sign in.`
+          : 'Organizations deleted.');
+        setSelected([]);
+        fetchOrgs();
+      })
       .catch(() => toast.warning('Some deletes failed'));
   }
 
@@ -185,7 +186,7 @@ export default function OrganizationsList() {
       <ConfirmModal
         show={confirm.show}
         title="Delete Organization"
-        message="Are you sure you want to delete this organization? This action cannot be undone."
+        message="Are you sure you want to delete this organization? Its store owner and all its learners will no longer be able to sign in. You can bring it back, with those accounts, from Deleted organizations."
         confirmLabel="Delete"
         onConfirm={doDelete}
         onCancel={() => setConfirm({ show: false, id: null })}
@@ -193,7 +194,7 @@ export default function OrganizationsList() {
       <ConfirmModal
         show={bulkConfirm}
         title="Delete Selected Organizations"
-        message={`Are you sure you want to delete ${selected.length} organization${selected.length !== 1 ? 's' : ''}? This action cannot be undone.`}
+        message={`Are you sure you want to delete ${selected.length} organization${selected.length !== 1 ? 's' : ''}? Their store owners and learners will no longer be able to sign in. You can bring them back from Deleted organizations.`}
         confirmLabel="Delete All"
         onConfirm={doBulkDelete}
         onCancel={() => setBulkConfirm(false)}
@@ -209,6 +210,7 @@ export default function OrganizationsList() {
             <PlusIcon />
             Add Learner &amp; Assign Course
           </button> */}
+          {/* "Deleted organizations" button hidden for now: the page is still at /superadmin/organizations/deleted. */}
           <button className={s.btnAdd} onClick={() => router.push('/superadmin/organizations/add')}>
             <PlusIcon />
             Add Organization

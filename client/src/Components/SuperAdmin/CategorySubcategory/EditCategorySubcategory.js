@@ -159,8 +159,10 @@ export default function EditCategorySubcategory() {
       }
       toast.success('Updated successfully.');
       router.push('/superadmin/category-subcategory');
-    } catch {
-      toast.warning('Failed to update. Please try again.');
+    } catch (err) {
+      // A name already used under the same parent (QA B3) shows under the Name field.
+      if (err?.field === 'title') setErrors({ name: err.message });
+      toast.warning(err?.message || 'Failed to update. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -233,7 +235,7 @@ export default function EditCategorySubcategory() {
                       <option value="">— None (root category) —</option>
                       {parentOptions.map(opt => (
                         <option key={opt._id} value={opt._id}>
-                          {`${'  '.repeat(opt.depth)}${opt.depth > 0 ? '↳ ' : ''}${opt.name}`}
+                          {`${'\u00a0\u00a0\u00a0'.repeat(opt.depth)}${opt.depth > 0 ? '↳ ' : ''}${opt.name}`}
                         </option>
                       ))}
                     </select>

@@ -61,8 +61,10 @@ export default function EditTag() {
       await apiServiceHandler('PUT', `tags/update/${id}`, { title: title.trim(), desc: desc.trim() });
       toast.success('Tag updated successfully.');
       router.push('/superadmin/tags');
-    } catch {
-      toast.warning('Failed to update tag. Please try again.');
+    } catch (err) {
+      // A name already used (QA B3) shows under the field.
+      if (err?.field === 'title') setErrors({ title: err.message });
+      toast.warning(err?.message || 'Failed to update tag. Please try again.');
     } finally {
       setSubmitting(false);
     }

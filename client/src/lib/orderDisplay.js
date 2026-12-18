@@ -26,7 +26,7 @@ export function orderItemDetail(order) {
 
 export const orderCourseItems = courseItems;
 
-/** An order's number (ORD-2627-00042), or "#" + the end of its id for orders from before numbering. */
+/** An order's number (ORD-20261218-0007), or "#" + the end of its id for orders from before numbering. */
 export function orderNumber(order) {
   if (!order) return '—';
   if (order.order_no) return order.order_no;

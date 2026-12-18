@@ -5,10 +5,12 @@ import { useRouter, useParams } from 'next/navigation';
 import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import { isCourseOrder, orderCourseItems, orderLearnerCount, orderNumber } from '../../../lib/orderDisplay';
-import { orderAddress, sameAsBilling } from '../../../lib/addressDisplay';
+import { orderAddress } from '../../../lib/addressDisplay';
 import { Icon, OrderHeader, OrderStepper, ReadField, StepCard, fmtAmount, fmtDate, styles as s } from './OrderPage/OrderParts';
 import ViewOrderSummary from './OrderPage/ViewOrderSummary';
 import ViewOrderCourses from './OrderPage/ViewOrderCourses';
+import { usePaymentMethods } from '../../../lib/paymentMethods';
+import { paymentFailureText, paymentMethodLabel } from '../../StoreOwner/Orders/orderViewUtils';
 
 const LIST_PATH = '/superadmin/payments/orders';
 const STEP = { org: 'order-step-1', items: 'order-step-2', billing: 'order-step-3', payment: 'order-step-4' };
@@ -61,6 +63,7 @@ export default function ViewOrder() {
   const { id } = useParams();
   const [order, setOrder]     = useState(null);
   const [loading, setLoading] = useState(true);
+  const { methods } = usePaymentMethods();
 
   useEffect(() => {
     if (!id) return;
@@ -85,7 +88,6 @@ export default function ViewOrder() {
 
   const courseOrder = isCourseOrder(order);
   const billing     = orderAddress(order.billing);
-  const shipping    = orderAddress(order.shipping);
   const orgName     = order.organizer_id?.org_name || 'Organization';
   const items       = orderCourseItems(order);
   const steps = [
@@ -135,20 +137,15 @@ export default function ViewOrder() {
             <StepCard id={STEP.billing} n={3} title="Billing details" subtitle="Information printed on the invoice.">
               {billing ? <AddressFields address={order.billing} prefix="Billing" />
                 : <p className={s.note}>{Icon.info} No billing details were recorded for this order.</p>}
-              {billing && (sameAsBilling(billing, shipping)
-                ? <p className={s.note} style={{ marginTop: 14 }}>{Icon.info} Shipping details: same as the billing details.</p>
-                : (
-                  <div className={s.stackSm} style={{ marginTop: 18 }}>
-                    <h3 className={s.subhead}>Shipping details</h3>
-                    <AddressFields address={order.shipping || {}} prefix="Shipping" />
-                  </div>
-                ))}
             </StepCard>
 
             <StepCard id={STEP.payment} n={4} title="Payment details" subtitle="The payment recorded for this order.">
               <div className={s.grid2}>
-                <ReadField label="Payment mode" value={capitalize(order.payment_mode)} />
+                <ReadField label="Payment method" value={paymentMethodLabel(order, methods)} />
                 <ReadField label="Amount recorded" value={fmtAmount(order.credit_amount)} amount />
+                {order.status === 'failed' && paymentFailureText(order) && (
+                  <ReadField label="Why the payment failed (from the gateway)" value={paymentFailureText(order)} multiline className={s.span2} />
+                )}
                 <ReadField label="Payment reference / details" value={order.payment_details} multiline className={s.span2} />
                 {order.benefits_note && <ReadField label="Other benefits" value={order.benefits_note} multiline className={s.span2} />}
                 {order.payment_gateway && <ReadField label="Payment gateway" value={capitalize(order.payment_gateway)} />}

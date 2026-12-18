@@ -1,10 +1,10 @@
-import slugify from 'slugify';
 import CourseCategory from './course_category.model.js';
+import CourseSubCategory from '../course_subcategory/course_subcategory.model.js';
+import { cleanName, sameNamePattern, exceptId, uniqueSlug, fieldError } from '../_helpers/uniqueName.js';
+import { assertSiblingNameFree, assertNotInUse, subtreeOf, parentOf } from './category_rules.js';
 
 // A→Z ignoring case and with numbers in order ("asad" before "Cotton", "Item 2" before "Item 10").
 const NAME_ORDER = { locale: 'en', strength: 2, numericOrdering: true };
-
-const generateSlug = (title) => slugify(title, { lower: true, strict: true, trim: true });
 
 const buildQuery = (filters = {}) => {
     const query = { deletedAt: null };
@@ -14,17 +14,16 @@ const buildQuery = (filters = {}) => {
 
 export const createCourseCategory = async (data, userId = null) => {
     try {
-        const baseSlug = generateSlug(data.title);
-        let slug = baseSlug;
-        let counter = 1;
-        while (await CourseCategory.findOne({ slug }).lean()) {
-            slug = `${baseSlug}-${counter++}`;
-        }
+        // One name per parent, ignoring case and spacing (QA B3; category_rules.js).
+        const title = cleanName(data.title);
+        const parentId = data.parentId || null;
+        if (parentId && (await parentOf(parentId)) === undefined) throw fieldError(400, 'The parent category no longer exists.', 'parentId');
+        await assertSiblingNameFree({ name: title, parentId });
         return await new CourseCategory({
-            title: data.title,
-            slug,
+            title,
+            slug: await uniqueSlug(CourseCategory, title),
             desc: data.desc || '',
-            parentId: data.parentId || null,
+            parentId,
             cat_subcat_image: data.cat_subcat_image || null,
             totalCourses: data.totalCourses || 0,
             createdBy: userId,
@@ -48,9 +47,17 @@ export const updateCourseCategory = async (updateId, data) => {
         const { title, desc, cat_subcat_image, totalCourses, status } = data;
         const updateFields = {};
 
+        const current = await CourseCategory.findOne({ _id: updateId, deletedAt: null }).select('title parentId').lean();
+        if (!current) return null;
+        const parentId = 'parentId' in data ? (data.parentId || null) : current.parentId;
+        if ('parentId' in data && parentId) await assertParentAllowed(updateId, parentId);
+        if (title !== undefined || 'parentId' in data) {
+            // Checked again when the name or the place changes (QA B3).
+            await assertSiblingNameFree({ name: title ?? current.title, parentId, excludeId: updateId });
+        }
         if (title !== undefined) {
-            updateFields.title = title;
-            updateFields.slug = generateSlug(title);
+            updateFields.title = cleanName(title);
+            updateFields.slug = await uniqueSlug(CourseCategory, title, updateId);
         }
         if (desc !== undefined) updateFields.desc = desc;
         if (cat_subcat_image !== undefined) updateFields.cat_subcat_image = cat_subcat_image;
@@ -107,6 +114,7 @@ export const getCourseCategoryCount = async (filters = {}) => {
 
 export const deleteCourseCategory = async (delId) => {
     try {
+        await assertNotInUse(delId); // QA B5: never while a course uses it or anything under it
         return await CourseCategory.findOneAndUpdate(
             { _id: delId, deletedAt: null },
             { $set: { deletedAt: new Date(), status: 'inactive' } },
@@ -117,10 +125,10 @@ export const deleteCourseCategory = async (delId) => {
     }
 };
 
-export const checkCourseCategoryTitle = async (title, excludeId = null) => {
+export const checkCourseCategoryTitle = async (title, excludeId = null, parentId = undefined) => {
     try {
-        const query = { title: { $regex: `^${title}$`, $options: 'i' }, deletedAt: null };
-        if (excludeId) query._id = { $ne: excludeId };
+        const query = { title: sameNamePattern(title), deletedAt: null, ...exceptId(excludeId) };
+        if (parentId !== undefined) query.parentId = parentId || null;
         const existing = await CourseCategory.findOne(query).lean();
         return { isDuplicate: !!existing };
     } catch (error) {
@@ -139,30 +147,28 @@ export const listAllCategories = async () => {
 };
 
 export const deleteCategoryTree = async (rootId) => {
-    // Soft-delete a node and all its descendants recursively
+    // Soft-delete a node and everything under it: child categories and sub-categories
+    // (sub-categories used to be left behind under a deleted category). Refused while a
+    // course still uses any of them (QA B5).
     try {
-        const all = await CourseCategory.find({ deletedAt: null }).lean();
-        const childMap = {};
-        all.forEach(n => {
-            const pid = n.parentId ? String(n.parentId) : null;
-            if (pid) {
-                if (!childMap[pid]) childMap[pid] = [];
-                childMap[pid].push(String(n._id));
-            }
-        });
-        const toDelete = [];
-        const queue = [String(rootId)];
-        while (queue.length) {
-            const id = queue.shift();
-            toDelete.push(id);
-            (childMap[id] || []).forEach(c => queue.push(c));
-        }
-        await CourseCategory.updateMany(
-            { _id: { $in: toDelete }, deletedAt: null },
-            { $set: { deletedAt: new Date(), status: 'inactive' } }
-        );
-        return { deleted: toDelete.length };
+        await assertNotInUse(rootId);
+        const { categoryIds, subCategoryIds } = await subtreeOf(rootId);
+        const gone = { $set: { deletedAt: new Date(), status: 'inactive', updatedAt: new Date() } };
+        const [cats, subs] = await Promise.all([
+            CourseCategory.updateMany({ _id: { $in: categoryIds }, deletedAt: null }, gone),
+            CourseSubCategory.updateMany({ _id: { $in: subCategoryIds }, deletedAt: null }, gone),
+        ]);
+        return { deleted: cats.modifiedCount + subs.modifiedCount };
     } catch (error) {
         throw error;
     }
 };
+
+/** A category can't be moved under itself or under something below it (a loop). */
+async function assertParentAllowed(id, parentId) {
+    if ((await parentOf(parentId)) === undefined) throw fieldError(400, 'The parent category no longer exists.', 'parentId');
+    const { categoryIds, subCategoryIds } = await subtreeOf(id);
+    if ([...categoryIds, ...subCategoryIds].some(x => String(x) === String(parentId))) {
+        throw fieldError(400, 'A category can\'t be placed under itself or one of its own sub-categories.', 'parentId');
+    }
+}

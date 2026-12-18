@@ -8,6 +8,7 @@ import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./ViewCategorySubcategory.module.css";
 import ViewDetailRows, { capitalize } from '../ViewDetailRows';
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -23,12 +24,7 @@ const EditIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 export default function ViewCategorySubcategory() {
   const router       = useRouter();

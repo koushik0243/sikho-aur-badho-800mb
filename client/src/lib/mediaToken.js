@@ -137,7 +137,8 @@ export async function downloadMedia(filePath, fileName) {
   const url = secureMediaUrl(filePath, await getMediaToken())
     || (filePath.startsWith('http') ? filePath : `${API_URL}${filePath}`);
   try {
-    const res = await fetch(url);
+    // The file is served only with the sign-in cookies (server middleware/mediaAuth.js).
+    const res = await fetch(url, { credentials: url.startsWith(API_URL) ? 'include' : 'same-origin' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blobUrl = URL.createObjectURL(await res.blob());
     const a = document.createElement('a');

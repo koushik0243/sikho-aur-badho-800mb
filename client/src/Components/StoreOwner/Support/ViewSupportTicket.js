@@ -5,6 +5,7 @@ import { useRouter, useParams } from 'next/navigation';
 import apiServiceHandler from '../../../service/apiService';
 import pageStyles from "./ViewSupportTicket.module.css";
 import { withDetailKit } from '../PageKit/PageKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared store owner detail-page look.
 const vp = withDetailKit(pageStyles);
@@ -19,7 +20,7 @@ const BackArrow = (
 function formatDate(iso) {
   if (!iso) return '—';
   try {
-    return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return formatDate(iso);
   } catch { return '—'; }
 }
 

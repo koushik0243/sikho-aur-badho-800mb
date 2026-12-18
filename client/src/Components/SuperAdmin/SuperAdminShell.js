@@ -12,6 +12,9 @@ import useAuthGuard from '../../hooks/useAuthGuard';
 import { signOut, loginPath } from '../../utils/authSession';
 import NotificationBell from '../NotificationBell/NotificationBell';
 import s from "./SuperAdminShell.module.css";
+import SidebarNavItem from '../SidebarNavItem';
+import ShellBackButton from '../ShellBackButton';
+import { usePathname } from 'next/navigation';
 
 // Super admin → Setting (sidebar item and account menu).
 const SETTINGS_PATH = '/superadmin/settings';
@@ -79,7 +82,7 @@ const SECTIONS = [
       },
       { id: 'organizations-separator-1', separator: true },      
       {
-        id: 'employees', label: 'Unassigned User', path: '/superadmin/employees',
+        id: 'employees', label: 'Unassigned Learners', path: '/superadmin/employees',
         icon: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" /></svg>,
       },
       {
@@ -306,6 +309,9 @@ const Icon = {
  *   pageCrumb: optional last breadcrumb after the section, e.g. the course being edited
  *   ("<name> / Course Builder / My Course"); the section then links back to its list.
  */
+// Menu pages: the top-bar Back button is shown on every other page (QA A17).
+const MENU_PATHS = SECTIONS.flatMap(sec => sec.items).map(i => i.path).filter(Boolean);
+
 export default function SuperAdminShell({ children, activeSection: pageSection = 'dashboard', pageCrumb }) {
   const activeSection = MENU_ALIASES[pageSection] || pageSection;
   const user          = useSelector(selectUser);
@@ -313,6 +319,7 @@ export default function SuperAdminShell({ children, activeSection: pageSection =
   const isAuthed      = useSelector(selectIsAuthenticated);
   const dispatch = useDispatch();
   const router   = useRouter();
+  const pathname = usePathname();
   useAuthGuard(); // every action / page change checks the login token
 
   // No manual-logout click involved here — this is the actual gate: once rehydration
@@ -440,16 +447,16 @@ export default function SuperAdminShell({ children, activeSection: pageSection =
             {openSection.items.map(item => item.separator ? (
               <div key={item.id} className={s.navSeparator} role="separator" />
             ) : (
-              <button
+              <SidebarNavItem
                 key={item.id}
+                item={item}
                 className={`${s.navItem} ${activeSection === item.id ? s.navItemActive : ''}`}
-                // Items without a path (Report) are placeholders: no navigation.
-                onClick={() => { if (!item.path) return; router.push(item.path); setMobileMenuOpen(false); }}
-                title={item.path ? undefined : 'Coming soon'}
+                active={activeSection === item.id}
+                onNavigate={() => setMobileMenuOpen(false)}
               >
                 <span className={s.navItemIcon}>{item.icon}</span>
                 {item.label}
-              </button>
+              </SidebarNavItem>
             ))}
           </div>
         </div>
@@ -474,8 +481,9 @@ export default function SuperAdminShell({ children, activeSection: pageSection =
             {mobileMenuOpen ? Icon.close : Icon.menu}
           </button>
           <div className={s.topbarLogo}>
-            <img src="/logo.png" alt="sikhoaurbadho" className={s.logoImg} />
+            <img src="/logo.png" alt="SikhoAurBadho" className={s.logoImg} />
           </div>
+          <ShellBackButton pathname={pathname} menuPaths={MENU_PATHS} fallback="/superadmin/dashboard" />
           <nav className={s.breadcrumb} aria-label="Breadcrumb">
             {/* The signed-in user's name ("Super Admin" until it is known, to match the server render) */}
             <span className={s.crumbUser} title={mounted ? userName : undefined}>{mounted ? userName : 'Super Admin'}</span> / {pageCrumb ? (
@@ -533,9 +541,9 @@ export default function SuperAdminShell({ children, activeSection: pageSection =
 
       {/* ── Main ── */}
       <div className={`${s.main}${panelOpen ? ` ${s.mainExpanded}` : ''}`}>
-        <div className={s.content}>
+        <main className={s.content} id="main-content">
           {children}
-        </div>
+        </main>
       </div>
     </div>
   );

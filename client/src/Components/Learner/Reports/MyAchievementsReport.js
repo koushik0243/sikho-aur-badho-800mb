@@ -92,6 +92,8 @@ export default function MyAchievementsReport() {
               { label: 'Course', className: s.nameCell, render: r => r.course },
               { label: 'Issued', className: s.nowrap, render: r => dateLabel(r.issuedAt) },
               { label: 'Time taken', align: 'right', render: r => (r.daysTaken === null ? '—' : `${r.daysTaken} day${r.daysTaken === 1 ? '' : 's'}`) },
+              // The score printed on the certificate (server: course_completions/certificate_score.js).
+              { label: 'Score', align: 'right', render: r => (r.score > 0 ? `${r.score}%` : '—') },
               { label: 'Certificate', render: r => (r.viewable ? <Link href={`/learner/certificate?courseId=${r.courseId}`} className={s.linkBtn}>View certificate</Link> : <span className={s.subText}>Course removed</span>) },
             ]} />
 

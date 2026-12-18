@@ -10,6 +10,7 @@ import sPage from "./CourseCategoryList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, TrashIcon, pageItems } from '../AdminKit/ListParts';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -43,14 +44,7 @@ const Icon = {
   ),
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}-${mm}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const LIMIT = 50;
 
@@ -105,8 +99,8 @@ export default function CourseCategoryList() {
     const id = confirm.id;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `course-category/delete/${id}`)
-      .then(() => { toast.error('Category deleted.'); fetchRows(); })
-      .catch(() => toast.warning('Delete failed'));
+      .then(() => { toast.success('Category deleted.'); fetchRows(); })
+      .catch(err => toast.warning(err?.message || 'Delete failed'));
   }
 
   function handleBulkDelete() { if (selected.length > 0) setBulkConfirm(true); }
@@ -115,8 +109,8 @@ export default function CourseCategoryList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `course-category/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} categor${ids.length !== 1 ? 'ies' : 'y'} deleted.`); fetchRows(); })
-      .catch(() => toast.warning('Some deletes failed'));
+      .then(() => { toast.success(`${ids.length} categor${ids.length !== 1 ? 'ies' : 'y'} deleted.`); fetchRows(); })
+      .catch(err => { toast.warning(err?.message || 'Some deletes failed'); fetchRows(); });
   }
 
   const allIds = rows.map(r => r._id);

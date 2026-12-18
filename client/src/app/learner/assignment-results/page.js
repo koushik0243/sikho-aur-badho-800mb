@@ -2,7 +2,10 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import apiServiceHandler from '../../../service/apiService';
-import { loadSubmissionVideo, videoComments, formatBytes, pauseOtherVideos } from '../../../lib/assignmentSubmission';
+import {
+  loadSubmissionVideo, videoComments, formatBytes, pauseOtherVideos,
+  currentAttemptOf, currentAttemptVideos, pastAttempts, reviewerRoleLabel,
+} from '../../../lib/assignmentSubmission';
 import aptitudeStyles from '../aptitude-results/AptitudeResults.module.css';
 import assignmentStyles from './AssignmentResults.module.css';
 import { withLearnerKit } from '../../../Components/Learner/LearnerKit/LearnerKit';
@@ -10,6 +13,7 @@ import {
   getList, toArr, BackArrow, LIST_ICON, ALERT_ICON, FilterSelect, EmptyState,
   useLearnerCourses, useCourseChapters, chapterOptions,
 } from '../../../Components/Learner/Results/ResultsKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Same look as Aptitude Results (its styles), plus homework statuses and video rows.
 const s = withLearnerKit(aptitudeStyles, assignmentStyles);
@@ -17,6 +21,9 @@ const s = withLearnerKit(aptitudeStyles, assignmentStyles);
 /** Where a homework stands, from the learner's record for it (none = not uploaded). */
 function homeworkStatus(record) {
   if (!record) return 'not_submitted';
+  // The server's own verdict (a rejection stays "re-upload needed" until a new video is sent).
+  const byState = { approved: 'approved', pending: 'pending', rejected: 'reupload', open: 'not_submitted' }[record.state];
+  if (byState) return byState;
   if (record.review?.status === 'approved') return 'approved';
   // Marked done before videos were required: counts as complete.
   if (!record.submission && !record.review && !record.videos?.length) return 'approved';
@@ -27,7 +34,7 @@ function homeworkStatus(record) {
 const STATUS = {
   approved:      { label: 'Approved',           card: 'qCardOk',   icon: 'qIconOk',    pill: 'qScorePillOk' },
   pending:       { label: 'Waiting for review', card: 'qCardWait', icon: 'qIconWait',  pill: 'pillWait' },
-  reupload:      { label: 'Re-upload needed',   card: 'qCardWeak', icon: 'qIconWrong', pill: 'qScorePillWrong' },
+  reupload:      { label: 'Re-upload requested',   card: 'qCardWeak', icon: 'qIconWrong', pill: 'qScorePillWrong' },
   not_submitted: { label: 'Not submitted',      card: 'qCardIdle', icon: 'qIconIdle',  pill: 'pillIdle' },
 };
 
@@ -44,10 +51,7 @@ const HomeworkIcon = (
   </svg>
 );
 
-function fmtDate(d) {
-  if (!d) return '';
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
+function fmtDate(d) { return formatDate(d, ''); }
 
 /** Summary row: how many assignments are approved, waiting, sent back, not uploaded. */
 function SummaryCard({ courseTitle, scopeLabel, counts }) {
@@ -74,7 +78,7 @@ function SummaryCard({ courseTitle, scopeLabel, counts }) {
       <div className={s.resultDivider} />
       <div className={s.resultRight}>
         <div className={s.statsCol}>
-          {[['Approved', counts.approved], ['Waiting', counts.pending], ['Re-upload', counts.reupload], ['Not submitted', counts.not_submitted]].map(([label, n]) => (
+          {[['Approved', counts.approved], ['Waiting', counts.pending], ['Re-upload requested', counts.reupload], ['Not submitted', counts.not_submitted]].map(([label, n]) => (
             <div key={label} className={s.stat}>
               <span className={s.statVal}>{n}</span>
               <span className={s.statLbl}>{label}</span>
@@ -109,7 +113,7 @@ function VideoRow({ recordId, video }) {
         {video.decision && (
           <span className={`${s.videoDecision} ${video.decision.status === 'approved' ? s.videoDecisionOk : s.videoDecisionBad}`}
             title={video.decision.reviewerName ? `by ${video.decision.reviewerName}` : undefined}>
-            {video.decision.status === 'approved' ? 'Approved' : 'Rejected'}
+            {video.decision.status === 'approved' ? 'Approved' : 'Re-upload requested'}
           </span>
         )}
         <span className={s.videoMeta}>{[fmtDate(video.uploadedAt), video.size ? formatBytes(video.size) : ''].filter(Boolean).join(' · ')}</span>
@@ -139,13 +143,26 @@ function VideoRow({ recordId, video }) {
   );
 }
 
-/** One assignment: status, the reviewer's decision and the learner's videos. */
+const DECISION_LABEL = { approved: 'Approved', reupload: 'Re-upload requested' };
+
+/** "Koushik (Store owner) · Oct 15, 2026" */
+const reviewedBy = (r) => {
+  const role = reviewerRoleLabel(r.reviewerRole);
+  return [r.reviewerName ? `${r.reviewerName}${role ? ` (${role})` : ''}` : '', fmtDate(r.reviewedAt)].filter(Boolean).join(' · ');
+};
+
+/** One assignment: status, every decision so far, and the learner's videos by attempt. */
 function AssignmentCard({ topic, index, chapterTitle, record }) {
   const status = homeworkStatus(record);
   const meta = STATUS[status];
-  const videos = record?.videos || [];
+  const attempt = currentAttemptOf(record);
+  const videos = record ? currentAttemptVideos(record) : [];
+  const earlier = record ? pastAttempts(record) : [];
+  // Every Approved / Re-upload requested decision, newest first (older data has only the latest one).
   const review = record?.review;
-  const decided = review && review.status !== 'pending';
+  const decisions = Array.isArray(record?.reviews) && record.reviews.length
+    ? [...record.reviews].reverse()
+    : (review && review.status !== 'pending' ? [review] : []);
   return (
     <div className={`${s.qCard} ${s[meta.card]}`}>
       <div className={s.qCardHead}>
@@ -159,23 +176,37 @@ function AssignmentCard({ topic, index, chapterTitle, record }) {
         <span className={`${s.qScorePill} ${s[meta.pill]}`}>{meta.label}</span>
       </div>
       <div className={s.qAnswers}>
-        {decided && (review.note || review.reviewerName) && (
-          <div className={s.qAnswerBlock}>
-            <span className={s.qAnswerLabel}>Reviewer&apos;s decision</span>
-            {review.note && <p className={s.qAnswerText}>{review.note}</p>}
-            <p className={s.reviewBy}>{[review.reviewerName, fmtDate(review.reviewedAt)].filter(Boolean).join(' · ')}</p>
+        {decisions.map((d, i) => (
+          <div key={i} className={s.qAnswerBlock}>
+            <span className={s.qAnswerLabel}>
+              {i === 0 ? 'Reviewer’s decision' : 'Earlier decision'}{d.attempt && attempt > 1 ? ` — attempt ${d.attempt}` : ''}: {DECISION_LABEL[d.status] || d.status}
+            </span>
+            {d.note && <p className={s.qAnswerText}>{d.note}</p>}
+            <p className={s.reviewBy}>{reviewedBy(d)}</p>
           </div>
-        )}
+        ))}
         <div className={s.qAnswerBlock}>
-          <span className={s.qAnswerLabel}>Your videos{videos.length ? ` (${videos.length})` : ''}</span>
+          <span className={s.qAnswerLabel}>
+            {earlier.length ? `Attempt ${attempt} — your videos` : 'Your videos'}{videos.length ? ` (${videos.length})` : ''}
+          </span>
           {videos.length === 0 ? (
-            <p className={s.qSkipped}>{status === 'approved' ? 'Marked as done.' : 'No video uploaded yet.'}</p>
+            <p className={s.qSkipped}>
+              {status === 'approved' ? 'Marked as done.' : status === 'reupload' ? 'Upload a new video from the course page.' : 'No video uploaded yet.'}
+            </p>
           ) : (
             <ul className={s.videoList}>
               {[...videos].reverse().map(v => <VideoRow key={v.n} recordId={record._id} video={v} />)}
             </ul>
           )}
         </div>
+        {earlier.map(a => a.videos.length > 0 && (
+          <div key={a.n} className={s.qAnswerBlock}>
+            <span className={s.qAnswerLabel}>Attempt {a.n} — {DECISION_LABEL[a.reviews[a.reviews.length - 1]?.status] || 'replaced'} ({a.videos.length})</span>
+            <ul className={s.videoList}>
+              {[...a.videos].reverse().map(v => <VideoRow key={v.n} recordId={record._id} video={v} />)}
+            </ul>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -288,7 +319,7 @@ export default function AssignmentResultsPage() {
               <div>
                 <h3 className={s.breakdownTitle}>Your Assignments</h3>
                 <p className={s.breakdownSub}>
-                  {counts.approved} approved · {counts.pending} waiting for review · {counts.reupload} re-upload needed · {counts.not_submitted} not submitted
+                  {counts.approved} approved · {counts.pending} waiting for review · {counts.reupload} re-upload requested · {counts.not_submitted} not submitted
                 </p>
               </div>
             </div>

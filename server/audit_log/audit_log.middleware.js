@@ -1,13 +1,17 @@
 import mongoose from 'mongoose';
 import AuditLog from './audit_log.model.js';
 import { ownerIdFromSelfEmail } from '../_helpers/selfLearner.js';
+import { clientIp } from '../_helpers/clientIp.js';
+import { readChallenge } from '../users/login_otp.js';
+import { newAuditContext, runWithAudit } from './audit_context.js';
 
 // Records every action (audit log): each request that changes something — POST / PUT /
 // PATCH / DELETE, and the app's GET …/delete/:id routes — and every sign-in, once the
 // response has been sent (so it never slows a request down, and a failure to log never
-// breaks one). Who: the signed-in account (for sign-ins, the account signing in). What:
-// a readable action ("Created course"), the route and the record id. Outcome: the HTTP
-// status. Request bodies are never stored.
+// breaks one). Who: the signed-in account (for sign-ins, the account signing in; nobody
+// for a request made without signing in). What: a readable action ("Created course"), the
+// route, the record acted on by name, and each changed field's old → new value
+// (audit_changes.js). Outcome: the HTTP status. Request bodies are never stored.
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const MAX_TEXT = 160;
@@ -25,11 +29,21 @@ const SKIP = [
 ];
 
 // Sign-in routes: no one is signed in yet, so the account comes from the identifier sent.
-const SIGN_IN = /^\/user\/(login|admin\/login|admin\/login\/verifyotp|admin\/login\/google|gmail-login|google-login|google-signin|google-sign-in|verify-user-otp)$/;
+const SIGN_IN = /^\/user\/(login|admin\/login|admin\/login\/google|gmail-login|google-login|google-signin|google-sign-in|verify-otp)$/;
+// The super admin's emailed-code step names its account by the challenge it carries.
+const CODE_STEP = /^\/user\/(verify-otp|resend-otp)$/;
 
 // Readable actions for routes whose meaning isn't create / update / delete.
 const NAMED = [
-    [/^\/user\/admin\/impersonate$/, 'Logged in as a store owner'],
+    [/^\/user\/admin\/impersonate$/, 'Logged in as'],
+    [/^\/user\/logout$/, 'Signed out'],
+    [/^\/user\/resend-otp$/, 'Requested a new sign-in code'],
+    [/^\/topic-activity\/video-comment$/, 'Commented on an assignment video'],
+    [/^\/topic-activity\/video-review$/, 'Reviewed an assignment video'],
+    [/^\/topic-activity\/review$/, 'Reviewed an assignment'],
+    [/^\/topic-activity\/assignment-submit$/, 'Submitted an assignment'],
+    [/^\/topic-activity\/assignment-video-delete$/, 'Deleted an assignment video'],
+    [/^\/topic-activity\/zoom-join$/, 'Joined a live class'],
     [/^\/user\/self-learner\/switch$/, 'Switched to learner view'],
     [/^\/user\/self-learner\/switch-back$/, 'Switched to store view'],
     [/^\/user\/self-learner$/, 'Added themselves as a learner'],
@@ -91,6 +105,10 @@ const oid = (v) => (v && mongoose.isValidObjectId(String(v)) ? new mongoose.Type
 
 async function accountFor(req, path) {
     const fields = { projection: { name: 1, email: 1, user_type: 1, orgId: 1 } };
+    if (CODE_STEP.test(path)) {
+        const id = oid(readChallenge(req.body?.challenge)?._id);
+        return { user: id ? await users().findOne({ _id: id }, fields) : null };
+    }
     if (SIGN_IN.test(path)) {
         const identifier = String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim().slice(0, 120);
         if (!identifier) return { identifier: null };
@@ -111,26 +129,49 @@ async function shownEmail(email) {
     return owner?.email || null;
 }
 
-async function record(req, res, path) {
+/**
+ * What the request acted on: the record a controller named (setAuditTarget), else the
+ * changed record the route names by id, else the first record changed.
+ */
+function targetOf(ctx, recordId) {
+    if (ctx.target) return ctx.target;
+    const rec = ctx.records.find(r => r.id === recordId) || ctx.records[0];
+    return rec ? { model: rec.model, id: rec.id, name: rec.name } : null;
+}
+
+function actionOf(req, res, path, signIn, ok) {
+    if (res.locals?.auditAction) return res.locals.auditAction;
+    if (signIn) return ok ? 'Signed in' : 'Sign-in failed';
+    return describeAction(req.method, path);
+}
+
+async function record(req, res, path, ctx) {
+    ctx.closed = true; // nothing written from here on belongs to this entry
     const signIn = SIGN_IN.test(path);
     const ok = res.statusCode < 400;
+    // A route that doesn't exist is noise (scanners), unless someone signed in tried it.
+    if (res.statusCode === 404 && !req.user) return;
     const { user, identifier } = await accountFor(req, path);
-    if (!user && !signIn && !req.user) return; // nobody to attribute it to
     const segments = path.split('/').filter(Boolean);
+    const recordId = [...segments].reverse().find(s => OBJECT_ID.test(s)) || null;
+    const target = targetOf(ctx, recordId);
     await AuditLog.create({
         userId: user?._id || oid(req.user?._id),
         userName: clip(user?.name),
         userEmail: clip(await shownEmail(user?.email || identifier)),
         userType: user?.user_type || req.user?.user_type || null,
         orgId: oid(user?.orgId),
-        action: signIn ? (ok ? 'Signed in' : 'Sign-in failed') : describeAction(req.method, path),
-        area: signIn ? 'Sign-in' : areaOf(segments[0]),
+        action: actionOf(req, res, path, signIn, ok),
+        area: signIn || CODE_STEP.test(path) ? 'Sign-in' : areaOf(segments[0]),
         method: req.method,
         path: clip(path),
-        recordId: [...segments].reverse().find(s => OBJECT_ID.test(s)) || null,
+        recordId: target?.id || recordId,
+        target,
+        records: ctx.records.length ? ctx.records : undefined,
+        moreWrites: ctx.moreWrites || undefined,
         status: res.statusCode,
         ok,
-        ip: clip(req.ip),
+        ip: clip(clientIp(req)),
     });
 }
 
@@ -139,8 +180,10 @@ export function auditTrail(req, res, next) {
     const path = String(req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '') || '/';
     if (req.method === 'OPTIONS' || SKIP.some(rx => rx.test(path))) return next();
     if (!isChange(req) && !SIGN_IN.test(path)) return next();
+    const ctx = newAuditContext();
     res.on('finish', () => {
-        record(req, res, path).catch(() => { /* the audit log must never break a request */ });
+        record(req, res, path, ctx).catch(() => { /* the audit log must never break a request */ });
     });
-    return next();
+    // The rest of the request runs with this entry, so its database writes are recorded.
+    return runWithAudit(ctx, next);
 }

@@ -87,6 +87,8 @@ export function switchedClaims(direction, { claims, owner, learner }) {
     ? { _id: String(learner._id), email: learner.email, name: learner.name, user_type: 'employee', viewAsOwner: String(owner._id) }
     : { _id: String(owner._id), email: owner.email, name: owner.name, user_type: 'organization' };
   if (claims?.impersonatedBy) base.impersonatedBy = claims.impersonatedBy;
+  // Same sign-in, same session: Logout in either view ends both (_helpers/session.js).
+  if (claims?.sid) base.sid = claims.sid;
   if (Number.isFinite(claims?.exp)) base.exp = claims.exp;
   return base;
 }

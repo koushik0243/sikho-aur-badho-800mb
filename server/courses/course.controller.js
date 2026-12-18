@@ -11,6 +11,8 @@ import { deletedCourseError, isCourseDeleted } from '../_helpers/deletedCourse.j
 import mongoose from 'mongoose';
 import { requester, LEARNER } from '../middleware/accountAccess.js';
 import CourseAssignment from '../course_assignments/course_assignment.model.js';
+import { withParentCategories } from './course_category_parents.js';
+import { deleteImpact, restoreCourse } from './course_archive.js';
 import { assertLearnerCanAccessCourse, learnerCourseIdFilter } from '../_helpers/learnerCourseAccess.js';
 import {
     initialVideoStatus, isLocalUploadPath, queueVideoConversion,
@@ -187,6 +189,8 @@ const parseBodyWithFiles = (req) => {
 // 'ready'; anything else is 'processing' until videoConvert.js turns it into an MP4.
 const parseBodyWithIntroVideo = async (req) => {
     const body = parseBodyWithFiles(req);
+    // Every chosen sub-category / child category comes with its parent (QA A10).
+    Object.assign(body, await withParentCategories(body));
     const vid = req.files?.intro_video?.[0];
     if (!vid) return body;
     try {
@@ -321,7 +325,9 @@ const listCoursePagination = async (req, res, next) => {
         const { status, catId, level, createdBy, search, catIds, subCatIds } = req.query;
         // A learner pages through only their assigned courses, like GET /list.
         const ids = await learnerCourseIdFilter(req);
-        const filters = { status, catId, level, createdBy, search, catIds, subCatIds, ids };
+        // ?archived=true: the deleted (archived) courses — super admin only (QA B4).
+        const archived = req.query.archived === 'true' && (await requester(req))?.user_type === 'superadmin';
+        const filters = { status, catId, level, createdBy, search, catIds, subCatIds, ids, archived };
 
         const [courses, total] = await Promise.all([
             CourseHelper.listCoursePagination(page, limit, filters),
@@ -344,6 +350,27 @@ const deleteCourse = async (req, res, next) => {
     try {
         const data = await CourseHelper.deleteCourse(req.params.id);
         res.status(200).json({ status: 200, message: "Successfully deleted.", data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// GET /course/delete-impact/:id — what deleting would affect (shown in the confirmation).
+const courseDeleteImpact = async (req, res, next) => {
+    try {
+        const data = await deleteImpact(req.params.id);
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// POST /course/restore/:id — brings an archived course back (course_archive.js).
+const restoreArchivedCourse = async (req, res, next) => {
+    try {
+        const data = await restoreCourse(req.params.id);
+        const how = data.status === 'published' ? 'published again' : 'as a draft';
+        res.status(200).json({ status: 200, message: `"${data.title}" is restored ${how}.`, data });
     } catch (error) {
         next(error);
     }
@@ -372,6 +399,8 @@ Router.get('/check', checkCourseTitle);
 Router.get('/edit/:id', editCourse);
 Router.put('/update/:id', requireSuperAdmin, updateCourse);
 Router.get('/delete/:id', requireSuperAdmin, deleteCourse);
+Router.get('/delete-impact/:id', requireSuperAdmin, courseDeleteImpact);
+Router.post('/restore/:id', requireSuperAdmin, restoreArchivedCourse);
 Router.get('/:id', editCourse);
 
 export default Router;

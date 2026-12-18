@@ -7,6 +7,7 @@ import apiServiceHandler from '../../../service/apiService';
 import { API_URL } from '../../../lib/constant';
 import SuperAdminShell from '../SuperAdminShell';
 import IndustryTypeTree from './IndustryTypeTree';
+import SelectedIndustryTypes from './SelectedIndustryTypes';
 import OrgAddressFields, { EMPTY_ORG_ADDRESS, addressErrors, appendAddress, addressFromOrg, loadIndiaCities } from './OrgAddressFields';
 import OwnerWhatsAppField from './OwnerWhatsAppField';
 import { DEFAULT_PHONE_ISO, countryByName, formatIntlPhone, intlPhoneProblem, parseIntlPhone } from '../../../lib/intlPhone';
@@ -14,6 +15,7 @@ import sPage from "./EditOrganization.module.css";
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import OwnerLearnerPanel from './OwnerLearnerPanel';
+import { orgFormConflicts, fieldErrorFrom, checkTakenOnBlur } from './orgFormConflicts';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -70,6 +72,21 @@ export default function EditOrganization() {
   const [address, setAddress]                   = useState(EMPTY_ORG_ADDRESS);
   const [errors, setErrors]                     = useState({});
   const [submitting, setSubmitting]             = useState(false);
+
+  // An error goes as soon as its field is corrected (QA B11); submit checks everything again.
+  const clearError = (...keys) => setErrors(prev => {
+    if (!keys.some(k => prev[k])) return prev;
+    const next = { ...prev };
+    keys.forEach(k => delete next[k]);
+    return next;
+  });
+  const changeAddress = (update) => {
+    const next = typeof update === 'function' ? update(address) : update;
+    setAddress(next);
+    const still = addressErrors(next);
+    setErrors(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith('org_') || k === 'org_name' || still[k])));
+  };
+  const changePhone = (update) => { setOwnerPhone(update); clearError('owner_whatsapp'); };
 
   const load = useCallback(() => {
     if (!id) return;
@@ -139,7 +156,7 @@ export default function EditOrganization() {
     const phoneError = intlPhoneProblem(ownerPhone.iso, ownerPhone.number, { required: true });
     if (phoneError) e.owner_whatsapp = phoneError;
     if (hasPassword) {
-      if (ownerPassword.length < 6) e.owner_password = 'Password must be at least 6 characters.';
+      if (ownerPassword.length < 8) e.owner_password = 'Password must be at least 8 characters.';
       if (ownerPassword !== ownerConfirmPassword) e.owner_confirm = 'Passwords do not match.';
     }
     return { ...e, ...addressErrors(address) };
@@ -158,6 +175,16 @@ export default function EditOrganization() {
 
       const ownerWhatsapp = formatIntlPhone(ownerPhone.iso, ownerPhone.number);
       const hasWhatsapp = ownerWhatsapp !== '';
+
+      // Name, email and WhatsApp No are checked before anything is saved (QA B2).
+      const taken = await orgFormConflicts({
+        orgName, orgId: id, email: ownerEmail, whatsapp: ownerWhatsapp, ownerUserId,
+      });
+      if (Object.keys(taken).length) {
+        setErrors(taken);
+        toast.warning('Some details are already in use. Please check the highlighted fields.');
+        return;
+      }
 
       if (hasEmail || hasPassword || hasWhatsapp) {
         if (ownerUserId) {
@@ -194,6 +221,8 @@ export default function EditOrganization() {
       toast.success('Organization updated successfully.');
       router.push('/superadmin/organizations');
     } catch (err) {
+      const fieldError = fieldErrorFrom(err);
+      if (fieldError) setErrors(fieldError);
       toast.warning(err?.message || 'Failed to update organization. Please try again.');
     } finally {
       setSubmitting(false);
@@ -236,13 +265,14 @@ export default function EditOrganization() {
               {/* Left column: Org Name + Logo stacked */}
               <div className={s.formGroupStack}>
                 <div className={s.formGroup}>
-                  <label className={s.label}>Organization Name <span className={s.required}>*</span></label>
-                  <input
+                  <label className={s.label} htmlFor="org-name">Organization Name <span className={s.required}>*</span></label>
+                  <input id="org-name" aria-invalid={errors.org_name ? 'true' : undefined}
                     className={s.input}
                     type="text"
                     placeholder="Enter organization name"
                     value={orgName}
-                    onChange={e => setOrgName(e.target.value)}
+                    onChange={e => { setOrgName(e.target.value); clearError('org_name'); }}
+                    onBlur={() => checkTakenOnBlur(setErrors, 'org_name', { orgName, orgId: id })}
                     autoComplete="off"
                   />
                   {errors.org_name && <span className={s.errorMsg}>{errors.org_name}</span>}
@@ -274,10 +304,8 @@ export default function EditOrganization() {
               <div className={s.formGroup}>
                 <label className={s.label}>
                   Industry Type
-                  {industryTypeIds.length > 0 && (
-                    <span className={s.coursesBadge}>{industryTypeIds.length} selected</span>
-                  )}
                 </label>
+                <SelectedIndustryTypes industryTypes={industryTypes} selectedIds={industryTypeIds} />
                 <IndustryTypeTree
                   industryTypes={industryTypes}
                   setIndustryTypes={setIndustryTypes}
@@ -296,7 +324,7 @@ export default function EditOrganization() {
             <div className={s.sectionHeaderLeft}>{AddressIcon} Address</div>
           </div>
           <div className={s.sectionBody}>
-            <OrgAddressFields address={address} setAddress={setAddress} errors={errors} s={s}
+            <OrgAddressFields address={address} setAddress={changeAddress} errors={errors} s={s}
               onCountryChange={followAddressCountry} />
           </div>
         </div>
@@ -312,27 +340,28 @@ export default function EditOrganization() {
             </p>
             <div className={s.formRow}>
               <div className={s.formGroup}>
-                <label className={s.label}>Email</label>
-                <input
+                <label className={s.label} htmlFor="owner-email">Email</label>
+                <input id="owner-email" aria-invalid={errors.owner_email ? 'true' : undefined}
                   className={s.input}
                   type="email"
                   placeholder="owner@organization.com"
                   value={ownerEmail}
-                  onChange={e => setOwnerEmail(e.target.value)}
+                  onChange={e => { setOwnerEmail(e.target.value); clearError('owner_email'); }}
+                  onBlur={() => checkTakenOnBlur(setErrors, 'owner_email', { email: ownerEmail, ownerUserId })}
                   autoComplete="off"
                 />
                 {errors.owner_email && <span className={s.errorMsg}>{errors.owner_email}</span>}
               </div>
-              <OwnerWhatsAppField phone={ownerPhone} setPhone={setOwnerPhone} error={errors.owner_whatsapp} s={s} />
+              <OwnerWhatsAppField phone={ownerPhone} setPhone={changePhone} error={errors.owner_whatsapp} s={s} />
             </div>
             <div className={s.formRow}>
               <div className={s.formGroup}>
-                <label className={s.label}>New Password</label>
-                <PasswordInput
+                <label className={s.label} htmlFor="owner-password">New Password</label>
+                <PasswordInput id="owner-password" aria-invalid={errors.owner_password ? 'true' : undefined}
                   className={s.input}
                   placeholder="Leave blank to keep current password"
                   value={ownerPassword}
-                  onChange={e => setOwnerPassword(e.target.value)}
+                  onChange={e => { setOwnerPassword(e.target.value); clearError('owner_password', 'owner_confirm'); }}
                   readOnly={pwReadOnly}
                   onFocus={() => setPwReadOnly(false)}
                   autoComplete="new-password"
@@ -340,12 +369,12 @@ export default function EditOrganization() {
                 {errors.owner_password && <span className={s.errorMsg}>{errors.owner_password}</span>}
               </div>
               <div className={s.formGroup}>
-                <label className={s.label}>Confirm New Password</label>
-                <PasswordInput
+                <label className={s.label} htmlFor="owner-confirm-password">Confirm New Password</label>
+                <PasswordInput id="owner-confirm-password" aria-invalid={errors.owner_confirm ? 'true' : undefined}
                   className={s.input}
                   placeholder="Re-enter new password"
                   value={ownerConfirmPassword}
-                  onChange={e => setOwnerConfirmPassword(e.target.value)}
+                  onChange={e => { setOwnerConfirmPassword(e.target.value); clearError('owner_confirm'); }}
                   readOnly={confirmPwReadOnly}
                   onFocus={() => setConfirmPwReadOnly(false)}
                   autoComplete="new-password"

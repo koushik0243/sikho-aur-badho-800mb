@@ -2,11 +2,13 @@
 
 import { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { useRouter } from 'next/navigation';
 import {
   loginUser,
   setAuthView,
   selectAuthLoading,
   selectAuthError,
+  selectAuthNotice,
   selectLoginAttempts,
   selectMaxLoginAttempts,
   clearError,
@@ -34,8 +36,10 @@ function EyeOnIcon() {
 
 export default function LoginForm() {
   const dispatch = useDispatch();
+  const router = useRouter();
   const loading = useSelector(selectAuthLoading);
   const error = useSelector(selectAuthError);
+  const notice = useSelector(selectAuthNotice); // e.g. "Your password has been changed…"
   const attempts = useSelector(selectLoginAttempts);
   const maxAttempts = useSelector(selectMaxLoginAttempts);
   const isLocked = attempts >= maxAttempts;
@@ -57,8 +61,15 @@ export default function LoginForm() {
   return (
     <div className={styles.formBox}>
       {/* Brand Logo */}
-      <img src="/logo.png" alt="sikhoaurbadho" className={styles.logoImg} />
+      <img src="/logo.png" alt="SikhoAurBadho" className={styles.logoImg} />
       <p className={styles.tagline}>Sign in to continue</p>
+
+      {notice && !hasError && (
+        <div className={styles.infoBox} role="status">
+          <span>ℹ️</span>
+          <span>{notice}</span>
+        </div>
+      )}
 
       {hasError && (
         <div className={styles.errorBanner} role="alert">
@@ -118,7 +129,7 @@ export default function LoginForm() {
           <button
             type="button"
             className={styles.link}
-            onClick={() => dispatch(setAuthView('forgotPassword'))}
+            onClick={() => router.push('/forgot-password')}
           >
             Forgot Password?
           </button>
@@ -129,7 +140,7 @@ export default function LoginForm() {
           className={`${styles.btn} ${hasError ? styles.btnError : styles.btnPrimary}`}
           disabled={loading || isLocked}
         >
-          {loading ? 'Signing in…' : isLocked ? 'Account Locked' : hasError ? 'Try Again' : 'Sign In'}
+          {loading ? 'Signing in…' : isLocked ? 'Account Locked' : 'Sign In'}
         </button>
       </form>
 

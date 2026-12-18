@@ -1,38 +1,53 @@
-import OpenAI from 'openai';
 import AptitudeAttempt from './aptitude_attempt.model.js';
+import AptitudeStart from './aptitude_start.model.js';
 import AptitudeQuestion from '../aptitude_questions/aptitude_question.model.js';
+import { scoreAnswer } from '../_helpers/answerScoring.js';
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const MAX_TEST_SECONDS = 86400;
+const conflict = (message) => Object.assign(new Error(message), { statusCode: 409 });
+const elapsedSince = (startedAt, now = Date.now()) =>
+  Math.min(MAX_TEST_SECONDS, Math.max(0, Math.floor((now - new Date(startedAt).getTime()) / 1000)));
 
-async function evaluateAnswer(questionText, originalAnswer, userAnswer, maxScore) {
-  if (!userAnswer?.trim()) {
-    return { score: 0, feedback: 'No answer provided.' };
-  }
-  try {
-    const res = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      max_tokens: 120,
-      response_format: { type: 'json_object' },
-      messages: [
-        {
-          role: 'system',
-          content: 'You are an aptitude test evaluator. Return JSON only. Be lenient with grammar — answers are voice-transcribed. Questions are in Hindi; the student may answer in Hindi or English — judge the meaning, not the language or script. Write the feedback in Hindi (Devanagari).',
-        },
-        {
-          role: 'user',
-          content: `Rate this answer from 0 to 10.\n\nQuestion: ${questionText}\nExpected Answer: ${originalAnswer || '(no reference answer provided)'}\nStudent Answer: ${userAnswer}\n\nRubric:\n10 = fully correct and complete, matches the expected answer's meaning\n7-9 = mostly correct, minor gaps\n4-6 = partially correct, shows understanding\n1-3 = minimal relevant content\n0 = wrong, off-topic, or empty\n\nReturn: {"rating": <0-10>, "feedback": "<one concise sentence>"}`,
-        },
-      ],
-    });
-    const parsed = JSON.parse(res.choices[0].message.content);
-    const rating = Math.min(10, Math.max(0, Number(parsed.rating) || 0));
-    return {
-      score: Math.round((rating / 10) * maxScore * 10) / 10,
-      feedback: String(parsed.feedback || '').slice(0, 200),
-    };
-  } catch {
-    return { score: 0, feedback: 'Evaluation unavailable.' };
-  }
+/**
+ * The learner's start of a course's aptitude test (QA G5/C15): { startedAt, elapsedSec } — the
+ * seconds the server counts since it started — or null when it hasn't been started.
+ */
+export async function getTestStart({ userId, courseId }) {
+  const start = await AptitudeStart.findOne({ userId, courseId }).lean();
+  if (!start || start.submittedAt) return null;
+  return { startedAt: start.startedAt, elapsedSec: elapsedSince(start.startedAt) };
+}
+
+/**
+ * Starts the test — or returns the start already recorded, so reopening the page resumes the
+ * same clock. Refused (409) once the test was taken: it is taken once.
+ */
+export async function startTest({ userId, courseId }) {
+  if (await AptitudeAttempt.exists({ userId, courseId })) throw conflict('You have already taken this aptitude test.');
+  const start = await AptitudeStart.findOneAndUpdate(
+    { userId, courseId },
+    { $setOnInsert: { startedAt: new Date(), submittedAt: null } },
+    { upsert: true, returnDocument: 'after' },
+  ).lean();
+  if (start.submittedAt) throw conflict('You have already taken this aptitude test.');
+  return { startedAt: start.startedAt, elapsedSec: elapsedSince(start.startedAt) };
+}
+
+/**
+ * Claims the one submission of the test. Returns the seconds since it started (null when it
+ * was started before start times were recorded). Throws 409 when it was already submitted.
+ */
+async function claimSubmission({ userId, courseId }) {
+  if (await AptitudeAttempt.exists({ userId, courseId })) throw conflict('You have already taken this aptitude test.');
+  const now = new Date();
+  const claimed = await AptitudeStart.findOneAndUpdate(
+    { userId, courseId, submittedAt: null },
+    { $set: { submittedAt: now } },
+    { returnDocument: 'before' },
+  ).lean();
+  if (claimed) return elapsedSince(claimed.startedAt, now.getTime());
+  if (await AptitudeStart.exists({ userId, courseId })) throw conflict('This aptitude test was already submitted.');
+  return null; // no start record (opened before start times were recorded): one submit still allowed
 }
 
 function computeLevel(score) {
@@ -44,6 +59,19 @@ function computeLevel(score) {
 export const submitAttempt = async ({ userId, courseId, answers, timeTakenSec = null }) => {
   const n = answers.length;
   if (n === 0) throw new Error('No answers submitted.');
+  // Taken once (QA G5/C15); the time taken is the server's, from the recorded start.
+  const serverSeconds = await claimSubmission({ userId, courseId });
+  try {
+    return await evaluateAndSave({ userId, courseId, answers, timeTakenSec: serverSeconds ?? timeTakenSec });
+  } catch (err) {
+    // Not saved: let the learner send the answers again.
+    await AptitudeStart.updateOne({ userId, courseId }, { $set: { submittedAt: null } }).catch(() => {});
+    throw err;
+  }
+};
+
+async function evaluateAndSave({ userId, courseId, answers, timeTakenSec }) {
+  const n = answers.length;
 
   // Look up question text + the expected answer server-side — never trust these
   // from the client, since the learner must not be able to see/tamper with the
@@ -70,7 +98,9 @@ export const submitAttempt = async ({ userId, courseId, answers, timeTakenSec = 
   });
 
   const evaluations = await Promise.all(
-    withMax.map(a => evaluateAnswer(a.questionText, a.originalAnswer, a.userAnswer, a.maxScore))
+    withMax.map(a => scoreAnswer({
+      kind: 'aptitude', questionText: a.questionText, expectedAnswer: a.originalAnswer, userAnswer: a.userAnswer, maxScore: a.maxScore,
+    }))
   );
 
   const evaluated = withMax.map((a, i) => ({
@@ -93,7 +123,7 @@ export const submitAttempt = async ({ userId, courseId, answers, timeTakenSec = 
   });
 
   return attempt;
-};
+}
 
 export const listAttempts = async ({ userId, courseId }) => {
   const query = { userId };

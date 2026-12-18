@@ -165,3 +165,10 @@
   .actions { padding-top: 0; }
   .items li { flex-direction: column; gap: 2px; }
 }
+
+/* Older orders: how they were paid, before the method was recorded. */
+.hint.hint {
+  margin: 0;
+  font-size: 12.5px !important;
+  color: #64748b;
+}

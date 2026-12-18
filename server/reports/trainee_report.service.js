@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import { REPORT_TIMEZONE, startOfDayIST } from './report.service.js';
+import { loadCompletionFacts, topicKind } from '../progress/course_progress.js';
+import { attemptPct } from '../course_completions/certificate_score.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -25,18 +27,9 @@ function monthsBetween(first, last) {
   return out;
 }
 const pct = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : 0);
-export const topicKind = (t) => {
-  const vt = String(t.video_type || '').toLowerCase().trim();
-  if (vt === 'zoom_link') return 'zoom';
-  if (vt === 'quiz' || vt === 'assignment') return vt;
-  return 'lesson';
-};
-// An attempt's score in %: totalScore out of the answers' max marks.
-export const attemptPct = (a) => {
-  const max = (a.answers || []).reduce((s, x) => s + (Number(x.maxScore) || 0), 0);
-  const score = Number(a.totalScore) || 0;
-  return max > 0 ? Math.min(100, (score / max) * 100) : score;
-};
+// Topic kinds and attempt scores are read the same way everywhere — kept here under their
+// old names for the reports that import them from this file.
+export { topicKind, attemptPct };
 
 /**
  * Enrollments (optionally assigned in a period / one organization / one course)
@@ -79,36 +72,20 @@ export async function loadEnrollments({ from, to, orgId, courseId, userId } = {}
   const orgIds = [...new Set(enrollments.map(e => String(e.organizationId)).filter(Boolean))].map(id => new ObjectId(id));
   const liveUserIds = [...new Set(enrollments.map(e => String(e.userId)))].map(id => new ObjectId(id));
 
-  const [courses, orgs, chapters, topics, progress, attempts, completions] = await Promise.all([
+  // Completion (progress % and completed) comes from the one rule every screen uses
+  // (progress/course_progress.js); the facts also carry the live chapters and topics.
+  const [courses, orgs, facts, progress, attempts] = await Promise.all([
     db.collection('courses').find({ _id: { $in: courseIds } }).project({ title: 1 }).toArray(),
     db.collection('organizations').find({ _id: { $in: orgIds } }).project({ org_name: 1 }).toArray(),
-    db.collection('chapters').find({ courseId: { $in: courseIds }, deletedAt: null, status: { $ne: 'inactive' } })
-      .project({ courseId: 1, title: 1, order: 1 }).sort({ order: 1 }).toArray(),
-    db.collection('topics').find({ courseId: { $in: courseIds }, deletedAt: null })
-      .project({ courseId: 1, chapterId: 1, video_type: 1, videoUrl: 1 }).toArray(),
+    loadCompletionFacts({ userIds: liveUserIds, courseIds }),
     db.collection('progresses').find({ userId: { $in: liveUserIds }, courseId: { $in: courseIds } })
       .project({ userId: 1, courseId: 1, topicId: 1, completed: 1, percentage: 1, updatedAt: 1 }).toArray(),
     db.collection('quiz_attempts').find({ userId: { $in: liveUserIds }, courseId: { $in: courseIds } })
       .project({ userId: 1, courseId: 1, chapterId: 1, topicId: 1, totalScore: 1, passed: 1, createdAt: 1, 'answers.maxScore': 1 }).toArray(),
-    db.collection('course_completions').find({ userId: { $in: liveUserIds }, courseId: { $in: courseIds } })
-      .project({ userId: 1, courseId: 1, completedAt: 1 }).toArray(),
   ]);
+  const { chapters, topics } = facts;
   const courseTitle = new Map(courses.map(c => [String(c._id), c.title || 'Untitled course']));
   const orgName = new Map(orgs.map(o => [String(o._id), o.org_name || 'Unnamed organization']));
-
-  // Course content as the learner player shows it: live chapters' topics.
-  const liveChapter = new Set(chapters.map(c => String(c._id)));
-  const content = new Map(); // courseId → { lessons:Set, quizzes:Set }
-  const chapterOfTopic = new Map();
-  for (const t of topics) {
-    if (!liveChapter.has(String(t.chapterId))) continue;
-    const c = content.get(String(t.courseId)) || { lessons: new Set(), quizzes: new Set() };
-    const kind = topicKind(t);
-    if (kind === 'lesson' && t.videoUrl) c.lessons.add(String(t._id));
-    if (kind === 'quiz') c.quizzes.add(String(t._id));
-    content.set(String(t.courseId), c);
-    chapterOfTopic.set(String(t._id), String(t.chapterId));
-  }
 
   // Per learner + course: lessons watched, quizzes passed, last activity, best quiz score per quiz.
   const key = (u, c) => `${u}|${c}`;
@@ -136,22 +113,16 @@ export async function loadEnrollments({ from, to, orgId, courseId, userId } = {}
     a.best.set(tid, Math.max(a.best.get(tid) ?? 0, attemptPct(q)));
     a.last = Math.max(a.last, new Date(q.createdAt).getTime() || 0);
   }
-  const completedAt = new Map(completions.map(c => [key(c.userId, c.courseId), c.completedAt]));
-
   // ── Status per enrollment ─────────────────────────────
   const rows = enrollments.map(e => {
     const u = users.get(String(e.userId));
-    const c = content.get(String(e.courseId)) || { lessons: new Set(), quizzes: new Set() };
     const a = acts.get(key(e.userId, e.courseId));
-    const watched = a ? [...c.lessons].filter(id => a.watched.has(id)).length : 0;
-    const passed = a ? [...c.quizzes].filter(id => a.passed.has(id)).length : 0;
-    const items = c.lessons.size + c.quizzes.size;
-    const record = completedAt.get(key(e.userId, e.courseId));
-    const verified = c.quizzes.size > 0 && watched === c.lessons.size && passed === c.quizzes.size;
+    const course = facts.progressOf(e.userId, e.courseId);
+    const record = facts.certificateOf(e.userId, e.courseId)?.completedAt;
     const lastActivity = a?.last ? new Date(a.last) : null;
     const assignedAt = new Date(e.attemptedAt);
     let status;
-    if (record || verified) status = 'completed';
+    if (course.completed) status = 'completed';
     else if (lastActivity && now - lastActivity.getTime() < DROPOUT_DAYS * DAY_MS) status = 'in_progress';
     else if (!lastActivity && now - assignedAt.getTime() < DROPOUT_DAYS * DAY_MS) status = 'not_started';
     else status = 'dropout';
@@ -165,7 +136,7 @@ export async function loadEnrollments({ from, to, orgId, courseId, userId } = {}
       courseId: String(e.courseId),
       course: courseTitle.get(String(e.courseId)) || 'Deleted course',
       enrolledAt: assignedAt,
-      progress: status === 'completed' ? 100 : (items ? Math.round(((watched + passed) / items) * 100) : 0),
+      progress: course.percent,
       status,
       lastActivity,
       // saved completion record, or (verified) when the last quiz was passed

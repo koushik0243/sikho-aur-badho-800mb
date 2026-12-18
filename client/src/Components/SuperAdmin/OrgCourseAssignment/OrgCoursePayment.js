@@ -17,16 +17,13 @@ import {
   EMPTY_BILLING, billingFromOrg, billingErrors, previewOrder, PROMO_CODE_RE,
 } from '../../../lib/orderBilling';
 import { BillingFields, DiscountFields } from './OrderBillingFields';
+import { paymentDetailsPlaceholder, usePaymentMethods } from '../../../lib/paymentMethods';
 import p from './OrgCoursePayment.module.css';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
 
 const LIST_PATH = '/superadmin/organization-course-assignment';
-const PAYMENT_MODES = [
-  { value: 'online',  label: 'Online' },
-  { value: 'offline', label: 'Offline' },
-];
 const MAX_DETAILS = 2000;
 const NO_DISCOUNT = { type: 'none', value: '', promoCode: '' };
 
@@ -52,8 +49,9 @@ export default function OrgCoursePayment() {
   const draftJson = useSyncExternalStore(noSubscribe, draftSnapshot, () => null);
   const draft = useMemo(() => (draftJson ? JSON.parse(draftJson) : null), [draftJson]);
 
-  const [mode, setMode]           = useState('');
+  const [method, setMethod]       = useState('');   // a master-list payment method's slug
   const [details, setDetails]     = useState('');
+  const { options: methodOptions, loading: methodsLoading } = usePaymentMethods();
   const [billing, setBilling]     = useState(EMPTY_BILLING);
   const [billingLoaded, setBillingLoaded] = useState(false);
   const [saveToOrg, setSaveToOrg] = useState(true);
@@ -101,6 +99,8 @@ export default function OrgCoursePayment() {
   }) : null), [draft, gstRates, billing.state, discount, promo]);
   const courseAmount = summary?.courseAmount || 0;
   const off = { amount: summary?.discount_amount || 0, error: summary?.discountError || '' };
+  // Shown live once a value is typed (QA B12).
+  const discountShownError = errors.discount || (String(discount.value ?? '').trim() !== '' ? off.error : '');
   const supplyType = summary?.supplyType || 'intra';
 
   const goBack = () => router.push(draft?.returnPath || LIST_PATH);
@@ -118,7 +118,7 @@ export default function OrgCoursePayment() {
     if (Object.keys(billErrs).length) e.billing = true;
     if (off.error) e.discount = off.error;
     if (promoError) e.promo = promoError;
-    if (!mode) e.mode = 'Please select a payment mode.';
+    if (!method) e.mode = 'Please select a payment method.';
     if (!details.trim()) e.details = 'Please enter the payment details.';
     else if (details.trim().length > MAX_DETAILS) e.details = `Payment details can be at most ${MAX_DETAILS} characters.`;
     return e;
@@ -142,7 +142,7 @@ export default function OrgCoursePayment() {
       await apiServiceHandler('POST', 'order/purchase-courses', {
         orgId: draft.orgId,
         items: draft.items.map(i => ({ courseId: i.courseId, learners: i.learners })),
-        paymentMode: mode,
+        paymentMethod: method,
         paymentDetails: details.trim(),
         billing: { ...billing, gst_no: billing.gst_no.replace(/\s/g, '').toUpperCase() },
         discount: { type: discount.type, value: Number(discount.value) || 0, promoCode: promo },
@@ -239,7 +239,7 @@ export default function OrgCoursePayment() {
               <DiscountFields
                 value={discount}
                 onChange={setDiscountField}
-                errors={{ value: errors.discount, promoCode: errors.promo || promoError }}
+                errors={{ value: discountShownError, promoCode: errors.promo || promoError }}
                 disabled={submitting}
                 amountText={off.amount > 0 ? `${formatPrice(off.amount)} off the course amount of ${formatPrice(courseAmount)}.` : ''}
               />
@@ -278,14 +278,14 @@ export default function OrgCoursePayment() {
             <div className={p.fields}>
               <div className={p.field}>
                 <label className={p.label} htmlFor="payment-mode">
-                  Payment Mode <span className={p.req} aria-hidden="true">*</span>
+                  Payment Method <span className={p.req} aria-hidden="true">*</span>
                 </label>
-                <select id="payment-mode" className={p.select} value={mode} required aria-required="true"
+                <select id="payment-mode" className={p.select} value={method} required aria-required="true"
                   aria-invalid={Boolean(errors.mode) || undefined}
-                  onChange={e => { setMode(e.target.value); setErrors(prev => ({ ...prev, mode: undefined })); }}
+                  onChange={e => { setMethod(e.target.value); setErrors(prev => ({ ...prev, mode: undefined })); }}
                   disabled={submitting}>
-                  <option value="">— Select payment mode —</option>
-                  {PAYMENT_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  <option value="">{methodsLoading ? 'Loading methods…' : '— Select payment method —'}</option>
+                  {methodOptions.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </select>
                 {errors.mode && <p className={p.error}>{errors.mode}</p>}
               </div>
@@ -296,9 +296,7 @@ export default function OrgCoursePayment() {
                 </label>
                 <textarea id="payment-details" className={p.textarea} rows={4} required aria-required="true"
                   aria-invalid={Boolean(errors.details) || undefined}
-                  placeholder={mode === 'offline'
-                    ? 'e.g. Cheque no., bank, date received'
-                    : 'e.g. Transaction / UPI reference no., date'}
+                  placeholder={paymentDetailsPlaceholder(method)}
                   maxLength={MAX_DETAILS}
                   value={details}
                   onChange={e => { setDetails(e.target.value); setErrors(prev => ({ ...prev, details: undefined })); }}

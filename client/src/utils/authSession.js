@@ -1,22 +1,33 @@
 // Login-session utilities shared by all three portals (SuperAdmin, StoreOwner, Learner).
 //
-// A login lasts exactly as long as its token: the server issues it with an expiry (JWT
-// `exp`, JWT_EXPIRE on the server). There is no inactivity timeout and closing the
-// browser does not sign anyone out. Every action in a portal (each request, click, form
-// submit, key press and page navigation — see hooks/useAuthGuard.js and
-// service/apiService.js) first checks the stored token: when it is missing or expired,
-// the user is signed out and sent to the login page.
+// The login itself lives in httpOnly cookies the API sets (server/_helpers/loginSession.js):
+// page scripts never see a token, so a script injected into a page can't steal one. The
+// browser sends the cookies with every API call (lib/apiCredentials.js); an access token
+// that ran out is renewed there without the user noticing.
 //
-// The token lives in localStorage (many pages read it directly from there for one-off
-// requests).
+// What this tab keeps (localStorage 'authSession', no secret) is only a marker of the
+// sign-in: its public id, the account, when it ends, and for a super admin's "Log in as"
+// tab the cookie slot that tab uses (lib/tabSession.js keeps it in that tab only).
+// A sign-in lasts until its end time (JWT_EXPIRE on the server). There is no inactivity
+// timeout and closing the browser does not sign anyone out. Every action in a portal (each
+// request, click, form submit, key press and page navigation — see hooks/useAuthGuard.js and
+// service/apiService.js) first checks the marker: when it is missing or past its end, the
+// user is signed out and sent to the login page.
 
-const AUTH_LOCAL_KEYS = ['adminToken', 'BHARAT_TOKEN', 'authUser', 'authUserType'];
+import { API_URL } from '../lib/constant';
+
+const SESSION_KEY = 'authSession';
+// adminToken / BHARAT_TOKEN: where logins were kept before the cookies; cleared on sign-out.
+const AUTH_LOCAL_KEYS = [SESSION_KEY, 'authUser', 'authUserType', 'adminToken', 'BHARAT_TOKEN'];
 // Left behind by the removed 30-minute inactivity rule; cleared on sign-out.
 const LEGACY_LOCAL_KEYS = ['lastActivityAt'];
 const LEGACY_SESSION_KEYS = ['sessionAlive'];
 
-// Treat the token as expired a little early, so a request never leaves with seconds to go.
+// Treat the sign-in as over a little early, so a request never leaves with seconds to go.
 const EXPIRY_SKEW_MS = 5 * 1000;
+
+/** Header naming a "Log in as" tab's cookie slot (server/_helpers/loginSession.js). */
+export const SLOT_HEADER = 'X-Auth-Slot';
 
 // Pages that need a login. Anything else (login, signup, impersonate hand-off, …) is public.
 const PORTAL_PATH = /^\/(superadmin|storeowner|learner|creator)(\/|$)/;
@@ -30,92 +41,101 @@ export function isPortalPage() {
   return PORTAL_PATH.test(path) && !PUBLIC_PORTAL_PATH.test(path);
 }
 
-/** This tab's stored login token (without "Bearer "), or null. */
-export function getStoredToken() {
+/**
+ * @typedef {{ id: string, account: string, userType: string, viewAsOwner: boolean,
+ *             expiresAt: number|null, slot?: string }} SessionMarker
+ */
+
+/** This tab's sign-in marker, or null when it holds none. */
+export function currentSession() {
   if (typeof window === 'undefined') return null;
-  const raw = localStorage.getItem('adminToken') || localStorage.getItem('BHARAT_TOKEN');
-  if (!raw || raw === 'undefined' || raw === 'null') return null;
-  const token = String(raw).trim().replace(/^"|"$/g, '');
-  return (token.startsWith('Bearer ') ? token.slice(7).trim() : token) || null;
-}
-
-/** When the token expires (ms since epoch), from its `exp` claim; null if it carries none. */
-export function tokenExpiresAt(token) {
   try {
-    const part = String(token || '').split('.')[1];
-    if (!part) return null;
-    const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
-    return Number.isFinite(payload?.exp) ? payload.exp * 1000 : null;
-  } catch {
-    return null; // not a readable JWT — the server will judge it
-  }
-}
-
-/** A token's claims (not verified — the server does that), or null. */
-export function tokenClaims(token = getStoredToken()) {
-  try {
-    const part = String(token || '').split('.')[1];
-    return part ? JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) : null;
+    const marker = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return marker?.id && marker.account ? marker : null;
   } catch {
     return null;
   }
 }
 
-/** The account a token belongs to (its `_id` claim), or null. */
-function tokenAccount(token) {
-  const id = tokenClaims(token)?._id;
-  return id ? String(id) : null;
+/** The signed-in account's id, or null. */
+export const currentAccountId = () => currentSession()?.account || null;
+
+/**
+ * The marker for a login response: user fields + session { id, expiresAt, slot? }.
+ * @returns {SessionMarker|null} null when the response carries no session
+ */
+export function markerFor(data) {
+  const session = data?.session;
+  if (!session?.id || !data?._id) return null;
+  return {
+    id: String(session.id),
+    account: String(data._id),
+    userType: String(data.user_type || ''),
+    viewAsOwner: Boolean(data.viewAsOwner),
+    expiresAt: Number.isFinite(session.expiresAt) ? session.expiresAt : null,
+    ...(session.slot ? { slot: String(session.slot) } : {}),
+  };
+}
+
+/** Stores the marker of a sign-in that just happened (its cookies were set by the server). */
+export function saveSession(data) {
+  const marker = markerFor(data);
+  if (!marker || typeof window === 'undefined') return null;
+  localStorage.setItem(SESSION_KEY, JSON.stringify(marker));
+  return marker;
 }
 
 /**
- * True when `to` is the other view of the same person as `from` ("Learn myself"): a store
- * owner switching to their learner view (viewAsOwner) or back. Not a different login.
+ * True when `to` is the other view of the same sign-in as `from` ("Learn myself": a store
+ * owner switching to their learner view or back): same sign-in id, other account.
  */
 export function isViewSwitch(from, to) {
-  const a = tokenClaims(from);
-  const b = tokenClaims(to);
-  if (!a?._id || !b?._id) return false;
-  return (Boolean(b.viewAsOwner) && String(b.viewAsOwner) === String(a._id))
-    || (Boolean(a.viewAsOwner) && String(a.viewAsOwner) === String(b._id));
+  return Boolean(from?.id && to?.id && from.id === to.id && from.account !== to.account);
 }
 
 /** True while this tab is a store owner's learner view (opened with "Switch to Learner view"). */
-export const inLearnerView = () => Boolean(tokenClaims()?.viewAsOwner);
+export const inLearnerView = () => Boolean(currentSession()?.viewAsOwner);
 
-/** Fired on window when renewStoredToken replaces this tab's token: detail { from, to }. */
-export const TOKEN_RENEWED_EVENT = 'auth:token-renewed';
+/** Headers that pick this tab's sign-in: a "Log in as" tab names its cookie slot. */
+export function authHeaders() {
+  const slot = currentSession()?.slot;
+  return slot ? { [SLOT_HEADER]: slot } : {};
+}
+
+/** Fired on window when renewSession replaces this tab's marker: detail { from, to }. */
+export const SESSION_RENEWED_EVENT = 'auth:session-renewed';
 
 /**
- * Stores a fresh token the server issued for the SAME account (e.g. after a learner
+ * Stores the marker of the SAME sign-in continuing with new details (e.g. after a learner
  * changed their sign-in email), and tells the session guard (hooks/useAuthGuard.js), which
- * would otherwise read a changed token as "someone else signed in" and end the session.
- * @returns {boolean} false (nothing stored) when the token is for another account
+ * would otherwise read a changed marker as "someone else signed in" and end the session.
+ * @returns {boolean} false (nothing stored) when it is another sign-in or account
  */
-export function renewStoredToken(token) {
+export function renewSession(data) {
   if (typeof window === 'undefined') return false;
-  const from = getStoredToken();
-  const account = tokenAccount(token);
-  if (!token || !account || account !== tokenAccount(from)) return false;
-  localStorage.setItem('adminToken', token);
-  window.dispatchEvent(new CustomEvent(TOKEN_RENEWED_EVENT, { detail: { from, to: token } }));
+  const from = currentSession();
+  const to = markerFor(data);
+  if (!from || !to || to.id !== from.id || to.account !== from.account) return false;
+  localStorage.setItem(SESSION_KEY, JSON.stringify(to));
+  window.dispatchEvent(new CustomEvent(SESSION_RENEWED_EVENT, { detail: { from, to } }));
   return true;
 }
 
-/** True once the token's expiry time has passed (false if it has no expiry). */
-export function isTokenExpired(token = getStoredToken()) {
-  const expiresAt = tokenExpiresAt(token);
-  return expiresAt !== null && Date.now() >= expiresAt - EXPIRY_SKEW_MS;
+/** True once the sign-in's end time has passed (false if it has none). */
+export function isSessionOver(marker = currentSession()) {
+  const end = marker?.expiresAt;
+  return Number.isFinite(end) && Date.now() >= end - EXPIRY_SKEW_MS;
 }
 
 /**
- * Why the stored login can't be used, or null when it can:
- *   'missing' — no token is stored (signed out, or storage was cleared)
- *   'expired' — the token's expiry time has passed
+ * Why this tab's sign-in can't be used, or null when it can:
+ *   'missing' — no sign-in is stored (signed out, or storage was cleared)
+ *   'expired' — the sign-in's end time has passed
  */
 export function sessionProblem() {
-  const token = getStoredToken();
-  if (!token) return 'missing';
-  if (isTokenExpired(token)) return 'expired';
+  const marker = currentSession();
+  if (!marker) return 'missing';
+  if (isSessionOver(marker)) return 'expired';
   return null;
 }
 
@@ -132,7 +152,18 @@ export const LOGOUT_REASONS = {
   missing: 'You are not signed in. Please sign in to continue.',
   invalid: 'Your session is no longer valid. Please sign in again.',
   changed: 'You signed in or out in another tab. Please sign in again to continue here.',
+  // The server refused the login because the account was suspended or deactivated.
+  inactive: 'Your account is not active. Please contact your administrator.',
 };
+
+/**
+ * The login-page reason for a 401 the server sent back for a sign-in we did have:
+ * 'inactive' when it said the account is not active, otherwise 'invalid'.
+ * @param {unknown} error  an axios error (or anything with response.data.message)
+ */
+export function reasonFor401(error) {
+  return /not active/i.test(String(error?.response?.data?.message || '')) ? 'inactive' : 'invalid';
+}
 
 // Set while the user signs out on purpose, so the checks below don't also report
 // "not signed in" for a request or click that happens on the way to the login page.
@@ -149,12 +180,30 @@ export function forceLogout(reason) {
   goToLogin(signingOut ? undefined : reason);
 }
 
-/** The user's own "Logout": clears the login and opens the login page (no message). */
+/**
+ * Tells the server to end this sign-in for good (POST /user/logout): its cookies are
+ * removed and its tokens stop working everywhere — a copy included. `keepalive` lets the
+ * request finish while the page moves on to the login screen.
+ * @param {Record<string, string>} [headers]  authHeaders() of the sign-in to end
+ */
+export function endSessionOnServer(headers = authHeaders()) {
+  try {
+    fetch(`${API_URL}/user/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      keepalive: true,
+    }).catch(() => { /* offline: the sign-in still ends on its own */ });
+  } catch { /* fetch unavailable */ }
+}
+
+/** The user's own "Logout": ends the login on the server, clears it here and opens the login page (no message). */
 export function signOut() {
   if (typeof window === 'undefined') return;
   signingOut = true;
+  endSessionOnServer();
   clearStoredSession();
-  if (window.location.pathname !== '/login') window.location.replace('/login');
+  if (!/^\/(login|forgot-password)\/?$/.test(window.location.pathname)) window.location.replace('/login');
 }
 
 /**
@@ -162,7 +211,7 @@ export function signOut() {
  * different, valid login that must not be wiped (the login page then follows that login).
  */
 export function goToLogin(reason) {
-  if (typeof window === 'undefined' || window.location.pathname === '/login') return;
+  if (typeof window === 'undefined' || /^\/(login|forgot-password)\/?$/.test(window.location.pathname)) return;
   window.location.href = loginPath(reason);
 }
 
@@ -196,8 +245,8 @@ export function afterLoginPath(next, dashboardRoute) {
 }
 
 /**
- * The check every portal action runs first. On a portal page with a missing or expired
- * token it signs the user out (login page) and returns false; otherwise true. Public pages
+ * The check every portal action runs first. On a portal page with a missing or ended
+ * sign-in it signs the user out (login page) and returns false; otherwise true. Public pages
  * (login, signup, …) always return true.
  */
 export function ensureActiveSession() {

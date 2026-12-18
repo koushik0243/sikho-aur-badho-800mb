@@ -74,7 +74,13 @@
 /* ── Two columns: cards + summary ───────────────────────────────────── */
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
 .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.aside { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* The summary stays in view beside the step cards while the page scrolls; when it is taller than
+   the screen it scrolls inside itself, so every part of it can still be reached. */
+.aside {
+  position: sticky; top: 74px; align-self: start; /* 58px top bar + 16px */
+  max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
 
 /* ── Step cards ─────────────────────────────────────────────────────── */
 .card {
@@ -317,7 +323,7 @@ textarea.control { height: auto; min-height: 76px; padding: 10px 12px; resize: v
 }
 @media (max-width: 1020px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
-  .aside { position: static; }
+  .aside { position: static; max-height: none; overflow: visible; }
   .items { max-height: none; }
 }
 @media (max-width: 720px) {
@@ -349,3 +355,13 @@ textarea.control { height: auto; min-height: 76px; padding: 10px 12px; resize: v
 }
 
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Collapsible step cards: the header toggles (and the chevron button, for the keyboard) */
+.cardHeadToggle { align-items: center; padding-bottom: 14px; cursor: pointer; user-select: none; }
+.cardHeadToggle .cardAside { margin-left: auto; padding-top: 0; }
+.cardChevronBtn { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.cardChevronBtn:hover { background: var(--teal-soft); color: var(--teal); }
+.cardChevronBtn:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+.cardChevron { transition: transform 0.2s ease; }
+.cardCollapsed .cardChevron { transform: rotate(-90deg); }
+.cardCollapsed .cardHeadToggle { padding-bottom: 14px; }

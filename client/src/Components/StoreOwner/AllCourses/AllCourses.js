@@ -10,6 +10,7 @@ import { useStoreCart } from '../../../lib/storeCart';
 import { CART_PATH, coursePrice, formatPrice } from '../Cart/cartFormat';
 import s from "./AllCourses.module.css";
 import StoreCourseCard from '../CourseTile/StoreCourseCard';
+import { currentAccountId } from '../../../utils/authSession';
 
 // Same icon set as Components/StoreOwner/MyCourses/MyCourses.js, for visual parity.
 const Icon = {
@@ -18,15 +19,6 @@ const Icon = {
   check:   <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
 };
 
-function getTokenUserId() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const token = localStorage.getItem('adminToken');
-    if (!token) return null;
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return payload._id || null;
-  } catch { return null; }
-}
 
 const PAGE_SIZE = 12;
 
@@ -55,7 +47,7 @@ export default function AllCoursesPage() {
     try {
       let effectiveOrgId = user?.orgId ? String(user.orgId) : null;
       if (!effectiveOrgId) {
-        const uid = user?._id || getTokenUserId();
+        const uid = user?._id || currentAccountId();
         if (uid) {
           const r = await apiServiceHandler('GET', `user/admin/edit/${uid}`);
           const rec = r?.data ?? r;
@@ -144,13 +136,16 @@ export default function AllCoursesPage() {
     if (levelFilter) {
       if ((c.level || '').toLowerCase() !== levelFilter.toLowerCase()) return false;
     }
+    // A course has several categories (catIds; older ones only catId) and sub-categories
+    // (subCatIds): it matches when any of them is ticked.
+    const idOf = v => String(v?._id ?? v ?? '');
     if (selectedCatIds.size > 0) {
-      const cat = c.catId?._id ? String(c.catId._id) : (c.catId ? String(c.catId) : '');
-      if (!selectedCatIds.has(cat)) return false;
+      const cats = [c.catId, ...(Array.isArray(c.catIds) ? c.catIds : [])].filter(Boolean).map(idOf);
+      if (!cats.some(id => selectedCatIds.has(id))) return false;
     }
     if (selectedSubIds.size > 0) {
-      const sub = c.subCatId?._id ? String(c.subCatId._id) : (c.subCatId ? String(c.subCatId) : '');
-      if (!selectedSubIds.has(sub)) return false;
+      const subs = (Array.isArray(c.subCatIds) ? c.subCatIds : []).filter(Boolean).map(idOf);
+      if (!subs.some(id => selectedSubIds.has(id))) return false;
     }
     return true;
   });
@@ -360,6 +355,8 @@ export default function AllCoursesPage() {
                   key={cId}
                   course={c}
                   action={cardAction(c)}
+                  showValidity
+                  purchased={owned}
                   footer={(
                     <span className={s.cardPriceRow}>
                       {coursePrice(c) > 0 ? (
@@ -368,7 +365,6 @@ export default function AllCoursesPage() {
                           <span className={s.cardPriceUnit}>per learner</span>
                         </>
                       ) : <span className={s.cardPriceUnit}>Price not set yet</span>}
-                      {owned && <span className={s.cardOwned}>{Icon.check} Purchased</span>}
                     </span>
                   )}
                 />

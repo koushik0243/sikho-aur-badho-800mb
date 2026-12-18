@@ -10,6 +10,7 @@ import sPage from './DesignationsList.module.css';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, TrashIcon, pageItems } from '../AdminKit/ListParts';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -49,12 +50,7 @@ const BASE = '/superadmin/designations';
 const LIMIT = 50;
 const SEARCH_DEBOUNCE_MS = 350;
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 export default function DesignationsList() {
   const router = useRouter();
@@ -98,7 +94,7 @@ export default function DesignationsList() {
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `designation/delete/${id}`)
       .then(() => {
-        toast.error('Designation deleted.');
+        toast.success('Designation deleted.');
         setSelected(prev => prev.filter(x => x !== id));
         fetchItems();
       })
@@ -115,7 +111,7 @@ export default function DesignationsList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `designation/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} designation${ids.length !== 1 ? 's' : ''} deleted.`); fetchItems(); })
+      .then(() => { toast.success(`${ids.length} designation${ids.length !== 1 ? 's' : ''} deleted.`); fetchItems(); })
       .catch(() => { toast.warning('Some deletes failed'); fetchItems(); });
   }
 

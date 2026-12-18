@@ -78,10 +78,12 @@ export default function ViewOrderSummary({ order, items, courseOrder, onBack }) 
         <div className={s.sumBody}>
           <dl className={s.facts}>
             <Fact label="Order no" mono>{orderNumber(order)}</Fact>
+            <Fact label="Reference" mono>{order.reference_no || '—'}</Fact>
+            {/* An invoice number exists only once the invoice is issued (paid); never reserved. */}
             <Fact label="Invoice no" mono>
               {order.invoice_id && order.invoice_no
                 ? <Link href={`/superadmin/payments/invoices/view/${order.invoice_id}`} className={`${s.factLink} ${s.mono}`}>{order.invoice_no}</Link>
-                : order.invoice_no ? `${order.invoice_no} (not issued yet)` : '—'}
+                : order.invoice_id ? 'Not issued yet (unpaid)' : paid ? '—' : 'Given once paid'}
             </Fact>
             <Fact label="Invoice date">{fmtDate(order.invoice_date)}</Fact>
             <Fact label="Financial year">{order.financial_year}</Fact>

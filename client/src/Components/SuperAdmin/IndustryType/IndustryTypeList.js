@@ -10,6 +10,7 @@ import sPage from "./IndustryTypeList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, TrashIcon, pageItems as pageButtons } from '../AdminKit/ListParts';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -43,12 +44,7 @@ const Icon = {
   ),
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function buildTree(items) {
   const map = {};
@@ -148,7 +144,7 @@ export default function IndustryTypeList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `industry-type/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} item${ids.length !== 1 ? 's' : ''} deleted.`); fetchItems(); })
+      .then(() => { toast.success(`${ids.length} item${ids.length !== 1 ? 's' : ''} deleted.`); fetchItems(); })
       .catch(() => toast.warning('Some deletes failed'));
   }
 

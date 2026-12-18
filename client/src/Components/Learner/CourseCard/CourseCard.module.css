@@ -231,3 +231,25 @@
 }
 /* An expired course's bar is muted: it shows where the learner stopped, not live progress. */
 .stage_expired .courseBar span { background: #98a2b3; }
+
+/* A card without its cover: the status chips sit at the top of the body instead. */
+.cardTop { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.cardMark { display: inline-flex; flex-shrink: 0; }
+.cardMark svg { width: 58px; height: 47px; display: block; }
+.cardChips { display: inline-flex; align-items: center; flex-wrap: nowrap; justify-content: flex-end; gap: 6px; margin-left: auto; min-width: 0; white-space: nowrap; } /* always one line, pinned to the top right */
+.cardChips .stageChip, .cardChips .certChip { white-space: nowrap; flex-shrink: 0; }
+.cardChips .stageChip, .cardChips .certChip { position: static; box-shadow: none; }
+
+/* Diagonal ribbon across the top right corner ("Purchased"). */
+.cornerRibbon {
+  position: absolute; top: 20px; right: -40px; z-index: 2;
+  width: 150px; padding: 5px 0;
+  transform: rotate(45deg); transform-origin: center;
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  background: linear-gradient(180deg, #19a974 0%, #0e8a5f 100%);
+  color: #fff; font-weight: 700; letter-spacing: 0.02em; line-height: 1.2;
+  box-shadow: 0 2px 6px rgba(14, 138, 95, 0.35);
+  pointer-events: none;
+}
+.cornerRibbon, .cornerRibbon * { font-size: 12.5px !important; }
+.cornerRibbon svg { width: 14px; height: 14px; flex-shrink: 0; }

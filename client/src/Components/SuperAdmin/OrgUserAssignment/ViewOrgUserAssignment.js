@@ -7,6 +7,7 @@ import SuperAdminShell from '../SuperAdminShell';
 import vpPage from "./ViewOrgUserAssignment.module.css";
 import ViewDetailRows, { capitalize } from '../ViewDetailRows';
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const vp = withAdminKit(vpPage);
@@ -22,12 +23,37 @@ const EditIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+/** One entry per course (a learner can hold several records for the same course), newest first. */
+function assignedCourses(assignments) {
+  const seen = new Map();
+  for (const a of assignments) {
+    const c = a?.courseId;
+    const key = String(c?._id ?? c ?? '');
+    if (!key || seen.has(key)) continue;
+    const removed = !c?._id || Boolean(c.deletedAt) || c.status === 'deleted';
+    const expired = Boolean(a.expiresAt) && new Date(a.expiresAt) < new Date();
+    seen.set(key, { key, title: c?.title || 'Deleted course', removed, expired, expiresAt: a.expiresAt });
+  }
+  return [...seen.values()];
 }
+
+function CourseList({ courses }) {
+  if (courses === null) return <span className={vp.courseNote}>Couldn&apos;t load the courses. Refresh the page to try again.</span>;
+  if (!courses.length) return null;
+  return (
+    <ol className={vp.courseList}>
+      {courses.map(c => (
+        <li key={c.key} className={c.removed ? `${vp.courseItem} ${vp.courseRemoved}` : vp.courseItem}>
+          <span className={vp.courseTitle}>{c.title}</span>
+          {c.removed && <span className={vp.courseTag}>Removed</span>}
+          {!c.removed && c.expired && <span className={vp.courseTag}>Expired {fmtDate(c.expiresAt)}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function fmtDate(val) { return formatDate(val, '—'); }
 
 export default function ViewOrgUserAssignment() {
   const router = useRouter();
@@ -35,6 +61,8 @@ export default function ViewOrgUserAssignment() {
   const [user, setUser]       = useState(null);
   const [orgName, setOrgName] = useState(null);
   const [loading, setLoading] = useState(true);
+  // undefined = loading, null = failed, [] = none assigned
+  const [courses, setCourses] = useState(undefined);
 
   useEffect(() => {
     if (!id) return;
@@ -57,6 +85,12 @@ export default function ViewOrgUserAssignment() {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
+    apiServiceHandler('GET', `course-assignment/list?userId=${id}&view=slim`)
+      .then(res => {
+        const list = res?.data ?? res;
+        setCourses(assignedCourses(Array.isArray(list) ? list : []));
+      })
+      .catch(() => setCourses(null));
   }, [id]);
 
   if (loading) return <SuperAdminShell activeSection="assign-user"><p className={vp.loadingText}>Loading…</p></SuperAdminShell>;
@@ -81,7 +115,8 @@ export default function ViewOrgUserAssignment() {
 
       <div className={vp.detailCard}>
 
-        <div className={vp.detailBody}>
+        {/* Two columns of details on wide screens (one on narrow); the courses get the full width below. */}
+        <div className={`${vp.detailBody} ${vp.twoColRows}`}>
           <ViewDetailRows s={vp} rows={[
               { label: 'Name', value: user.name },
               { label: 'Email', value: user.email },
@@ -93,6 +128,14 @@ export default function ViewOrgUserAssignment() {
               { label: 'Role', value: capitalize(user.orgRole) },
               { label: 'Status', value: capitalize(user.status) },
               { label: 'Assigned On', value: fmtDate(user.updatedAt || user.createdAt) },
+          ]} />
+        </div>
+        <div className={`${vp.detailBody} ${vp.courseSection}`}>
+          <ViewDetailRows s={vp} rows={[
+              {
+                label: courses?.length ? `Courses (${courses.length})` : 'Courses',
+                value: courses === undefined ? 'Loading…' : <CourseList courses={courses} />,
+              },
           ]} />
         </div>
       </div>

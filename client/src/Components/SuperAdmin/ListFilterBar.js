@@ -39,12 +39,15 @@ export function listFilterParams(filters, { orgParam, statusParam }) {
  *   onFilter: (key: string, value: string) => void,
  *   onClear: () => void, canClear: boolean,
  *   label: string,                       // aria-label, e.g. "Filter orders"
+ *   extraSelects?: Array<{ key: string, label: string, allLabel: string,
+ *     options: Array<{ value: string, label: string }> }>,   // more dropdowns after Status
  * }} props
  */
-export default function ListFilterBar({ orgs = null, statuses, statusLabel = 'Status', filters, onFilter, onClear, canClear, label }) {
+export default function ListFilterBar({ orgs = null, statuses, statusLabel = 'Status', filters, onFilter, onClear, canClear, label, extraSelects = [] }) {
+  const columns = (orgs ? 4 : 3) + extraSelects.length;
   return (
     <>
-      <div className={s.filterBar} role="search" aria-label={label} style={orgs ? undefined : { '--filter-cols': 3 }}>
+      <div className={s.filterBar} role="search" aria-label={label} style={columns === 4 ? undefined : { '--filter-cols': columns }}>
         {orgs && (
           <label className={s.filterField}>
             <span className={s.filterLabel}>Organization</span>
@@ -71,6 +74,15 @@ export default function ListFilterBar({ orgs = null, statuses, statusLabel = 'St
             {statuses.map(st => <option key={st.value} value={st.value}>{st.label}</option>)}
           </select>
         </label>
+        {extraSelects.map(x => (
+          <label key={x.key} className={s.filterField}>
+            <span className={s.filterLabel}>{x.label}</span>
+            <select className={s.filterControl} value={filters[x.key] || ''} onChange={e => onFilter(x.key, e.target.value)}>
+              <option value="">{x.allLabel}</option>
+              {x.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+        ))}
         <button type="button" className={s.btnClear} onClick={onClear} disabled={!canClear}>Clear</button>
       </div>
       {isDateRangeInvalid(filters) && <p className={s.filterError} role="alert">Date From must be on or before Date To.</p>}

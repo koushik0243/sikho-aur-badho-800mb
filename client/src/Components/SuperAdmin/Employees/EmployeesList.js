@@ -9,6 +9,7 @@ import ConfirmModal from '../ConfirmModal';
 import sPage from "./EmployeesList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -35,12 +36,7 @@ const TrashIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const LIMIT = 50;
 
@@ -66,24 +62,19 @@ export default function EmployeesList() {
 
   useEffect(() => { setPage(1); }, [debouncedSearch]);
 
+  // Learners with no course assigned, paged by the server — the same list and count as the
+  // dashboard's "Unassigned Learners" (QA A9; server/users/unassigned_learners.js).
   const fetchUsers = useCallback(() => {
     setLoading(true);
-    const params = new URLSearchParams({
-      page, limit: LIMIT,
-      user_type: 'employee',
-      orgRole: 'employee',
-    });
+    const params = new URLSearchParams({ page, limit: LIMIT });
     if (debouncedSearch) params.set('search', debouncedSearch);
-    apiServiceHandler('GET', `user/admin/list-pagination?${params}`)
+    apiServiceHandler('GET', `user/admin/unassigned-learners?${params}`)
       .then(res => {
-        const data = (Array.isArray(res?.data) ? res.data : []).filter(
-          u => u.user_type === 'employee' && u.orgRole === 'employee' && !u.orgId && !u.deletedAt
-        );
-        setUsers(data);
-        setTotal(data.length);
-        setTotalPages(Math.ceil(data.length / LIMIT) || 1);
+        setUsers(Array.isArray(res?.data) ? res.data : []);
+        setTotal(res?.total ?? 0);
+        setTotalPages(res?.totalPages ?? 1);
       })
-      .catch(() => setUsers([]))
+      .catch(err => { setUsers([]); setTotal(0); setTotalPages(1); toast.warning(err?.message || 'Could not load the learners.'); })
       .finally(() => setLoading(false));
   }, [page, debouncedSearch]);
 
@@ -94,7 +85,7 @@ export default function EmployeesList() {
     setConfirm({ show: false, id: null, name: '' });
     try {
       await apiServiceHandler('GET', `user/admin/delete/${id}`);
-      toast.error('User deleted.');
+      toast.success('User deleted.');
       fetchUsers();
     } catch {
       toast.warning('Failed to delete user.');
@@ -111,7 +102,7 @@ export default function EmployeesList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `user/admin/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} user${ids.length !== 1 ? 's' : ''} deleted.`); fetchUsers(); })
+      .then(() => { toast.success(`${ids.length} user${ids.length !== 1 ? 's' : ''} deleted.`); fetchUsers(); })
       .catch(() => toast.warning('Some deletes failed'));
   }
 
@@ -142,16 +133,16 @@ export default function EmployeesList() {
     <SuperAdminShell activeSection="employees">
       <ConfirmModal
         show={confirm.show}
-        title="Delete User"
-        message={`Delete "${confirm.name || 'this user'}"? This action cannot be undone.`}
+        title="Delete Learner"
+        message={`Delete "${confirm.name || 'this learner'}"? This action cannot be undone.`}
         confirmLabel="Delete"
         onConfirm={doDelete}
         onCancel={() => setConfirm({ show: false, id: null, name: '' })}
       />
       <ConfirmModal
         show={bulkConfirm}
-        title="Delete Selected Users"
-        message={`Delete ${selected.length} selected user${selected.length !== 1 ? 's' : ''}? This action cannot be undone.`}
+        title="Delete Selected Learners"
+        message={`Delete ${selected.length} selected learner${selected.length !== 1 ? 's' : ''}? This action cannot be undone.`}
         confirmLabel="Delete All"
         onConfirm={doBulkDelete}
         onCancel={() => setBulkConfirm(false)}
@@ -159,8 +150,8 @@ export default function EmployeesList() {
 
       <div className={s.pageHeader} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '12px' }}>
         <div>
-          <h1 className={s.pageTitle}>Users</h1>
-          <p className={s.pageSubtitle}>Employee accounts (unassigned)</p>
+          <h1 className={s.pageTitle}>Unassigned Learners</h1>
+          <p className={s.pageSubtitle}>Learners with no course assigned, with or without an organization</p>
         </div>
         <button className={s.btnAdd} onClick={() => router.push('/superadmin/employees/add')}>
           <PlusIcon />
@@ -190,6 +181,7 @@ export default function EmployeesList() {
                 <th>#</th>
                 <th style={{cursor:'pointer',userSelect:'none',whiteSpace:'nowrap'}} onClick={() => toggleSort('name')}>Name{sortArrow('name')}</th>
                 <th style={{cursor:'pointer',userSelect:'none',whiteSpace:'nowrap'}} onClick={() => toggleSort('email')}>Email{sortArrow('email')}</th>
+                <th style={{cursor:'pointer',userSelect:'none',whiteSpace:'nowrap'}} onClick={() => toggleSort('orgName')}>Organization{sortArrow('orgName')}</th>
                 <th>Status</th>
                 <th style={{cursor:'pointer',userSelect:'none',whiteSpace:'nowrap'}} onClick={() => toggleSort('createdAt')}>Created{sortArrow('createdAt')}</th>
                 <th>Actions</th>
@@ -197,9 +189,9 @@ export default function EmployeesList() {
             </thead>
             <tbody>
               {loading ? (
-                <SkeletonRows columns={7} />
+                <SkeletonRows columns={8} />
               ) : users.length === 0 ? (
-                <tr className={s.emptyRow}><td colSpan={7}><EmptyState>No users found.</EmptyState></td></tr>
+                <tr className={s.emptyRow}><td colSpan={8}><EmptyState>{debouncedSearch ? 'No learners match your search.' : 'Every learner has at least one course assigned.'}</EmptyState></td></tr>
               ) : sorted.map((u, idx) => (
                 <tr key={u._id} style={{ cursor: 'pointer' }} onClick={() => toggleOne(u._id)}>
                   <td className={s.checkTd} onClick={e => e.stopPropagation()}>
@@ -208,6 +200,7 @@ export default function EmployeesList() {
                   <td>{(page - 1) * LIMIT + idx + 1}</td>
                   <td>{u.name || '—'}</td>
                   <td>{u.email || '—'}</td>
+                  <td>{u.orgName ? `${u.orgName}${u.orgDeleted ? ' (deleted)' : ''}` : <span className={s.noOrg}>No organization</span>}</td>
                   <td>
                     {u.status === 'active'
                       ? <span className={s.badgeActive}>Active</span>
@@ -253,7 +246,7 @@ export default function EmployeesList() {
                 Delete Selected ({selected.length})
               </button>
             )}
-            <span><ResultCount from={from} to={to} total={total} singular="employee" plural="employees" /></span>
+            <span><ResultCount from={from} to={to} total={total} singular="learner" plural="learners" /></span>
           </div>
           <div className={s.paginationBtns}>
             <button className={s.pageBtn} disabled={page <= 1} onClick={() => setPage(p => p - 1)}>Previous</button>

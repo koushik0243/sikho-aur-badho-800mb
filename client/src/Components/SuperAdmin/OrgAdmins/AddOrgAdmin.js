@@ -51,8 +51,8 @@ export default function AddOrgAdmin() {
     }
     if (!form.password) {
       e.password = 'Password is required.';
-    } else if (form.password.length < 6) {
-      e.password = 'Password must be at least 6 characters.';
+    } else if (form.password.length < 8) {
+      e.password = 'Password must be at least 8 characters.';
     }
     if (!form.confirm_password) {
       e.confirm_password = 'Please confirm your password.';
@@ -135,7 +135,7 @@ export default function AddOrgAdmin() {
               <label>Password <span className={s.required}>*</span></label>
               <PasswordInput
                 className={s.input}
-                placeholder="Minimum 6 characters"
+                placeholder="Minimum 8 characters"
                 value={form.password}
                 onChange={e => setField('password', e.target.value)}
                 autoComplete="new-password"

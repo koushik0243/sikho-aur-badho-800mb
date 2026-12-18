@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { nextOrderNumbers } from "./order_number.js";
+import { newReferenceNo } from "./order_reference.js";
 const Schema = mongoose.Schema;
 
 // One purchased course in a course order: a snapshot of the title and price at checkout,
@@ -46,11 +47,14 @@ const CreatedBySchema = new Schema({
 }, { _id: false });
 
 const OrderSchema = new Schema({
-  // Order number and its matching invoice number (order_number.js): ORD-2627-00042 and
-  // INV-2627-00042. Given when the order is saved the first time; invoice_no is the number its
-  // invoice gets, and invoice_id / invoice_date are set once that invoice exists.
+  // Order number (order_number.js): ORD-2627-00042, given when the order is saved the first
+  // time. invoice_id is set once an invoice exists for the order; invoice_no / invoice_date
+  // only once that invoice is issued (paid) — its own number from the invoice series
+  // (invoices/invoice_number.js). An unpaid order has no invoice number.
   order_no:        { type: String, default: null },
   order_seq:       { type: Number, default: null },
+  // The common reference of this order and its invoice (order_reference.js): REF-7K3M9QXD.
+  reference_no:    { type: String, default: null },
   financial_year:  { type: String, default: null },
   invoice_no:      { type: String, default: null },
   invoice_id:      { type: Schema.Types.ObjectId, ref: 'Invoice', default: null },
@@ -104,6 +108,20 @@ const OrderSchema = new Schema({
   // entered (reference no., cheque/UPI details, notes). Not set for other orders.
   payment_mode:    { type: String, enum: ['online', 'offline', null], default: null },
   payment_details: { type: String, default: null, maxlength: 2000 },
+  // The payment method's slug from the master list (Payments → Manage Payment Method): what the
+  // super admin picked, or the method the Razorpay payment was made with (card, upi, …).
+  // Older orders have none (only payment_mode / payment_gateway).
+  payment_method:  { type: String, default: null },
+  // Why an online payment failed, as Razorpay reported it (orders/checkout_outcome.js): set
+  // when the order is marked 'failed'. reported_by: 'razorpay', or 'browser' when Razorpay
+  // could not be asked.
+  payment_error:   {
+    type: new Schema({
+      code: String, description: String, reason: String, source: String, step: String,
+      payment_id: String, reported_by: String, at: Date,
+    }, { _id: false }),
+    default: null,
+  },
   // Razorpay checkout (store owner cart): the Razorpay order created for this order, and the
   // payment that paid it. The order stays 'pending' until the payment is verified.
   razorpay_order_id:   { type: String, default: null },
@@ -120,18 +138,21 @@ const OrderSchema = new Schema({
 // listOrder always filters by deletedAt and sorts by createdAt desc (listOrderPagination sorts
 // by the clicked column, see order.list_sort.js),
 // and buildQuery optionally filters by organizer_id / credit_id (foreign keys with no prior index).
-// A new order takes the next order number (and so its invoice's number).
+// A new order takes the next order number. Its invoice number comes later, and only if it is
+// paid (invoices/invoice_number.js), so an unpaid order never uses one up.
 OrderSchema.pre('validate', async function () {
-  if (!this.isNew || this.order_no) return;
+  if (!this.isNew) return;
+  if (!this.reference_no) this.reference_no = newReferenceNo();
+  if (this.order_no) return;
   const n = await nextOrderNumbers(this.purchase_date || new Date());
   this.order_no = n.order_no;
-  this.invoice_no = n.invoice_no;
   this.order_seq = n.order_seq;
   this.financial_year = n.financial_year;
 });
 
 OrderSchema.index({ deletedAt: 1, createdAt: -1 });
 OrderSchema.index({ order_no: 1 }, { unique: true, sparse: true });
+OrderSchema.index({ reference_no: 1 }, { unique: true, sparse: true });
 OrderSchema.index({ organizer_id: 1, deletedAt: 1 });
 OrderSchema.index({ credit_id: 1, deletedAt: 1 });
 // Razorpay payment confirmation / webhook finds the order by its Razorpay order id.

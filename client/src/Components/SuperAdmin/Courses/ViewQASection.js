@@ -22,7 +22,6 @@ function settingRows(st, noun, withScoring) {
     ['Time Limit', timeLimit(st)],
     [`Hide ${noun} Time`, yesNo(st.hideQuizTime)],
     ...(withScoring ? [
-      ['Attempts Allowed', st.attemptsAllowed || '—'],
       ['Passing Grade', st.passingGrade ? `${st.passingGrade}%` : '—'],
       ['Max Questions to Answer', st.maxQuestions || '—'],
     ] : []),

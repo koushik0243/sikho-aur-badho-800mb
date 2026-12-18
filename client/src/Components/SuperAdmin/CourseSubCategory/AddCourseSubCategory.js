@@ -7,6 +7,7 @@ import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./AddCourseSubCategory.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { categoryOptions } from '../../../lib/categoryPath';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -72,8 +73,8 @@ export default function AddCourseSubCategory() {
       );
       toast.success('Sub-category created successfully.');
       router.push('/superadmin/course-subcategory');
-    } catch {
-      toast.warning('Failed to create sub-category. Please try again.');
+    } catch (err) {
+      toast.warning(err?.message || 'Failed to create sub-category. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -99,8 +100,8 @@ export default function AddCourseSubCategory() {
               <label className={s.label}>Category <span className={s.required}>*</span></label>
               <select className={s.select} value={categoryId} onChange={e => setCategoryId(e.target.value)}>
                 <option value="">-- Select a category --</option>
-                {categories.map(c => (
-                  <option key={c._id} value={c._id}>{c.title}</option>
+                {categoryOptions(categories).map(c => (
+                  <option key={c._id} value={c._id}>{c.label}</option>
                 ))}
               </select>
               {errors.categoryId && <span className={s.errorMsg}>{errors.categoryId}</span>}

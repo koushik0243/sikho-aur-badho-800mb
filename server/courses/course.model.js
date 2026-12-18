@@ -59,6 +59,9 @@ const CourseSchema = new Schema({
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   deletedAt: { type: Date, required: false, default: null },
   status: { type: String, enum: ['draft', 'published', 'deleted'], default: 'draft', index: true },
+  // The status it had before it was deleted (archived), so Restore can bring it back as it
+  // was (courses/course_archive.js). null for a course that isn't archived.
+  archivedStatus: { type: String, default: null },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });

@@ -41,7 +41,7 @@ export default function AddUser() {
     if (!form.email.trim()) e.email = 'Email is required.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email = 'Enter a valid email address.';
     if (!form.password) e.password = 'Password is required.';
-    else if (form.password.length < 6) e.password = 'Minimum 6 characters.';
+    else if (form.password.length < 8) e.password = 'Minimum 8 characters.';
     if (!form.confirm_password) e.confirm_password = 'Please confirm password.';
     else if (form.password !== form.confirm_password) e.confirm_password = 'Passwords do not match.';
     return e;
@@ -115,7 +115,7 @@ export default function AddUser() {
               <label>Password <span className={s.required}>*</span></label>
               <PasswordInput
                 className={s.input}
-                placeholder="Minimum 6 characters"
+                placeholder="Minimum 8 characters"
                 value={form.password}
                 onChange={e => setField('password', e.target.value)}
                 autoComplete="new-password"

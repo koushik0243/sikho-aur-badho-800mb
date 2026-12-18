@@ -1,43 +1,13 @@
-import OpenAI from 'openai';
+import mongoose from 'mongoose';
 import QuizAttempt from './quiz_attempt.model.js';
 import QuizLock, { VideoLock } from './quiz_lock.model.js';
 import Topic from '../topics/topic.model.js';
 import { normalizeQuizSettings } from './quiz_settings.js';
-import { assertChapterLessonsWatched, assertCanAttemptQuiz } from './quiz_rules.js';
+import { assertChapterLessonsWatched, assertCanAttemptQuiz, requireLessonRewatch } from './quiz_rules.js';
 import { assertPreviousChaptersComplete } from '../chapters/chapter_gate.js';
-
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
-async function evaluateAnswer(questionText, userAnswer, maxScore) {
-  if (!userAnswer?.trim()) {
-    return { score: 0, feedback: 'No answer provided.' };
-  }
-  try {
-    const res = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      max_tokens: 120,
-      response_format: { type: 'json_object' },
-      messages: [
-        {
-          role: 'system',
-          content: 'You are a quiz evaluator. Return JSON only. Be lenient with grammar — answers are voice-transcribed. Questions are in Hindi; the student may answer in Hindi or English — judge the meaning, not the language or script. Write the feedback in Hindi (Devanagari).',
-        },
-        {
-          role: 'user',
-          content: `Rate this answer from 0 to 10.\n\nQuestion: ${questionText}\nStudent Answer: ${userAnswer}\n\nRubric:\n10 = fully correct and complete\n7-9 = mostly correct, minor gaps\n4-6 = partially correct, shows understanding\n1-3 = minimal relevant content\n0 = wrong, off-topic, or empty\n\nReturn: {"rating": <0-10>, "feedback": "<one concise sentence>"}`,
-        },
-      ],
-    });
-    const parsed = JSON.parse(res.choices[0].message.content);
-    const rating = Math.min(10, Math.max(0, Number(parsed.rating) || 0));
-    return {
-      score: Math.round((rating / 10) * maxScore * 10) / 10,
-      feedback: String(parsed.feedback || '').slice(0, 200),
-    };
-  } catch {
-    return { score: 0, feedback: 'Evaluation unavailable.' };
-  }
-}
+import { refreshCertificateScore } from '../course_completions/certificate_score.js';
+import QuizQuestion from '../quiz_questions/quiz_question.model.js';
+import { scoreAnswer } from '../_helpers/answerScoring.js';
 
 export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answers, timeTakenSec = null }) => {
   const n = answers.length;
@@ -50,7 +20,7 @@ export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answ
   const settings = normalizeQuizSettings(topic?.quizSettings);
   await assertPreviousChaptersComplete({ userId, topic });
   await assertChapterLessonsWatched({ userId, topic });
-  await assertCanAttemptQuiz({ userId, topicId, settings });
+  const standing = await assertCanAttemptQuiz({ userId, topicId, settings });
 
   const base = Math.floor(100 / n);
   const remainder = 100 - base * n;
@@ -60,9 +30,20 @@ export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answ
     maxScore: i === n - 1 ? base + remainder : base,
   }));
 
-  const evaluations = await Promise.all(
-    withMax.map(a => evaluateAnswer(a.questionText, a.userAnswer, a.maxScore))
-  );
+  // The question and its expected answer come from the server, never from the request
+  // (QA C19/D12: answers are judged against the expected answer; off-topic scores 0).
+  const questionIds = withMax.map(a => a.questionId).filter(id => mongoose.isValidObjectId(id));
+  const questions = questionIds.length
+    ? await QuizQuestion.find({ _id: { $in: questionIds } }).select('question answer').lean()
+    : [];
+  const questionOf = new Map(questions.map(q => [String(q._id), q]));
+  const evaluations = await Promise.all(withMax.map((a) => {
+    const q = questionOf.get(String(a.questionId));
+    return scoreAnswer({
+      kind: 'quiz', questionText: q?.question || a.questionText || '', expectedAnswer: q?.answer || '',
+      userAnswer: a.userAnswer, maxScore: a.maxScore,
+    });
+  }));
 
   const evaluated = withMax.map((a, i) => ({
     ...a,
@@ -84,7 +65,17 @@ export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answ
     evaluatedAt: new Date(),
   });
 
-  return attempt;
+  // A failed attempt (the quiz not passed yet): the learner must watch the complete lesson
+  // video once more before the next attempt (quiz_rules.js requireLessonRewatch).
+  const rewatchRequired = !passed && !standing.passed ? await requireLessonRewatch({ userId, topic }) : false;
+
+  // The extra attempt after passing may improve the quiz's best score — and with it the
+  // score on a certificate already earned (certificate_score.js). Use the topic's own
+  // course; never fail the submitted attempt over it.
+  await refreshCertificateScore({ userId, courseId: topic?.courseId || courseId })
+    .catch(err => console.error('Certificate score refresh failed:', err?.message || err));
+
+  return { ...attempt.toObject(), rewatchRequired };
 };
 
 export const getAttemptHistory = async ({ userId, topicId }) => {

@@ -1,6 +1,8 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import s from './OrderPage.module.css';
+import { formatDate } from '../../../../lib/dateFormat';
 
 /*
  * Pieces shared by Add order ("Create manual order") and View order: the page header, the
@@ -16,11 +18,7 @@ export function fmtAmount(val) {
 }
 
 /** "14 Dec 2026", or '' when there is no date. */
-export function fmtDate(val) {
-  const d = val ? new Date(val) : null;
-  if (!d || Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-}
+export function fmtDate(val) { return formatDate(val, ''); }
 
 export const seatsText = (n) => `${n} seat${Number(n) === 1 ? '' : 's'}`;
 
@@ -87,11 +85,26 @@ export function OrderStepper({ steps }) {
   );
 }
 
-/** A numbered card: "1  Organization / Select the organization…", with its body. */
+/** Opens the step card that holds the element `elementId` (e.g. before focusing a field with an error). */
+export const revealStep = (elementId) => window.dispatchEvent(new CustomEvent('order-step-reveal', { detail: elementId }));
+
+/**
+ * A numbered card: "1  Organization / Select the organization…", with its body. The header
+ * collapses / expands the body (kept mounted, so nothing typed is lost).
+ */
 export function StepCard({ id, n, title, subtitle, aside = null, flush = false, children }) {
+  const [open, setOpen] = useState(true);
+  const ref = useRef(null);
+  useEffect(() => {
+    const reveal = (e) => { if (ref.current?.contains(document.getElementById(e.detail))) setOpen(true); };
+    const hash = () => { if (window.location.hash === `#${id}`) setOpen(true); };
+    window.addEventListener('order-step-reveal', reveal);
+    window.addEventListener('hashchange', hash);
+    return () => { window.removeEventListener('order-step-reveal', reveal); window.removeEventListener('hashchange', hash); };
+  }, [id]);
   return (
-    <section id={id} className={s.card} aria-labelledby={`${id}-title`}>
-      <div className={s.cardHead}>
+    <section id={id} ref={ref} className={`${s.card} ${open ? '' : s.cardCollapsed}`} aria-labelledby={`${id}-title`}>
+      <div className={`${s.cardHead} ${s.cardHeadToggle}`} onClick={() => setOpen(o => !o)}>
         <div className={s.cardHeadLeft}>
           <span className={s.cardNum} aria-hidden="true">{n}</span>
           <div>
@@ -100,8 +113,12 @@ export function StepCard({ id, n, title, subtitle, aside = null, flush = false, 
           </div>
         </div>
         {aside && <span className={s.cardAside}>{aside}</span>}
+        <button type="button" className={s.cardChevronBtn} aria-expanded={open} aria-controls={`${id}-body`}
+          aria-label={`${open ? 'Hide' : 'Show'} ${title}`} onClick={e => { e.stopPropagation(); setOpen(o => !o); }}>
+          <svg className={s.cardChevron} viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 8 5 5 5-5" /></svg>
+        </button>
       </div>
-      <div className={flush ? s.cardBodyFlush : s.cardBody}>{children}</div>
+      <div id={`${id}-body`} hidden={!open} className={flush ? s.cardBodyFlush : s.cardBody}>{children}</div>
     </section>
   );
 }

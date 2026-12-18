@@ -13,6 +13,9 @@ html,
 body {
   max-width: 100vw;
   overflow-x: hidden;
+  /* clip where supported: hidden turns the body into a scroll box, and position: sticky panels
+     (the Add order summary) then never stick while the page scrolls. */
+  overflow-x: clip;
 }
 
 /* With overflow-x: hidden the body becomes a scroll box and position: sticky inside it never
@@ -335,3 +338,14 @@ html.protected-area :is(
 html.protected-area :is(input, textarea):not(:where(table *, header *, aside *, .react-datepicker *)):not(#_)::placeholder {
   font-size: 15px !important;
 }
+
+/* Back (QA A17): the portal top bar has the only Back button (Components/ShellBackButton.js);
+   the Back buttons inside pages are hidden so it is the same on every page. */
+main [class*="backBtn"] { display: none !important; }
+.shell-back-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; margin-right: 12px;
+  background: #fff; color: #0b6767; border: 1px solid #cfe5e5; border-radius: 9px;
+  font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.shell-back-btn:hover { background: #eef8f8; border-color: #0b7b7b; }
+.shell-back-btn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }

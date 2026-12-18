@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import axios from 'axios';
 import { API_URL } from '../../lib/constant';
+import { markerFor, endSessionOnServer, SLOT_HEADER } from '../../utils/authSession';
 
 // Where each kind of login lands, and how it's named on this page.
 const ROLES = {
@@ -15,8 +16,9 @@ const ROLES = {
  * Opened in a new tab by a super admin's "Log in" icon:
  *   /impersonate?orgId=…  (Organizations)              → that organization's store owner
  *   /impersonate?userId=… (Organization User Assignment) → that learner
- * Gets the login using the super admin's own, keeps it for THIS tab only
- * (src/lib/tabSession.js), then opens that portal's dashboard.
+ * Gets the login using the super admin's own (their sign-in cookies). The server keeps it in
+ * this tab's own cookie slot; the tab keeps the slot (src/lib/tabSession.js), then opens
+ * that portal's dashboard.
  */
 // Starts this tab's login and resolves to the dashboard to open, or null if
 // cancelled first. Kept outside the component (no try/catch around throws):
@@ -29,16 +31,18 @@ async function startImpersonation({ orgId, userId, role, isCancelled }) {
     return (ROLES[info.role] || ROLES.storeowner).dashboard;
   }
   if (!orgId && !userId) throw new Error('No organization or learner was chosen.');
-  // This tab has no login of its own yet: ask with the super admin's (shared) login.
-  const adminToken = tabSession.sharedLogin('adminToken');
-  if (!adminToken) throw new Error('Your super admin session has ended — please log in again.');
-  const res = await axios.post(`${API_URL}/user/admin/impersonate`, userId ? { userId } : { orgId },
-    { headers: { Authorization: `Bearer ${adminToken}` } });
-  if (isCancelled()) return null;
-  const d = res?.data?.data;
-  if (!d?.secret) throw new Error('No login was returned.');
-  const { secret, impersonation, ...user } = d;
-  tabSession.start({ token: secret, user, userType: user.user_type }, impersonation);
+  // This tab has no login of its own yet: ask with the super admin's sign-in (no slot
+  // header goes with it while this tab holds no marker — lib/apiCredentials.js).
+  if (!tabSession.sharedLogin('authSession')) throw new Error('Your super admin session has ended — please log in again.');
+  const res = await axios.post(`${API_URL}/user/admin/impersonate`, userId ? { userId } : { orgId });
+  const { impersonation, session, ...user } = res?.data?.data || {};
+  const marker = markerFor({ ...user, session });
+  if (!marker?.slot) throw new Error('No login was returned.');
+  if (isCancelled()) {
+    endSessionOnServer({ [SLOT_HEADER]: marker.slot }); // not used: end it rather than leave it open
+    return null;
+  }
+  tabSession.start({ session: marker, user, userType: user.user_type }, impersonation);
   return (ROLES[impersonation?.role] || role).dashboard;
 }
 

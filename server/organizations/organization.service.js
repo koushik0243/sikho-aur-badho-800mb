@@ -25,8 +25,13 @@ const populateRefs = (query) =>
 
 export const checkOrganizationName = async (name, excludeId = null) => {
     try {
-        const query = { org_name: { $regex: new RegExp(`^${name}$`, 'i') }, deletedAt: null };
-        if (excludeId) query._id = { $ne: excludeId };
+        const clean = String(name ?? '').trim().replace(/\s+/g, ' ');
+        if (!clean) return null;
+        // The name as a literal (a '(' or '+' in it used to break or widen the match), any
+        // case, any spacing.
+        const literal = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+        const query = { org_name: { $regex: new RegExp(`^\\s*${literal}\\s*$`, 'i') }, deletedAt: null };
+        if (excludeId && ObjectId.isValid(String(excludeId))) query._id = { $ne: new ObjectId(String(excludeId)) };
         return await Organization.findOne(query).select('_id org_name').lean();
     } catch (error) {
         throw error;
@@ -161,14 +166,61 @@ export const getOrganizationCount = async (filters = {}) => {
     }
 };
 
-export const deleteOrganization = async (delId) => {
-    try {
-        return await Organization.findOneAndUpdate(
-            { _id: delId, deletedAt: null },
-            { $set: { deletedAt: new Date(), status: 'inactive' } },
-            { returnDocument: 'before' }
-        );
-    } catch (error) {
-        throw error;
-    }
+// How long after "Add Organization" an organization may still be discarded (below).
+const DISCARD_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Removes an organization that Add Organization has just created when its owner account
+ * could not be saved (QA B2), so no organization is left without an owner. Only one that
+ * is a few minutes old, has no owner and no accounts is removed; anything else is refused.
+ * @returns {Promise<boolean>} whether it was removed
+ */
+export const discardNewOrganization = async (id) => {
+    if (!ObjectId.isValid(String(id))) return false;
+    const orgId = new ObjectId(String(id));
+    const hasAccounts = await mongoose.connection.db.collection('users').countDocuments({ orgId }, { limit: 1 });
+    if (hasAccounts) return false;
+    const result = await Organization.deleteOne({
+        _id: orgId,
+        ownerId: null,
+        deletedAt: null,
+        createdAt: { $gte: new Date(Date.now() - DISCARD_WINDOW_MS) },
+    });
+    return result.deletedCount === 1;
 };
+
+/**
+ * Deletes an organization and switches off every account that signs in through it: its
+ * store owner, the owner's own learner profile and all its learners. They can no longer
+ * sign in, and any session they have open ends on its next request (_helpers/session.js).
+ * @returns {Promise<{ organization: object|null, disabledAccounts: number }>}
+ */
+export const deleteOrganization = async (delId) => {
+    const organization = await Organization.findOneAndUpdate(
+        { _id: delId, deletedAt: null },
+        { $set: { deletedAt: new Date(), status: 'inactive' } },
+        { returnDocument: 'before' }
+    );
+    const disabledAccounts = organization ? await disableOrganizationAccounts(organization) : 0;
+    return { organization, disabledAccounts };
+};
+
+/**
+ * Sets the organization's active accounts to inactive. Each is marked with the
+ * organization it was switched off for (disabledByOrgId), so these can be told apart from
+ * accounts an admin deactivated by hand if the organization is ever brought back.
+ * Also used by scripts/disable-deleted-org-accounts.mjs for organizations deleted earlier.
+ * @param {{ _id: any, ownerId?: any }} organization
+ * @returns {Promise<number>} how many accounts were switched off
+ */
+export async function disableOrganizationAccounts(organization) {
+    const orgId = new ObjectId(String(organization._id));
+    const owner = organization.ownerId && ObjectId.isValid(String(organization.ownerId))
+        ? new ObjectId(String(organization.ownerId)) : null;
+    const who = [{ orgId }, ...(owner ? [{ _id: owner }, { selfOf: owner }] : [])];
+    const result = await mongoose.connection.db.collection('users').updateMany(
+        { deletedAt: null, status: 'active', user_type: { $ne: 'superadmin' }, $or: who },
+        { $set: { status: 'inactive', disabledByOrgId: orgId, updatedAt: new Date() } },
+    );
+    return result.modifiedCount;
+}

@@ -133,6 +133,35 @@ export async function undoTakeSeat(orgId, courseId, batchId) {
     );
 }
 
+const REVOKE_TRIES = 5;
+
+/**
+ * Takes back the learners of one order that were never assigned (its invoice was canceled
+ * with a credit note): their purchase keeps the learners already assigned, the rest can't be
+ * used any more. Atomic per purchase — only matches while `remaining` is what was read, so a
+ * seat taken at the same moment is never lost or counted twice.
+ * @returns {Promise<number>} how many learners were taken back
+ */
+export async function revokeOrderSeats(orgId, courseId, orderId) {
+    let revoked = 0;
+    for (let attempt = 0; attempt < REVOKE_TRIES; attempt += 1) {
+        const seat = await CourseSeat.findOne({ orgId: toId(orgId), courseId: toId(courseId) }).lean();
+        const open = (seat?.batches || []).filter(b => String(b.orderId) === String(orderId) && b.remaining > 0);
+        if (!open.length) return revoked;
+        for (const batch of open) {
+            const res = await CourseSeat.updateOne(
+                { _id: seat._id, batches: { $elemMatch: { _id: batch._id, remaining: batch.remaining } } },
+                {
+                    $set: { 'batches.$.remaining': 0 },
+                    $inc: { 'batches.$.revoked': batch.remaining, purchased: -batch.remaining },
+                },
+            );
+            if (res.modifiedCount) revoked += batch.remaining;
+        }
+    }
+    return revoked;
+}
+
 /**
  * What a seat record means right now: purchased / used (all time), available (learners left
  * in purchases that haven't expired), expired (learners left unused in expired purchases),
@@ -144,6 +173,7 @@ export function summarizeSeat(seat, now = new Date()) {
         orderId: b.orderId ? String(b.orderId) : null,
         learners: b.learners || 0,
         remaining: b.remaining || 0,
+        revoked: b.revoked || 0,
         purchasedAt: b.purchasedAt || null,
         expiresAt: b.expiresAt || null,
         expired: isExpired(b, now),
@@ -177,8 +207,24 @@ async function pricesPaid(orgId) {
 }
 
 /**
+ * One purchase's learners, so a list row for one order adds up: bought = assigned + available
+ * + revoked. `assigned` counts learners the course was given to from this purchase (a removed
+ * learner's seat is not returned, so it stays counted).
+ */
+export const purchaseCounts = (batch) => ({
+    orderId: batch.orderId,
+    bought: batch.learners,
+    available: batch.remaining,
+    revoked: batch.revoked,
+    assigned: Math.max(0, batch.learners - batch.remaining - batch.revoked),
+    expired: batch.expired,
+});
+
+/**
  * Seats for every organization's courses (super admin Organization Course list):
- * [{ orgId, courseId, purchased, used, available, expired, nextExpiry }].
+ * [{ orgId, courseId, purchased, used, available, expired, nextExpiry, purchases }] —
+ * purchases: each purchase's counts (purchaseCounts; orderId null for learners bought before
+ * purchases were tracked one by one).
  */
 export async function listAllSeats() {
     const orgCourses = await OrganizationCourse.find({ deletedAt: null }).select('orgId courseId').lean();
@@ -190,7 +236,7 @@ export async function listAllSeats() {
     const now = new Date();
     return seats.filter(Boolean).map(seat => {
         const { batches, ...summary } = summarizeSeat(seat, now);
-        return { orgId: String(seat.orgId), courseId: String(seat.courseId), ...summary };
+        return { orgId: String(seat.orgId), courseId: String(seat.courseId), ...summary, purchases: batches.map(purchaseCounts) };
     });
 }
 

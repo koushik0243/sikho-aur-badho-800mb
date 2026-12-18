@@ -18,7 +18,7 @@ const RESEND_SECONDS = 60;
 
 /**
  * @param {{ mode: 'email'|'phone', currentValue: string, onClose: () => void,
- *   onChanged: (session: { user: object, token: string }) => void, fromEmailLink?: boolean }} props
+ *   onChanged: (change: { user: object, session: object }) => void, fromEmailLink?: boolean }} props
  *   fromEmailLink — opened by the link in the code email: says so when no change is waiting
  */
 export default function ChangeSignInModal({ mode, currentValue, onClose, onChanged, fromEmailLink = false }) {
@@ -80,14 +80,14 @@ export default function ChangeSignInModal({ mode, currentValue, onClose, onChang
 
   const confirmCode = () => run(async () => {
     const res = await apiServiceHandler('POST', 'user/me/email/verify', { code: code.replace(/\s/g, '') });
-    onChanged({ user: res?.data?.user, token: res?.data?.secret });
+    onChanged({ user: res?.data?.user, session: res?.data?.session });
     toast.success('Your email address has been changed. Use it the next time you sign in.');
     onClose();
   });
 
   const savePhone = () => run(async () => {
     const res = await apiServiceHandler('PUT', 'user/me/phone', { newPhone: value.trim(), password });
-    onChanged({ user: res?.data?.user, token: res?.data?.secret });
+    onChanged({ user: res?.data?.user, session: res?.data?.session });
     toast.success('Your mobile number has been changed. You can sign in with it now.');
     onClose();
   });

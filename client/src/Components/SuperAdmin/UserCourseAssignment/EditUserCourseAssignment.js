@@ -8,6 +8,7 @@ import { isCourseDeleted } from '../../../lib/courseAvailability';
 import { accessStatus } from '../../../lib/accessExpiry';
 import ExpiredCoursesTable from '../../ExpiredCourses/ExpiredCoursesTable';
 import SuperAdminShell from '../SuperAdminShell';
+import ConfirmModal from '../ConfirmModal';
 import sPage from '../OrgCourseAssignment/EditOrgCourseAssignment.module.css';
 import { withAdminKit } from '../AdminKit/AdminKit';
 
@@ -40,6 +41,7 @@ export default function EditUserCourseAssignment() {
   const [checked, setChecked] = useState(new Set());
   const [ended, setEnded] = useState(new Set());        // assigned courses whose access has ended
   const [submitting, setSubmitting] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(null); // titles of the courses about to be removed
 
   useEffect(() => {
     if (!orgId || !userId) return undefined;
@@ -88,7 +90,19 @@ export default function EditUserCourseAssignment() {
 
   const goToList = () => router.push(LIST_PATH);
 
-  async function handleSubmit() {
+  // Removing a course from a learner doesn't give the seat back (QA C10): ask first.
+  function handleSubmit() {
+    const toRemove = assignments.filter(a => !checked.has(idOf(a.courseId)));
+    if (toRemove.length) {
+      const titleOf = id => courses.find(c => c.id === id)?.title || 'a course';
+      setConfirmRemove(toRemove.map(a => titleOf(idOf(a.courseId))));
+      return;
+    }
+    saveChanges();
+  }
+
+  async function saveChanges() {
+    setConfirmRemove(null);
     const current = new Set(assignments.map(a => idOf(a.courseId)));
     const toAdd = [...checked].filter(id => !current.has(id));
     const toRemove = assignments.filter(a => !checked.has(idOf(a.courseId)));
@@ -139,6 +153,21 @@ export default function EditUserCourseAssignment() {
   return (
     <SuperAdminShell activeSection="assign-user-course">
       {header}
+
+      <ConfirmModal
+        show={Boolean(confirmRemove)}
+        title="Remove courses from this learner?"
+        message={confirmRemove ? (
+          <>
+            Remove <strong>{confirmRemove.join(', ')}</strong> from {learner?.name || 'this learner'}?
+            <br /><strong>The learner seat{confirmRemove.length === 1 ? ' it' : 's they'} used {confirmRemove.length === 1 ? 'is' : 'are'} not given back</strong> —
+            assigning {confirmRemove.length === 1 ? 'it' : 'them'} again later uses another learner from the organization’s purchase.
+          </>
+        ) : ''}
+        confirmLabel="Remove and save"
+        onConfirm={saveChanges}
+        onCancel={() => setConfirmRemove(null)}
+      />
 
       <div className={s.formCard}>
         <div className={s.formGroup}>

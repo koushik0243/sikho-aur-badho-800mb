@@ -294,7 +294,7 @@ export default function LearnerCoursesPage() {
           <div className={s.empty}>
             <BookIcon/>
             <p className={s.emptyTitle}>No courses available yet</p>
-            <p className={s.emptyDesc}>Courses added to your organisation will appear here.</p>
+            <p className={s.emptyDesc}>Courses added to your organization will appear here.</p>
           </div>
         ) : shown.length === 0 ? (
           <div className={s.empty}>

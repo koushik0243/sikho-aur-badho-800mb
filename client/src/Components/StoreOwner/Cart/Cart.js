@@ -11,9 +11,11 @@ import { kit as k, PageHeader, Card, Pill, KitIcon } from '../PageKit/PageKit';
 import { coursePrice, formatPrice, lineTotal } from './cartFormat';
 import { gstFor, gstLineLabel } from '../../../lib/gstLines';
 import { openRazorpayCheckout } from '../../../lib/razorpayCheckout';
-import { EMPTY_BILLING, billingFromOrg, billingErrors, shippingFromBilling, supplyTypeFor } from '../../../lib/orderBilling';
+import { EMPTY_BILLING, billingFromOrg, billingErrors, supplyTypeFor } from '../../../lib/orderBilling';
 import RemoveCourseDialog from './RemoveCourseDialog';
 import CheckoutAddresses from './CheckoutAddresses';
+import { courseValidity } from '../../../lib/seatExpiry';
+import { courseCategoryPath } from '../../../lib/categoryPath';
 import s from './Cart.module.css';
 
 const ALL_COURSES_PATH = '/storeowner/all-courses';
@@ -52,11 +54,8 @@ export default function Cart() {
   const [gstRates, setGstRates] = useState(null);
   // Cart row waiting for "Remove course from cart?" to be confirmed, or null.
   const [removing, setRemoving] = useState(null);
-  // The billing and shipping addresses for the order and its invoice (start from the
-  // organization's saved details). While sameAsBilling, the order ships to the billing address.
+  // The billing address for the order and its invoice (starts from the organization's saved details).
   const [billing, setBilling] = useState(EMPTY_BILLING);
-  const [ownShipping, setOwnShipping] = useState(() => shippingFromBilling(EMPTY_BILLING));
-  const [sameAsBilling, setSameAsBilling] = useState(true);
   const [loadedOrgId, setLoadedOrgId] = useState(null); // whose saved address has been loaded
   const [showAddressErrors, setShowAddressErrors] = useState(false);
   const orgId = user?.orgId ? String(user.orgId?._id ?? user.orgId) : '';
@@ -90,7 +89,6 @@ export default function Cart() {
         if (cancelled || !res?.data) return;
         const saved = billingFromOrg(res.data);
         setBilling(saved);
-        setOwnShipping(shippingFromBilling(saved));
       })
       .catch(() => { if (!cancelled) toast.warning('Could not load your saved address. Please enter the billing address.'); })
       .finally(() => { if (!cancelled) setLoadedOrgId(orgId); });
@@ -142,20 +140,10 @@ export default function Cart() {
   const paymentReady = !needsPayment || gateway?.configured === true;
   const canPlace = amountsReady && addressesLoaded && !placing && available.length > 0 && unavailable === 0 && gateway !== null && paymentReady;
 
-  const shipping = sameAsBilling ? shippingFromBilling(billing) : ownShipping;
-  const addressErrors = {
-    billing: billingErrors(billing),
-    shipping: sameAsBilling ? {} : billingErrors(ownShipping, { nameLabel: 'Name' }),
-  };
-  const hasAddressErrors = Object.keys(addressErrors.billing).length + Object.keys(addressErrors.shipping).length > 0;
+  const addressErrors = { billing: billingErrors(billing) };
+  const hasAddressErrors = Object.keys(addressErrors.billing).length > 0;
 
   function setBillingField(key, value) { setBilling(prev => ({ ...prev, [key]: value })); }
-  function setShippingField(key, value) { setOwnShipping(prev => ({ ...prev, [key]: value })); }
-  function changeSameAsBilling(same) {
-    // Unticking keeps the copied billing address as the starting point.
-    if (!same) setOwnShipping(shippingFromBilling(billing));
-    setSameAsBilling(same);
-  }
   /** Addresses as sent: GSTINs without spaces, in capitals. */
   const cleanAddress = (addr) => ({ ...addr, gst_no: String(addr.gst_no || '').replace(/\s/g, '').toUpperCase() });
 
@@ -173,7 +161,7 @@ export default function Cart() {
       setShowAddressErrors(true);
       // The first field with a problem, in page order, once the messages are drawn.
       requestAnimationFrame(() => document.querySelector('#checkout-addresses [aria-invalid="true"]')?.focus());
-      toast.warning(`Please check the ${Object.keys(addressErrors.billing).length ? 'billing' : 'shipping'} address.`);
+      toast.warning('Please check the billing address.');
       return;
     }
     setPlacing(true);
@@ -184,7 +172,6 @@ export default function Cart() {
       const res = await apiServiceHandler('POST', 'order/razorpay/checkout', {
         items: available.map(r => ({ courseId: r.courseId, learners: r.learners })),
         billing: cleanAddress(billing),
-        shipping: cleanAddress(shipping),
       });
       started = res?.data;
       if (started?.paid) { // nothing to charge — placed straight away
@@ -198,14 +185,28 @@ export default function Cart() {
         razorpayOrderId: started.razorpayOrderId,
         amount: started.amount,
         currency: started.currency,
-        name: 'sikhoaurbadho',
+        name: 'SikhoAurBadho',
         description: `${available.length} course${available.length !== 1 ? 's' : ''} · ${totalLearners} learner${totalLearners !== 1 ? 's' : ''}`,
         prefill: started.prefill,
       });
 
       if (result.status !== 'paid') {
-        apiServiceHandler('POST', 'order/razorpay/cancel', { orderId: started.orderId }).catch(() => {});
-        toast.info(result.lastError ? `Payment not completed: ${result.lastError}` : 'Payment canceled. Your cart is unchanged.');
+        // The server asks Razorpay what happened: failed (an attempt failed), canceled (none
+        // was made) — or paid after all, if the payment went through.
+        setPayStep('Checking the payment…');
+        const closed = await apiServiceHandler('POST', 'order/razorpay/cancel', { orderId: started.orderId, failure: result.failure })
+          .then(res => res?.data?.status)
+          .catch(() => null);
+        if (closed === 'success') {
+          orderPlaced(started.orderId, 'Payment successful. The courses are now in My Courses.');
+        } else if (closed === 'pending') {
+          toast.warning('Your payment is still being confirmed. Check this order in a few minutes — do not pay again.');
+          router.push(`/storeowner/orders/${started.orderId}`);
+        } else if (closed === 'failed' || result.lastError) {
+          toast.error(`Payment failed${result.lastError ? `: ${result.lastError}` : '.'} Your cart is unchanged — you can try again.`);
+        } else {
+          toast.info('Payment canceled. Your cart is unchanged.');
+        }
         return;
       }
 
@@ -299,14 +300,14 @@ export default function Cart() {
                     <td>
                       <div className={s.courseCell}>
                         <span className={s.courseTitle}>{loading ? 'Loading…' : (r.course?.title || 'Course no longer available')}</span>
-                        {!loading && r.course && (r.course.catId?.title || r.course.level) && (
+                        {!loading && r.course && (courseCategoryPath(r.course) || r.course.level) && (
                           <span className={s.courseMeta}>
-                            {[r.course.catId?.title, r.course.level].filter(Boolean).join(' · ')}
+                            {[courseCategoryPath(r.course), r.course.level].filter(Boolean).join(' · ')}
                           </span>
                         )}
-                        {!loading && r.course && Number(r.course.expiration_days) > 0 && (
-                          <span className={s.courseMeta}>
-                            Learners can be assigned for {r.course.expiration_days} day{Number(r.course.expiration_days) !== 1 ? 's' : ''} from the time of purchase
+                        {!loading && r.course && (
+                          <span className={`${s.validity} ${courseValidity(r.course.expiration_days).expires ? s.validityTimed : ''}`}>
+                            {courseValidity(r.course.expiration_days).long}
                           </span>
                         )}
                         {!loading && !r.course && <span className={s.courseMeta}>Remove it to place your order.</span>}
@@ -337,16 +338,12 @@ export default function Cart() {
           </div>
         </Card>
 
-        <Card title="Billing & shipping address" id="checkout-address"
+        <Card title="Billing address" id="checkout-address"
           sub={addressesLoaded ? 'Printed on your tax invoice. Starts from your organization’s profile; changes here apply to this order only.' : 'Loading your saved address…'}>
           <CheckoutAddresses
             billing={billing}
-            shipping={shipping}
-            sameAsBilling={sameAsBilling}
             onBillingChange={setBillingField}
-            onShippingChange={setShippingField}
-            onSameAsBillingChange={changeSameAsBilling}
-            errors={showAddressErrors ? addressErrors : { billing: {}, shipping: {} }}
+            errors={showAddressErrors ? addressErrors : { billing: {} }}
             disabled={placing || !addressesLoaded}
           />
         </Card>

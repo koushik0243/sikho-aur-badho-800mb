@@ -14,6 +14,7 @@ import { orDash } from '../../../lib/displayValue';
 import { formatPrice } from '../../StoreOwner/Cart/cartFormat';
 import KpiRow from '../AdminKit/KpiRow';
 import { assignmentTiles } from '../../../lib/assignmentStats';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -48,12 +49,7 @@ function paidPriceText(price) {
   return price.min === price.max ? last : `${last} (latest purchase; earlier purchases ${formatPrice(price.min)} – ${formatPrice(price.max)})`;
 }
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const SEARCH_DELAY_MS = 300;
 

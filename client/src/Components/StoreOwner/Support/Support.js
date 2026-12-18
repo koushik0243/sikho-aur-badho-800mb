@@ -8,22 +8,15 @@ import s from "./Support.module.css";
 import apiServiceHandler from '../../../service/apiService';
 import { ISSUE_TYPES, PRIORITIES } from '../../../lib/supportTickets';
 import { kit as k, PageHeader, KpiTiles, Card, Pill, Pager, SkeletonRows, KitIcon } from '../PageKit/PageKit';
+import { currentAccountId } from '../../../utils/authSession';
+import { formatDate } from '../../../lib/dateFormat';
 
 // ── Helpers ──────────────────────────────────────────────────────
-function getTokenUserId() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const token = localStorage.getItem('adminToken');
-    if (!token) return null;
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return payload._id || null;
-  } catch { return null; }
-}
 
 function formatDate(iso) {
   if (!iso) return '—';
   try {
-    return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return formatDate(iso);
   } catch { return '—'; }
 }
 
@@ -115,7 +108,7 @@ export default function SupportPage() {
     try {
       let oid = user?.orgId ? String(user.orgId) : null;
       if (!oid) {
-        const uid = user?._id || getTokenUserId();
+        const uid = user?._id || currentAccountId();
         if (uid) {
           const r = await apiServiceHandler('GET', `user/admin/edit/${uid}`);
           const rec = r?.data ?? r;

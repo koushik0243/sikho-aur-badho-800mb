@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { selectUser } from '../../../redux/slices/authSlice';
 import useDepartments from '../../../hooks/useDepartments';
 import useDesignations from '../../../hooks/useDesignations';
@@ -14,6 +15,8 @@ import pageStyles from "./AddLearner.module.css";
 import { withFormKit } from '../PageKit/PageKit';
 import { orDash } from '../../../lib/displayValue';
 import { whatsappProblem, phoneInput } from '../../../lib/phone';
+import { currentAccountId } from '../../../utils/authSession';
+import useUnsavedChangesWarning from '../../../hooks/useUnsavedChangesWarning';
 
 // Page styles + the shared store owner form look.
 const s = withFormKit(pageStyles);
@@ -95,6 +98,8 @@ export default function AddLearnerPage() {
   const [checkingDup, setCheckingDup] = useState(false);
   // Shown under the WhatsApp No field when its format is wrong (cleared when it is edited).
   const [whatsappError, setWhatsappError] = useState('');
+  // Inline errors of step 1, each cleared as soon as its field is corrected (QA B11).
+  const [fieldErrors, setFieldErrors] = useState({});
   const [notifyPrefs, setNotifyPrefs] = useState({ email: true, alert: true, digest: false });
 
   const [orgEmpCount, setOrgEmpCount]     = useState(null);
@@ -102,23 +107,13 @@ export default function AddLearnerPage() {
 
   const userId = user?._id ? String(user._id) : null;
 
-  // Decode JWT from localStorage — fallback for page-refresh when Redux is empty
-  function getTokenUserId() {
-    if (typeof window === 'undefined') return null;
-    try {
-      const token = localStorage.getItem('adminToken');
-      if (!token) return null;
-      const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      return payload._id || null;
-    } catch { return null; }
-  }
 
   // Avoid serving a stale cached course/status list — this page's learner counts
   // depends on each course's up-to-the-minute published/draft state.
   useEffect(() => { clearGetCache(); }, []);
 
   useEffect(() => {
-    const effectiveUserId = userId || getTokenUserId();
+    const effectiveUserId = userId || currentAccountId();
     if (!effectiveUserId) return;
 
     // orgId may already be on the user record (users.orgId = organizations._id)
@@ -176,19 +171,28 @@ export default function AddLearnerPage() {
 
 
   function set(field) {
-    return (e) => setForm(prev => ({ ...prev, [field]: e.target.value }));
+    return (e) => {
+      setForm(prev => ({ ...prev, [field]: e.target.value }));
+      setFieldErrors(prev => (prev[field] || (field === 'tempPassword' && prev.confirmTempPassword)
+        ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== field && !(field === 'tempPassword' && k === 'confirmTempPassword')))
+        : prev));
+    };
   }
 
   async function goToStep1() {
     if (checkingDup) return;
-    if (!form.firstName.trim()) { toast.warning('Name is required.'); return; }
-    if (!form.email.trim())     { toast.warning('Email is required.'); return; }
+    const problems = {};
+    if (!form.firstName.trim()) problems.firstName = 'Name is required.';
+    if (!form.email.trim()) problems.email = 'Email is required.';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) problems.email = 'Enter a valid email address.';
+    if (!form.tempPassword.trim()) problems.tempPassword = 'Temporary password is required.';
+    else if (form.tempPassword.length < 8) problems.tempPassword = 'Temporary password must be at least 8 characters.';
+    if (!form.confirmTempPassword) problems.confirmTempPassword = 'Please confirm the temporary password.';
+    else if (form.tempPassword !== form.confirmTempPassword) problems.confirmTempPassword = 'Temporary passwords do not match.';
+    setFieldErrors(problems);
     const whatsappIssue = whatsappProblem(form.whatsapp_no, { required: true });
-    if (whatsappIssue) { setWhatsappError(whatsappIssue); toast.warning(whatsappIssue); return; }
-    if (!form.tempPassword.trim()) { toast.warning('Temporary password is required.'); return; }
-    if (form.tempPassword.length < 6) { toast.warning('Temporary password must be at least 6 characters.'); return; }
-    if (!form.confirmTempPassword) { toast.warning('Please confirm the temporary password.'); return; }
-    if (form.tempPassword !== form.confirmTempPassword) { toast.warning('Temporary passwords do not match.'); return; }
+    if (whatsappIssue) setWhatsappError(whatsappIssue);
+    if (Object.keys(problems).length || whatsappIssue) { toast.warning('Please fix the highlighted fields.'); return; }
 
     // Block on a duplicate email or WhatsApp No before letting the learner
     // move on — both are unique identifiers on the users table.
@@ -330,6 +334,9 @@ export default function AddLearnerPage() {
     return s.stepCircle;
   }
 
+  // Leaving a half-filled form asks first (QA B24).
+  useUnsavedChangesWarning(Boolean(form.firstName.trim() || form.email.trim()));
+
   return (
     <>
       {/* Content */}
@@ -339,7 +346,6 @@ export default function AddLearnerPage() {
         <div className={s.pageHeadRow}>
           <div className={s.pageHeadLeft}>
             <h1 className={s.pageTitle}>Add New Learner</h1>
-            <span className={s.planBadge}>Pro plan</span>
           </div>
           <div className={s.pageHeadMeta}>
             <span className={s.metaItem}>
@@ -382,16 +388,31 @@ export default function AddLearnerPage() {
               </p>
             </div>
 
+            {/* No learners bought yet (QA B10): said on step 1, not only after the details are filled. */}
+            {!coursesLoading && available !== null && (courses.length === 0 || totalAvailable === 0) && (
+              <div className={s.creditsBanner} role="status">
+                <strong>{courses.length === 0 ? 'No courses yet' : 'No learners left to assign'}</strong>
+                <p>
+                  {courses.length === 0
+                    ? 'Your organization has no courses to assign yet. You can add the learner now, but to give them a course you need to buy one first.'
+                    : 'All the learners you bought are already used. You can add the learner now, but to give them a course you need to buy more learners first.'}{' '}
+                  <Link href="/storeowner/all-courses">Buy courses</Link>
+                </p>
+              </div>
+            )}
+
             <div className={s.formCard}>
               <h2 className={s.sectionTitle}>Personal Information</h2>
               <div className={s.formGrid}>
                 <div className={s.fieldGroup}>
                   <label className={s.label}>Name <span className={s.req}>*</span></label>
-                  <input className={s.input} placeholder="e.g. Kavita" value={form.firstName} onChange={set('firstName')} />
+                  <input className={s.input} placeholder="e.g. Kavita" value={form.firstName} onChange={set('firstName')} aria-invalid={fieldErrors.firstName ? 'true' : undefined} />
+                  {fieldErrors.firstName && <div className={s.fieldHint} style={{ color: '#b91c1c' }} role="alert">{fieldErrors.firstName}</div>}
                 </div>
                 <div className={s.fieldGroup}>
                   <label className={s.label}>Email Address <span className={s.req}>*</span></label>
-                  <input className={s.input} placeholder="Enter email address…" value={form.email} onChange={set('email')} type="email" />
+                  <input className={s.input} placeholder="Enter email address…" value={form.email} onChange={set('email')} type="email" aria-invalid={fieldErrors.email ? 'true' : undefined} />
+                  {fieldErrors.email && <div className={s.fieldHint} style={{ color: '#b91c1c' }} role="alert">{fieldErrors.email}</div>}
                   <div className={s.fieldHint}>Used for login and email notifications</div>
                 </div>
                 <div className={s.fieldGroup}>
@@ -448,22 +469,21 @@ export default function AddLearnerPage() {
                 </div>
                 <div className={s.fieldGroup}>
                   <label className={s.label}>Temporary Password <span className={s.req}>*</span></label>
-                  <PasswordInput className={s.input} placeholder="Password" value={form.tempPassword} onChange={set('tempPassword')} autoComplete="new-password" />
+                  <PasswordInput className={s.input} placeholder="Minimum 8 characters" value={form.tempPassword} onChange={set('tempPassword')} autoComplete="new-password" />
+                  {fieldErrors.tempPassword && <div className={s.fieldHint} style={{ color: '#b91c1c' }} role="alert">{fieldErrors.tempPassword}</div>}
+                  <div className={s.fieldHint}>The learner must choose their own password the first time they sign in</div>
                 </div>
                 <div className={s.fieldGroup}>
                   <label className={s.label}>Temporary Confirm Password <span className={s.req}>*</span></label>
                   <PasswordInput className={s.input} placeholder="Re-enter the temporary password"
                     value={form.confirmTempPassword} onChange={set('confirmTempPassword')} autoComplete="new-password" />
-                  {form.confirmTempPassword && form.confirmTempPassword !== form.tempPassword && (
+                  {fieldErrors.confirmTempPassword && <div className={s.fieldHint} style={{ color: '#b91c1c' }} role="alert">{fieldErrors.confirmTempPassword}</div>}
+                  {form.confirmTempPassword && form.confirmTempPassword !== form.tempPassword && (!fieldErrors.confirmTempPassword) && (
                     <div className={s.fieldHint} style={{ color: '#dc2626' }}>Passwords do not match</div>
                   )}
                 </div>
               </div>
-              <div className={s.assignCourseRow}>
-                <button type="button" className={s.btnAssignCourse} onClick={goToStep1} disabled={checkingDup}>
-                  {checkingDup ? 'Checking…' : 'Assign Course'}
-                </button>
-              </div>
+              {/* One way on: the footer's "Next: Assign Courses" (QA B20: two buttons did the same). */}
             </div>
           </>
         )}
@@ -565,7 +585,9 @@ export default function AddLearnerPage() {
                     ? `${form.firstName} ${form.lastName}`.trim()
                     : 'New Learner'}
                 </div>
-                <div className={s.learnerPreviewHint}>Fill in details to preview</div>
+                <div className={s.learnerPreviewHint}>
+                  {(form.firstName || form.lastName) ? (form.email || 'Ready to add') : 'Fill in details to preview'}
+                </div>
 
                 <div className={s.learnerPreviewFields}>
                   <div className={s.learnerPreviewRow}>
@@ -593,8 +615,8 @@ export default function AddLearnerPage() {
               <div className={s.snapshotCol}>
                 <div className={s.snapshotCard}>
                   <h3 className={s.snapshotTitle}>Store Snapshot</h3>
-                  <div className={s.snapshotRow}><span className={s.snapshotKey}>Total learners</span><span className={s.snapshotVal}>{orgEmpCount != null ? orgEmpCount : '–'}</span></div>
-                  <div className={s.snapshotRow}><span className={s.snapshotKey}>Learners available</span><span className={s.snapshotVal}>{orDash(totalAvailable)}</span></div>
+                  <div className={s.snapshotRow}><span className={s.snapshotKey}>Learners in your store now</span><span className={s.snapshotVal}>{orgEmpCount != null ? orgEmpCount : '–'}</span></div>
+                  <div className={s.snapshotRow}><span className={s.snapshotKey}>Learners you can still assign</span><span className={s.snapshotVal}>{orDash(totalAvailable)}</span></div>
                   <div className={s.snapshotRow}><span className={s.snapshotKey}>Cost</span><span className={s.snapshotVal}>1 Learner Per Course Assigned</span></div>
                   <div className={s.snapshotRow}><span className={s.snapshotKey}>After adding</span><span className={s.snapshotValAccent}>{totalAvailable === null ? '–' : `${Math.max(0, totalAvailable - selectedCourses.length)} Available`}</span></div>
                 </div>

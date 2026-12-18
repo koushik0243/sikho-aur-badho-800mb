@@ -20,7 +20,7 @@ export const EMPTY_LEARNER = {
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PASSWORD_MIN = 6;
+const PASSWORD_MIN = 8;
 
 /** User record → form values. */
 export function learnerFromUser(u) {

@@ -6,6 +6,7 @@ import { selectUser, selectAuthReady } from '../../../redux/slices/authSlice';
 import apiServiceHandler, { clearGetCache } from '../../../service/apiService';
 import pageStyles from "./AptitudeResults.module.css";
 import { withLearnerKit } from '../../../Components/Learner/LearnerKit/LearnerKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared learner page look.
 const s = withLearnerKit(pageStyles);
@@ -22,10 +23,7 @@ function toArr(res) {
   return [];
 }
 
-function fmtDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
+function fmtDate(d) { return formatDate(d, '—'); }
 
 const LEVEL_LABEL = { beginner: 'Beginner', intermediate: 'Intermediate', expert: 'Expert' };
 

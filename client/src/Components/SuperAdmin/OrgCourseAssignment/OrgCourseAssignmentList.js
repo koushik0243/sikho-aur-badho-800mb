@@ -13,20 +13,58 @@ import useBulkDelete from '../AdminKit/useBulkDelete';
 import { orDash } from '../../../lib/displayValue';
 import { formatPrice } from '../../StoreOwner/Cart/cartFormat';
 import { seatStatus } from '../../../lib/seatExpiry';
+import { usePaymentMethods } from '../../../lib/paymentMethods';
+import { paymentMethodLabel } from '../../StoreOwner/Orders/orderViewUtils';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Course expiration limits only the store owner: for the super admin, unused learners of
 // expired purchases are still available (the server lets a super admin assign them).
 const superAdminAvailable = seat => (Number(seat?.available) || 0) + (Number(seat?.expired) || 0);
 
-/** Tooltip for the Learner Available cell: the count, and the store owner's expiry. */
-function availableTitle(seat) {
-  if (!seat) return undefined;
+/**
+ * Learner counts for one row. An order's row counts only that order's purchase of the course,
+ * so bought = assigned + available + taken back. Rows without their own purchase record (no
+ * order, or learners bought before purchases were tracked one by one) show the course's totals.
+ */
+function rowCounts(seat, orderId) {
+  if (!seat) return null;
+  const own = orderId ? (seat.purchases || []).filter(p => p.orderId === orderId) : [];
+  if (!own.length) {
+    return { perOrder: false, available: superAdminAvailable(seat), assigned: Number(seat.used) || 0, seat };
+  }
+  return own.reduce((acc, p) => ({
+    ...acc,
+    bought: acc.bought + (Number(p.bought) || 0),
+    available: acc.available + (Number(p.available) || 0),
+    assigned: acc.assigned + (Number(p.assigned) || 0),
+    revoked: acc.revoked + (Number(p.revoked) || 0),
+    expired: acc.expired + (p.expired ? Number(p.available) || 0 : 0),
+  }), { perOrder: true, bought: 0, available: 0, assigned: 0, revoked: 0, expired: 0 });
+}
+
+/** Tooltip for the Learner Available cell: what the count covers, and the store owner's expiry. */
+function availableTitle(counts) {
+  if (!counts) return undefined;
+  if (counts.perOrder) {
+    const parts = [`${counts.available} of ${counts.bought} learners of this order not yet used`];
+    if (counts.revoked > 0) parts.push(`${counts.revoked} taken back by a credit note`);
+    if (counts.expired > 0) parts.push(`expired for the store owner (course expiration doesn’t limit the super admin)`);
+    return parts.join(' · ');
+  }
+  const { seat } = counts;
   const st = seatStatus(seat);
-  const parts = [`${superAdminAvailable(seat)} of ${seat.purchased} purchased learners available (all purchases of this course)`];
+  const parts = [`${counts.available} of ${seat.purchased} purchased learners available (all purchases of this course)`];
   if (st.state === 'expires') parts.push(`store owner’s next expiry ${st.expiresAt}`);
   if (st.state === 'noExpiry') parts.push('no expiry');
   if (st.expired > 0) parts.push(`${st.expired} expired for the store owner (course expiration doesn’t limit the super admin)`);
   return parts.join(' · ');
+}
+
+function assignedTitle(counts) {
+  if (!counts) return undefined;
+  return counts.perOrder
+    ? 'Learners given this course from this order (a removed learner’s seat is not returned)'
+    : 'Learners given this course from all its purchases (a removed learner’s seat is not returned)';
 }
 
 // Page styles + the shared super admin look.
@@ -52,12 +90,7 @@ const EditIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const idOf = v => String(v?._id ?? v ?? '');
 const listOf = res => (Array.isArray(res?.data) ? res.data : []);
@@ -99,7 +132,7 @@ function buildGroups(orgCourses, orders) {
       orgId,
       orgName: o.organizer_id?.org_name || '—',
       total: o.credit_amount,
-      paymentMode: o.payment_mode || '',
+      order: o,   // for its payment method label
       date: o.purchase_date || o.createdAt,
       courses,
     });
@@ -111,7 +144,7 @@ function buildGroups(orgCourses, orders) {
       orderId: null, orderNo: null,
       orgId: idOf(oc.orgId),
       orgName: oc.orgId?.org_name || '—',
-      total: null, paymentMode: '',
+      total: null, order: null,
       date: oc.createdAt,
       courses: [{
         key: `oc-${oc._id}-0`,
@@ -140,6 +173,7 @@ export default function OrgCourseAssignmentList() {
   const [confirm, setConfirm]         = useState({ show: false, id: null, label: '' });
   const [sortKey, setSortKey] = useState('');
   const [sortDir, setSortDir] = useState('asc');
+  const { methods } = usePaymentMethods();
 
   useEffect(() => {
     let cancelled = false;
@@ -230,7 +264,7 @@ export default function OrgCourseAssignmentList() {
     const rowCls = [idx % 2 !== 0 ? s.stripeAlt : '', hoveredKey === g.key ? s.orgHover : '', ticked ? s.rowSelected : ''];
 
     return g.courses.map((c, ci) => {
-      const seat = loaded.seats.get(`${g.orgId}|${c.courseId}`);
+      const counts = rowCounts(loaded.seats.get(`${g.orgId}|${c.courseId}`), g.orderId);
       return (
         <tr key={c.key}
           className={[...rowCls, ci > 0 ? s.subRow : ''].filter(Boolean).join(' ') || undefined}
@@ -262,14 +296,15 @@ export default function OrgCourseAssignmentList() {
           <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{c.unitPrice != null ? formatPrice(c.unitPrice) : '—'}</td>
           <td style={{ textAlign: 'center' }}>{c.learners ?? '—'}</td>
           <td style={{ textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 }}>{c.cost != null ? formatPrice(c.cost) : '—'}</td>
-          <td style={{ textAlign: 'center', fontWeight: 600, whiteSpace: 'nowrap', color: seat && superAdminAvailable(seat) === 0 ? '#b91c1c' : '#047857' }}
-            title={availableTitle(seat)}>
-            {seat ? superAdminAvailable(seat) : '—'}
+          <td style={{ textAlign: 'center', fontWeight: 600, whiteSpace: 'nowrap', color: counts && counts.available === 0 ? '#b91c1c' : '#047857' }}
+            title={availableTitle(counts)}>
+            {counts ? counts.available : '—'}
+            {counts && !counts.perOrder && g.orderId && <div className={s.cellNote}>all purchases</div>}
           </td>
-          <td style={{ textAlign: 'center' }}>{seat ? seat.used : '—'}</td>
+          <td style={{ textAlign: 'center' }} title={assignedTitle(counts)}>{counts ? counts.assigned : '—'}</td>
           {ci === 0 && (
             <>
-              <td rowSpan={span} style={{ textTransform: 'capitalize' }}>{g.paymentMode || '—'}</td>
+              <td rowSpan={span}>{g.order ? paymentMethodLabel(g.order, methods) : '—'}</td>
               <td rowSpan={span} style={{ whiteSpace: 'nowrap' }}>{fmtDate(g.date)}</td>
             </>
           )}
@@ -367,8 +402,8 @@ export default function OrgCourseAssignmentList() {
                 <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Price / Learner</th>
                 <th style={{ textAlign: 'center' }}>Learners</th>
                 <th style={{ textAlign: 'right' }}>Cost</th>
-                <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }} title="Purchased learners of this course not yet used (all purchases). Course expiration limits only the store owner, so expired ones still count here.">Learner Available</th>
-                <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }} title="Learners this course was assigned to (a removed learner's seat is not returned)">Learner Assigned</th>
+                <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }} title="Learners of this order's purchase not yet used. Course expiration limits only the store owner, so expired ones still count here.">Learner Available</th>
+                <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }} title="Learners given this course from this order's purchase (a removed learner's seat is not returned)">Learner Assigned</th>
                 <th>Payment</th>
                 <th style={sortable} onClick={() => toggleSort('date')}>Purchased On{sortArrow('date')}</th>
                 <th style={{ textAlign: 'center' }}>Delete</th>

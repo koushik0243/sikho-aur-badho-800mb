@@ -3,8 +3,40 @@ import mongoose from 'mongoose';
 import * as Service from './course_completion.service.js';
 import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
 import { canViewLearner } from '../_helpers/canViewLearner.js';
+import { verifyCertificate } from './certificate_number.js';
 
 const Router = express.Router();
+
+// GET /certificate-verify/:no — PUBLIC (no sign-in; mounted in app.js): checks a certificate
+// number printed on a certificate (QA D4) → { valid, certificateNo, learnerName, organization,
+// courseTitle, issuedOn, score }. At most VERIFY_PER_MINUTE checks a minute from one address,
+// so numbers can't be guessed by trying them all.
+const VERIFY_PER_MINUTE = 60;
+const verifyHits = new Map(); // ip → { minute, count }
+function tooManyChecks(ip) {
+  const minute = Math.floor(Date.now() / 60000);
+  const hit = verifyHits.get(ip);
+  if (!hit || hit.minute !== minute) {
+    if (verifyHits.size > 10000) verifyHits.clear();
+    verifyHits.set(ip, { minute, count: 1 });
+    return false;
+  }
+  hit.count += 1;
+  return hit.count > VERIFY_PER_MINUTE;
+}
+
+export const verifyCertificatePublic = async (req, res, next) => {
+  try {
+    if (tooManyChecks(req.ip || 'unknown')) {
+      return res.status(429).json({ status: 429, message: 'Too many checks — please try again in a minute.' });
+    }
+    const data = await verifyCertificate(req.params.no);
+    if (!data) return res.status(404).json({ status: 404, message: 'No certificate has this number.', data: { valid: false } });
+    res.status(200).json({ status: 200, message: 'This certificate is genuine.', data: { valid: true, ...data } });
+  } catch (error) {
+    next(error);
+  }
+};
 
 // GET /course-completion?courseId= → this learner's certificate record, or null
 const getOne = async (req, res, next) => {

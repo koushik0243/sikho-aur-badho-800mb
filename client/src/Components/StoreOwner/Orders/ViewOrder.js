@@ -137,8 +137,9 @@ function OrderSummary({ order, shortId, status, invoiceId }) {
           <div className={s.metaItem}>
             <dt className={s.metaLabel}>Invoice no</dt>
             <dd className={s.metaValue}>
+              {/* The invoice (and its number) exists only once the order is paid. */}
               {invoiceId ? <Link href={`/storeowner/invoices/${invoiceId}`}>{order.invoice_no || 'View invoice'}</Link>
-                : order.invoice_no ? `${order.invoice_no} (after payment)` : '—'}
+                : order.status === 'pending' ? 'Issued after payment' : '—'}
             </dd>
           </div>
           {createdByText(order) && (

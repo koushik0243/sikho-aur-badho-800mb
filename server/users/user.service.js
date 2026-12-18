@@ -1,5 +1,4 @@
 import User from './user.model.js';
-import jwt from 'jsonwebtoken';
 // Native bcrypt: hashing runs on libuv's thread pool, not the main thread, so logins don't
 // freeze the API for everyone else. Compatible with the existing bcryptjs hashes.
 import bcrypt from 'bcrypt';
@@ -10,16 +9,18 @@ import axios from 'axios';
 import Organization from '../organizations/organization.model.js';
 import { sharedNumberExclusions } from '../_helpers/selfLearner.js';
 import { samePhonePattern, isSamePhone } from '../_helpers/phoneMatch.js';
+import { superAdminPasswordProblem } from '../_helpers/passwordPolicy.js';
+import { startLoginOtp } from './login_otp.js';
+import { passwordChangeStep } from './password_change.js';
+import { SUPERADMIN_PASSWORD_RULE } from '../_helpers/passwordPolicy.js';
+import crypto from 'crypto';
 const { ObjectId } = mongoose.Types;
 
 export const createUser = async (newUser) => {
     try {
         const user = await new User(newUser).save();
-        const token = generateJwtToken(user);
-        return {
-            _id: user._id,
-            secret: token,
-        };
+        // No sign-in for the new account here: it signs in itself (users/sign_in.js).
+        return { _id: user._id };
 
     } catch (error) {
         throw error;
@@ -87,7 +88,13 @@ export const editUser = async (userId) => {
     }
 };
 
-export const updateUser = async (updateId, updateData) => {
+/**
+ * @param {{ keepSid?: string|null, setBySelf?: boolean }} [opts]  when the password changes,
+ *   every other sign-in of this account ends; keepSid is the session to keep (the user
+ *   changing their own password). A password set by someone else (setBySelf false) must be
+ *   replaced by the user at their next sign-in (mustChangePassword).
+ */
+export const updateUser = async (updateId, updateData, { keepSid = null, setBySelf = false } = {}) => {
     try {
         const allFields = [
             'user_type', 'user_role', 'orgId', 'orgRole', 'createdBy', 'managerId',
@@ -109,6 +116,9 @@ export const updateUser = async (updateId, updateData) => {
         if (updateData.password) {
             const salt = await bcrypt.genSalt(10);
             updateFields.password = await bcrypt.hash(updateData.password, salt);
+            updateFields.passwordChangedAt = new Date();
+            updateFields.passwordChangeSid = keepSid || null;
+            updateFields.mustChangePassword = !setBySelf;
         }
 
         if (Object.keys(updateFields).length === 0) {
@@ -158,8 +168,11 @@ export const listUser = async (filters = {}) => {
    typed: "9876543210", "98765 43210" and "+91 9876543210" are the same (phoneMatch.js). */
 export const checkUserExists = async ({ email, whatsapp_no, excludeUserId }) => {
     try {
+        // Email ignoring case (QA B2): saved emails are lowercase, older ones may not be yet.
+        email = typeof email === 'string' ? email.trim().toLowerCase() : '';
+        const emailPattern = email ? new RegExp(`^\\s*${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i') : null;
         const orConditions = [];
-        if (email) orConditions.push({ email });
+        if (email) orConditions.push({ email: emailPattern });
         if (whatsapp_no) orConditions.push({ whatsapp_no: samePhonePattern(whatsapp_no) || whatsapp_no });
         if (orConditions.length === 0) return { emailExists: false, whatsappExists: false };
 
@@ -171,9 +184,10 @@ export const checkUserExists = async ({ email, whatsapp_no, excludeUserId }) => 
             query.selfOf = { $ne: new ObjectId(excludeUserId) }; // the edited owner's own learner
         }
 
-        const matches = await User.find(query).select('email whatsapp_no user_type orgId selfOf').lean();
-        const emailExists    = !!email && matches.some(u => u.email === email);
-        const whatsappExists = !!whatsapp_no && matches.some(u => isSamePhone(whatsapp_no, u.whatsapp_no));
+        const matches = await User.find(query).select('email whatsapp_no user_type orgId selfOf status').lean();
+        const emailExists    = !!email && matches.some(u => emailPattern.test(u.email));
+        // The same rule as saving (identity_uniqueness.js): only an active account holds a number.
+        const whatsappExists = !!whatsapp_no && matches.some(u => (u.status || 'active') === 'active' && isSamePhone(whatsapp_no, u.whatsapp_no));
         return { emailExists, whatsappExists, storeOwner: await storeOwnerBehind(matches, { email, whatsapp_no }) };
     } catch (error) {
         throw error;
@@ -285,16 +299,6 @@ export const deleteUser = async (delId) => {
     }
 };
 
-/* Register a new user */
-export const registerUser = async (newUser) => {
-    try {
-        // Password hashing is handled by the pre-save hook in User model
-        return await new User(newUser).save();
-    } catch (error) {
-        throw error;
-    }
-};
-
 // Only a user whose status is exactly "active" may log in — inactive,
 // suspended, deleted, missing or unknown statuses (and soft-deleted users) never
 // receive a login token, even with correct credentials. Checked in every login
@@ -355,83 +359,105 @@ async function verifyGoogleCredential(credential) {
 }
 
 // An employee (learner) belongs to an organization — one that isn't assigned
-// to any organization, or whose organization was deleted, can't log in.
+// to any organization, or whose organization was deleted, can't log in. Neither can a
+// store owner whose organization was deleted (organization.service.js deleteOrganization).
 async function assertOrgAssigned(user) {
-    if (user?.user_type !== 'employee') return;
     const invalid = () => Object.assign(new Error('Invalid user.'), { statusCode: 400 });
+    if (user?.user_type === 'organization') {
+        if (user.orgId && mongoose.isValidObjectId(user.orgId) && !(await Organization.exists({ _id: user.orgId, deletedAt: null }))) {
+            throw Object.assign(new Error('Your organization has been deleted. Please contact your administrator.'), { statusCode: 400 });
+        }
+        return;
+    }
+    if (user?.user_type !== 'employee') return;
     if (!user.orgId || !mongoose.isValidObjectId(user.orgId)) throw invalid();
     const org = await Organization.exists({ _id: user.orgId, deletedAt: null });
     if (!org) throw invalid();
 }
 
-// Wrong email / password: a 400 with the message the login page shows.
-const loginError = (message) => Object.assign(new Error(message), { statusCode: 400, loginFailed: true });
+// Wrong email / phone / password: one message for every case, so the login page never
+// tells anyone which emails or phone numbers have an account.
+export const INVALID_LOGIN_MESSAGE = 'Incorrect email/phone or password.';
+const loginError = () => Object.assign(new Error(INVALID_LOGIN_MESSAGE), { statusCode: 400, loginFailed: true });
+
+// Compared against when no account matches, so an unknown email takes as long to refuse
+// as a wrong password (the response time doesn't give the answer away either).
+const NO_ACCOUNT_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+
+/** The account if `password` is its password; otherwise throws the one login error. */
+async function checkPassword(user, password) {
+    const matches = await bcrypt.compare(String(password ?? ''), user?.password || NO_ACCOUNT_HASH);
+    if (!user || !matches) throw loginError();
+    return user;
+}
+
+/**
+ * A finished sign-in for `user`: the user fields for the login response, and the claims its
+ * cookie session starts with (users/sign_in.js sendSignIn → _helpers/loginSession.js).
+ * @returns {{ _id, name, email, user_type, orgId, orgRole, status, loginClaims }}
+ */
+export function signInData(user) {
+    markLoggedIn(user._id);
+    return {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        user_type: user.user_type,
+        orgId: user.orgId,
+        orgRole: user.orgRole,
+        status: user.status,
+        loginClaims: { _id: String(user._id), email: user.email, user_type: user.user_type },
+    };
+}
+
+/**
+ * After the account is proven (password or Google): a session, or for a super admin the
+ * emailed sign-in code first (login_otp.js). A super admin who signed in with a password
+ * that doesn't meet the super admin rules must set a new one after the code. So must anyone
+ * whose password was set by someone else (QA C7) — whichever way they signed in, since that
+ * password is known to another person until it is replaced.
+ * @param {object} user
+ * @param {{ password?: string }} [proof]  the password used, when there was one
+ */
+async function completeSignIn(user, { password } = {}) {
+    assertActiveStatus(user);
+    await assertOrgAssigned(user);
+    if (user.user_type !== 'superadmin') {
+        return user.mustChangePassword ? passwordChangeStep(user._id) : signInData(user);
+    }
+    const mustChangePassword = user.mustChangePassword === true
+        || (password !== undefined && Boolean(superAdminPasswordProblem(password, user.email)));
+    // The emailed sign-in code is off for super admins: the password alone signs in. Set
+    // SUPERADMIN_EMAIL_OTP=true to bring the code step back.
+    if (process.env.SUPERADMIN_EMAIL_OTP === 'true') return startLoginOtp(user, { mustChangePassword });
+    if (mustChangePassword) {
+        return passwordChangeStep(user._id, `Your password must be changed before you continue. ${SUPERADMIN_PASSWORD_RULE}`);
+    }
+    return signInData(user);
+}
+
+// Sign-in identifiers must be plain text: anything else (e.g. {"$ne": null}) would act as a
+// query operator and pick some account. A non-text value finds no account.
+const signInText = (value) => (typeof value === 'string' ? value.trim() : '');
 
 /* Login user against email and password (one lookup, one password check) */
 export const loginUser = async (userData) => {
-    try {
-        const user = await User.findOne({ email: userData.email, deletedAt: null }).lean();
-        if (user && user._id) {
-            const matchPassword = await bcrypt.compare(String(userData.password ?? ''), user.password);
-            if (matchPassword) {
-                assertActiveStatus(user);
-                await assertOrgAssigned(user);
-                const token = generateJwtToken(user);
-                markLoggedIn(user._id);
-                return {
-                    _id: user._id,
-                    name: user.name,
-                    email: user.email,
-                    user_type: user.user_type,
-                    status: user.status,
-                    secret: token,
-                };
-            } else {
-                throw loginError("Password does not match.");
-            }
-        } else {
-            throw loginError("Email does not exist.");
-        }
-    } catch (error) {
-        throw error;
-    }
+    const email = signInText(userData.email);
+    const user = email ? await User.findOne({ email, deletedAt: null }).lean() : null;
+    await checkPassword(user, userData.password);
+    return completeSignIn(user, { password: String(userData.password ?? '') });
 };
 
 /* Admin login user against email or phone and password (one lookup, one password check) */
 export const adminLoginUser = async (userData) => {
-    try {
-        const identifier = userData.identifier || userData.email || userData.phone;
-        const user = await User.findOne({
-            $or: [{ email: identifier }, { phone: identifier }],
-            user_type: { $in: ['superadmin', 'creator', 'organization', 'employee'] },
-            deletedAt: null,
-        }).lean();
-        if (user && user._id) {
-            const matchPassword = await bcrypt.compare(String(userData.password ?? ''), user.password);
-            if (matchPassword) {
-                assertActiveStatus(user);
-                await assertOrgAssigned(user);
-                const token = generateJwtToken(user);
-                markLoggedIn(user._id);
-                return {
-                    _id: user._id,
-                    name: user.name,
-                    email: user.email,
-                    user_type: user.user_type,
-                    orgId: user.orgId,
-                    orgRole: user.orgRole,
-                    status: user.status,
-                    secret: token,
-                };
-            } else {
-                throw loginError("Password does not match.");
-            }
-        } else {
-            throw loginError("User does not exist.");
-        }
-    } catch (error) {
-        throw error;
-    }
+    const identifier = signInText(userData.identifier) || signInText(userData.email) || signInText(userData.phone);
+    const user = identifier && await User.findOne({
+        $or: [{ email: identifier }, { phone: identifier }],
+        user_type: { $in: ['superadmin', 'creator', 'organization', 'employee'] },
+        deletedAt: null,
+    }).lean();
+    await checkPassword(user, userData.password);
+    return completeSignIn(user, { password: String(userData.password ?? '') });
 };
 
 /* Get user details against the id or token */ 
@@ -441,26 +467,13 @@ export const gmLoginUser = async (userData) => {
         // in the request (that let anyone log in as anyone).
         const { email } = await verifyGoogleCredential(userData?.credential || userData?.id_token);
 
-        const user = await User.findOne({ email }).lean();
+        const user = await User.findOne({ email, deletedAt: null }).lean();
 
         // A learner must belong to an organization, so a Google account with no
         // user record can't sign up here (it could never log in anyway).
         if (!user) throw Object.assign(new Error('Invalid user.'), { statusCode: 400 });
 
-        assertActiveStatus(user);
-        await assertOrgAssigned(user);
-
-        const token = generateJwtToken(user);
-        markLoggedIn(user._id);
-
-        return {
-            _id: user._id,
-            name: user.name,
-            email: user.email,
-            user_type: user.user_type,
-            status: user.status,
-            secret: token,
-        };
+        return await completeSignIn(user);
     } catch (error) {
         console.error("Error in gmLoginUser:", error);
         throw error;
@@ -478,18 +491,8 @@ export const adminGoogleLoginUser = async (credential) => {
             throw new Error('No admin account found for this Google account. Please contact your administrator.');
         }
 
-        assertActiveStatus(user);
-
-        const token = generateJwtToken(user);
-        markLoggedIn(user._id);
-        return {
-            _id: user._id,
-            name: user.name,
-            email: user.email,
-            user_type: user.user_type,
-            status: user.status,
-            secret: token,
-        };
+        // Google proves the account; the emailed code is still required (completeSignIn).
+        return await completeSignIn(user);
     } catch (error) {
         if (error.response) {
             throw new Error('Invalid Google credential. Please sign in again.');
@@ -511,59 +514,8 @@ export const detailsUser = async (id_token, type) => {
         };
     }
 
-    if (type === "token") {
-        const decoded = jwt.verify(id_token, process.env.JWT_SECRET);
-        const user = await User.findById(decoded._id).select('name email phone user_type status').lean();
-        return {
-            _id: user._id,
-            name: user.name,
-            email: user.email,
-            phone: user.phone,
-            user_type: user.user_type,
-            status: user.status
-        };
-    }
-};
-
-export const verifyUserOtp = async (newUser) => {
-    try {
-        const email = newUser.email;
-        const otp = newUser.otp;
-        const secret = newUser.jwtSecret;
-
-        const user = await User.findOne({ email });
-        if (!user) throw new Error("User does not exist");
-        if (user.otp !== otp) throw new Error("OTP does not match");
-        if (user.otpExpires < Date.now()) throw new Error("OTP has expired");
-        if (user.isVerified) assertActiveStatus(user);
-        else if (user.deletedAt) assertActiveStatus(user);
-
-        user.isVerified = true;
-        user.otp = null;
-        user.otpExpires = null;
-        user.status = 'active';
-
-        await user.save();        
-
-        const response = {
-            status: "success",
-            message: "User verified successfully",
-            data: {
-                _id: user._id,
-                name: user.name,
-                email: user.email,
-                phone: user.phone,
-                user_type: user.user_type,
-                status: user.status,
-                secret: secret,
-            }
-        };
-
-        return response;
-
-    } catch (error) {
-        throw error;
-    }
+    // No "token" lookup any more: sign-ins are in httpOnly cookies, never in an address.
+    return null;
 };
 
 const generatePasswordHash = async (password) => {
@@ -576,19 +528,5 @@ const generatePasswordHash = async (password) => {
 export const markLoggedIn = (userId) => {
     User.updateOne({ _id: userId }, { $set: { lastLoginAt: new Date() } }, { timestamps: false })
         .catch(error => console.error('markLoggedIn failed:', error.message));
-};
-
-const generateJwtToken = (user) => {
-    return jwt.sign(
-        {
-            _id: user._id,
-            email: user.email,
-            user_type: user.user_type
-        },
-        process.env.JWT_SECRET,
-        {
-            expiresIn: process.env.JWT_EXPIRE
-        }
-    );
 };
 

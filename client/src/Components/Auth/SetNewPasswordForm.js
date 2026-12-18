@@ -7,6 +7,7 @@ import {
   setAuthView,
   selectAuthLoading,
   selectAuthError,
+  selectAuthNotice,
   clearError,
 } from '../../redux/slices/authSlice';
 import styles from './Auth.module.css';
@@ -48,6 +49,7 @@ export default function SetNewPasswordForm({ resetToken }) {
   const dispatch = useDispatch();
   const loading = useSelector(selectAuthLoading);
   const error = useSelector(selectAuthError);
+  const notice = useSelector(selectAuthNotice);
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -78,12 +80,13 @@ export default function SetNewPasswordForm({ resetToken }) {
   return (
     <div className={styles.formBox}>
       {/* Brand Logo */}
-      <img src="/logo.png" alt="sikhoaurbadho" className={styles.logoImg} />
+      <img src="/logo.png" alt="SikhoAurBadho" className={styles.logoImg} />
       <p className={styles.tagline}>Create new password</p>
 
       <h2 className={styles.formTitle}>Set New Password</h2>
-      <p className={styles.formSubtitle}>Must be at least 8 characters</p>
+      <p className={styles.formSubtitle}>Must be at least 8 characters (super admins: 12, with upper- and lower-case letters, a number and a symbol)</p>
 
+      {notice && !displayError && <div className={styles.infoBox} role="status"><span>ℹ️</span><span>{notice}</span></div>}
       {displayError && <div className={styles.errorBanner}>{displayError}</div>}
 
       <form onSubmit={handleSubmit} style={{ width: '100%' }}>

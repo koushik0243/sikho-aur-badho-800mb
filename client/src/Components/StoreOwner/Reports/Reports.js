@@ -9,6 +9,7 @@ import { ReportDialog, EyeIcon, useReportPdf, PdfPreviewDialog } from '../../Sup
 import rs from '../../SuperAdmin/Reports/Report.module.css';
 import p from '../../SuperAdmin/Reports/ReportPdf.module.css';
 import s from "./Reports.module.css";
+import { formatDate } from '../../../lib/dateFormat';
 
 const PREVIEW_ROWS = 200; // the View dialog lists this many; the downloads have every row
 
@@ -55,7 +56,7 @@ async function buildTablePdf(filename, title, colDefs, dataRows, output = 'save'
   doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(130, 130, 130);
-  doc.text(`Generated: ${new Date().toLocaleDateString('en-IN')}`, 40, 56);
+  doc.text(`Generated: ${formatDate(new Date())}`, 40, 56);
   doc.setTextColor(0, 0, 0);
 
   if (dataRows.length === 0) {
@@ -104,20 +105,27 @@ function ExportPdfButtons({ reportKey, rows, disabled }) {
   );
 }
 
-const dateText = (v) => (v ? new Date(v).toLocaleDateString('en-IN') : '');
+const dateText = (v) => (v ? formatDate(v, '') : '');
 
 // What each download contains. The rows come from GET org-report/exports/<key>, built on the
 // server only when the owner clicks a download (the page itself loads just the four counts).
 // columns: { key, label, width (PDF, px), value(row) } — the CSV and the PDF use the same columns.
-const assignmentColumns = (widths) => [
-  { key: 'n',  label: 'Learner Name',    width: widths[0], value: r => r.name },
-  { key: 'e',  label: 'Email',           width: widths[1], value: r => r.email },
-  { key: 'c',  label: 'Course',          width: widths[2], value: r => r.course },
-  { key: 'ad', label: 'Assigned Date',   width: widths[3], value: r => dateText(r.assignedAt) },
-  { key: 'cd', label: 'Completion Date', width: widths[4], value: r => dateText(r.lastAttemptAt) },
-];
+// Progress, status and completion date are the server's one completion figure — the same as
+// the Progress / Employees / Summary reports and the learner's own course page.
+const ENROLLMENT_STATUS = { completed: 'Completed', in_progress: 'In progress', not_started: 'Not started', dropout: 'Dropped out' };
 const EXPORTS = {
-  completion: { file: 'course_completion', title: 'Course Completion Report', columns: assignmentColumns([180, 225, 280, 160, 170]) },
+  completion: {
+    file: 'course_completion', title: 'Course Completion Report',
+    columns: [
+      { key: 'n',  label: 'Learner Name',    width: 160, value: r => r.name },
+      { key: 'e',  label: 'Email',           width: 200, value: r => r.email },
+      { key: 'c',  label: 'Course',          width: 220, value: r => r.course },
+      { key: 'ad', label: 'Assigned Date',   width: 120, value: r => dateText(r.assignedAt) },
+      { key: 'pg', label: 'Progress',        width: 90,  value: r => `${r.progress ?? 0}%` },
+      { key: 'st', label: 'Status',          width: 110, value: r => ENROLLMENT_STATUS[r.status] || r.status || '' },
+      { key: 'cd', label: 'Completion Date', width: 115, value: r => dateText(r.completedAt) },
+    ],
+  },
   performers: {
     file: 'performers', title: 'Top / Bottom Performers',
     columns: [
@@ -149,7 +157,18 @@ const EXPORTS = {
       { key: 'x', label: 'Courses Assigned', width: 220, value: r => r.assigned },
     ],
   },
-  certificates: { file: 'certificate_log', title: 'Certificate Issuance Log', columns: assignmentColumns([180, 235, 280, 155, 165]) },
+  certificates: {
+    file: 'certificate_log', title: 'Certificate Issuance Log',
+    columns: [
+      { key: 'n',  label: 'Learner Name',  width: 170, value: r => r.name },
+      { key: 'e',  label: 'Email',         width: 220, value: r => r.email },
+      { key: 'c',  label: 'Course',        width: 255, value: r => r.course },
+      { key: 'ad', label: 'Assigned Date', width: 125, value: r => dateText(r.assignedAt) },
+      { key: 'id', label: 'Issued Date',   width: 125, value: r => dateText(r.issuedAt) },
+      // The score printed on the certificate (same for the learner, store owner and super admin).
+      { key: 's',  label: 'Score',         width: 120, value: r => (r.score > 0 ? `${r.score}%` : '') },
+    ],
+  },
 };
 
 /** The rows of one download, as table cells. */
@@ -221,7 +240,7 @@ export default function ReportsPage() {
     {
       key: 'completion', icon: Icon.book,
       title: 'Course Completion Report',
-      desc: 'Every learner’s assigned courses, with the assigned date and latest activity date.',
+      desc: 'Every learner’s assigned courses, with progress, status and the date each was completed.',
       sub: `${courseCount} course${courseCount !== 1 ? 's' : ''} · ${learnerCount} learner${learnerCount !== 1 ? 's' : ''}`,
     },
     {
@@ -245,7 +264,7 @@ export default function ReportsPage() {
     {
       key: 'certificates', icon: Icon.badge,
       title: 'Certificate Issuance Log',
-      desc: 'Each course assignment with its assigned date and completion date.',
+      desc: 'Each certificate earned, with the date it was issued and its score.',
       sub: `${assignCount} assignment${assignCount !== 1 ? 's' : ''} · Who earned what · When`,
     },
   ];
@@ -262,7 +281,7 @@ export default function ReportsPage() {
       <header className={s.pageHead}>
         <div>
           <h1 className={s.pageTitle}>Reports</h1>
-          <p className={s.pageSub}>View your organisation’s learning data, or as a PDF, and export it as CSV (for spreadsheets) or PDF (for sharing) when you need it.</p>
+          <p className={s.pageSub}>View your organization’s learning data, or as a PDF, and export it as CSV (for spreadsheets) or PDF (for sharing) when you need it.</p>
         </div>
         {loading && <span className={s.loadingNote} role="status">Loading data…</span>}
       </header>

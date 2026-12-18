@@ -7,6 +7,7 @@ import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./ViewUser.module.css";
 import ViewToolbar from '../../ViewToolbar/ViewToolbar';
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -22,12 +23,7 @@ const PersonIcon = (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return null;
-  const d = new Date(val);
-  if (isNaN(d)) return null;
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, null); }
 
 const USER_TYPE_LABELS = {
   superadmin: 'Super Admin', creator: 'Creator',

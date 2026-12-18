@@ -50,6 +50,19 @@ function joinSpeech(...parts) {
   return parts.map(p => String(p || '').trim()).filter(Boolean).join(' ');
 }
 
+const wordsOf = text => String(text || '').toLowerCase().replace(/[\s.,!?;:'"“”‘’।॥-]+/g, ' ').trim();
+
+/**
+ * Whether a newly transcribed phrase only repeats the end of the answer (QA C19/D12: the same
+ * sentence 4–6 times in the answer box) — such a phrase is not appended again.
+ */
+function repeatsEnd(answer, phrase) {
+  const p = wordsOf(phrase);
+  if (!p) return false;
+  const a = wordsOf(answer);
+  return a === p || a.endsWith(` ${p}`);
+}
+
 /** The language a remembered-language screen starts in: the learner's last one, else the browser's. */
 function savedLanguage(key) {
   if (!key || typeof window === 'undefined') return '';
@@ -264,8 +277,10 @@ export default function useVoiceAnswer({ rememberLanguageKey } = {}) {
           const isHallucination = speechMs < 1500 && HALLUCINATIONS.includes(text.toLowerCase());
           if (text && !isHallucination) {
             heardAnything = true;
-            answer = joinSpeech(answer, text);
-            setTranscript(answer);
+            if (!repeatsEnd(answer, text)) {
+              answer = joinSpeech(answer, text);
+              setTranscript(answer);
+            }
           }
           preview.confirm(cutAt);
         } catch {
@@ -274,8 +289,10 @@ export default function useVoiceAnswer({ rememberLanguageKey } = {}) {
           const heard = isCurrent() ? preview.take(cutAt) : '';
           if (heard) {
             heardAnything = true;
-            answer = joinSpeech(answer, heard);
-            setTranscript(answer);
+            if (!repeatsEnd(answer, heard)) {
+              answer = joinSpeech(answer, heard);
+              setTranscript(answer);
+            }
           }
           if (isCurrent()) setMicError(failures > 1
             ? 'Parts of your answer could not be transcribed. Check your connection — you can keep speaking.'

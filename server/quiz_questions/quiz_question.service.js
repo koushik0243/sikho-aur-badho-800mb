@@ -112,8 +112,11 @@ export const generateAndSaveQuestions = async ({ courseId, chapterId, quizId, le
 
   // 50 questions (20 beginner, 20 intermediate, 10 advanced), in Hindi whatever language
   // the lesson video was spoken in (see _helpers/qaHindi.js).
+  // Every question this quiz already has (hand-written or generated, selected or not) is
+  // kept out of the new set: Re-Generate always gives new questions.
+  const existing = (await QuizQuestion.find({ quizId, deletedAt: null }).select('question').lean()).map(q => q.question);
   const { questions, warning } = await generateHindiQASet({
-    client, role: 'an expert educator', basis: 'lesson content', contentSection,
+    client, role: 'an expert educator', basis: 'lesson content', contentSection, existing,
   });
 
   const lastBatch = await QuizQuestion.findOne(
@@ -265,33 +268,29 @@ export const listQuestionsForLearner = async ({ quizId, userId }) => {
       const take = pcts[tier] > 0
         ? Math.max(1, Math.round(available * pcts[tier]))
         : Math.round(available * pcts[tier]);
-      return byTier[tier].slice(0, take);
+      // A random pick from the tier, so each attempt gets different questions.
+      return shuffled(byTier[tier]).slice(0, take);
     }), settings);
   } catch (error) {
     throw error;
   }
 };
 
-// Quiz settings → Question Order + Max Question Allowed to Answer.
-// Sequential keeps the builder's order (Basic → Intermediate → Advanced);
-// Random shuffles, so a max below the pool size also picks a random subset.
-function applyOrderAndLimit(questions, settings) {
-  const rank = q => {
-    const i = DIFFICULTY_TIERS.indexOf(String(q.difficulty || '').toLowerCase());
-    return i === -1 ? 1 : i;
-  };
-  let ordered;
-  if (settings.questionOrder === 'sequential') {
-    ordered = questions.map((q, i) => ({ q, i }))
-      .sort((a, b) => rank(a.q) - rank(b.q) || a.i - b.i)
-      .map(x => x.q);
-  } else {
-    ordered = [...questions];
-    for (let i = ordered.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
-    }
+/** A shuffled copy (Fisher–Yates); the input is left as it is. */
+export function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
   }
+  return out;
+}
+
+// Quiz settings → Max Question Allowed to Answer. Every attempt gets its questions in a
+// fresh random order (never Basic → Intermediate → Advanced, never the builder's order),
+// so a max below the pool size also picks a different random subset each time.
+function applyOrderAndLimit(questions, settings) {
+  const ordered = shuffled(questions);
   return settings.maxQuestions > 0 ? ordered.slice(0, settings.maxQuestions) : ordered;
 }
 

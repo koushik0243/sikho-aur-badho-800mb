@@ -112,11 +112,11 @@ const deleteCourseSubCategory = async (req, res, next) => {
 
 const checkCourseSubCategoryName = async (req, res, next) => {
     try {
-        const { name, excludeId } = req.query;
+        const { name, excludeId, categoryId } = req.query;
         if (!name) {
             return res.status(400).json({ status: 400, message: "name is required." });
         }
-        const data = await CourseSubCategoryHelper.checkCourseSubCategoryName(name, excludeId || null);
+        const data = await CourseSubCategoryHelper.checkCourseSubCategoryName(name, excludeId || null, categoryId);
         res.status(200).json({ status: 200, message: "Successfully checked.", data });
     } catch (error) {
         next(error);

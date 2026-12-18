@@ -5,11 +5,14 @@ import Course from '../courses/course.model.js';
 import OrganizationCourse from '../organization_course/organization_course.model.js';
 import Organization from '../organizations/organization.model.js';
 import Invoice from '../invoices/invoice.model.js';
+import { saveInvoice } from '../invoices/invoice.service.js';
 import { ensureSeatRecord, addPurchasedSeats } from '../course_seats/course_seat.service.js';
 import { gstOnTopFields } from '../settings/setting.service.js';
 import { gstRatesForOrg, gstRatesForState } from '../settings/gst_place.js';
 import { parseBilling, parseDiscount, billingFromOrg, parseBenefitsNote } from './order.billing.js';
 import { notifyOrderPaid } from '../notifications/order_notifications.js';
+import { findPaymentMethodBySlug } from '../payment_methods/payment_method.service.js';
+import { modeForMethod } from '../payment_methods/payment_mode.js';
 
 // Store owner cart checkout: courses × number of learners. Prices always come from the
 // course (course_price = Price Per Learner), never from the request. Payment is skipped
@@ -127,14 +130,36 @@ async function addCoursesToOrg({ orgId, courseIds }) {
 export const PAYMENT_MODES = ['online', 'offline'];
 const MAX_PAYMENT_DETAILS = 2000;
 
-/** Payment mode + details entered by the super admin: both required. */
-export function parsePayment({ paymentMode, paymentDetails } = {}) {
-    const mode = String(paymentMode ?? '').trim().toLowerCase();
-    if (!PAYMENT_MODES.includes(mode)) throw badRequest('Please select a payment mode (Online or Offline).');
+/**
+ * The payment entered by the super admin: a payment method from the master list (Payments →
+ * Manage Payment Method; it decides online / offline) and the details — both required.
+ * Older callers may still send only paymentMode ('online' / 'offline'); then no method is kept.
+ * @returns {Promise<{ method: string|null, mode: 'online'|'offline', details: string }>}
+ */
+export async function parsePayment({ paymentMethod, paymentMode, paymentDetails } = {}) {
+    let method = null;
+    let mode;
+    const slug = String(paymentMethod ?? '').trim().toLowerCase();
+    if (slug) {
+        const found = await findPaymentMethodBySlug(slug);
+        if (!found || found.status !== 'active') throw badRequest('Please choose a payment method from the list.');
+        method = found.slug;
+        mode = modeForMethod(method);
+    } else {
+        mode = String(paymentMode ?? '').trim().toLowerCase();
+        if (!PAYMENT_MODES.includes(mode)) throw badRequest('Please choose a payment method.');
+    }
     const details = String(paymentDetails ?? '').trim();
     if (!details) throw badRequest('Please enter the payment details.');
     if (details.length > MAX_PAYMENT_DETAILS) throw badRequest(`Payment details can be at most ${MAX_PAYMENT_DETAILS} characters.`);
-    return { mode, details };
+    return { method, mode, details };
+}
+
+/** What a course order's invoice records as its payment method (a master-list slug when known). */
+export function invoicePaymentMethod(order) {
+    if (order?.payment_method) return order.payment_method;
+    if (order?.razorpay_payment_id) return 'razorpay';
+    return order?.payment_mode || PAYMENT_GATEWAY;
 }
 
 /**
@@ -172,6 +197,7 @@ export async function createCourseOrder({ orgId, items: rawItems, gateway, payme
         purchase_date: new Date(),
         payment_gateway: gateway,
         payment_mode: payment?.mode || null,
+        payment_method: payment?.method || null,
         payment_details: payment?.details || null,
         discount_amount: off.amount,
         discount_type: off.type,
@@ -211,10 +237,16 @@ export async function fulfilCourseOrder(orderId, set = {}) {
         orderId: order._id, purchasedAt: now, expiresAt: i.expires_at,
     })));
     await addCoursesToOrg({ orgId, courseIds: items.map(i => i.courseId) });
-    await createPaidInvoice(fulfilled);
+    // Paid now, so this is when the invoice is issued and takes the next invoice number.
+    // Only the call that set fulfilled_at above gets here, so the order gets one number even
+    // when the browser and the Razorpay webhook confirm the same payment at once.
+    const invoice = await createPaidInvoice(fulfilled);
+    const done = invoice?.invoice_no
+        ? { ...fulfilled, invoice_id: invoice._id, invoice_no: invoice.invoice_no, invoice_date: invoice.issued_at }
+        : fulfilled;
     // Bell + email to super admins and the store owner; never delays or fails the payment.
-    void notifyOrderPaid(fulfilled);
-    return fulfilled;
+    void notifyOrderPaid(done);
+    return done;
 }
 
 /**
@@ -265,6 +297,7 @@ function shippingForInvoice(ship) {
 /**
  * A paid invoice for a course order: billed (and shipped) to the details entered with the
  * order (super admin orders, store owner cart), otherwise to the organization's saved details.
+ * @returns {Promise<object>} the invoice, with its new invoice number
  */
 async function createPaidInvoice(order) {
     const org = await Organization.findById(order.organizer_id).lean();
@@ -272,10 +305,10 @@ async function createPaidInvoice(order) {
     const gstAmount = order.gst_amount || 0;
     // A super admin's discount, or (older orders) a coupon's.
     const discount = order.discount_amount || 0;
-    await new Invoice({
+    return saveInvoice({
         org_id:         order.organizer_id,
         order_id:       order._id,
-        // invoice_no / order_no: the order's matching number (invoice.model.js).
+        // invoice_no: the next number of the invoice series, given as it is saved paid (invoice_number.js).
         currency:       'INR',
         sub_total:      round2(order.credit_amount - gstAmount + discount), // before any discount
         discount,
@@ -283,7 +316,7 @@ async function createPaidInvoice(order) {
         ...gstSplitForInvoice(order),
         total_amount:   order.credit_amount,
         payment_status: 'paid',
-        payment_method: order.razorpay_payment_id ? 'razorpay' : (order.payment_mode || PAYMENT_GATEWAY),
+        payment_method: invoicePaymentMethod(order),
         payment_details: order.payment_details || null,
         transaction_id: order.razorpay_payment_id || null,
         payment_date:   order.purchase_date,
@@ -300,21 +333,24 @@ async function createPaidInvoice(order) {
         promo_code:     order.promo_code || null,
         po_number:      bill.po_number || null,
         status:         'active',
-    }).save();
+    });
 }
 
 /**
  * Super admin "Edit Organization Course": changes how a course order was paid. Only the
  * payment mode and details change — never the courses, learners or amounts. The order's
  * invoice is updated to match.
- * @param {{ orderId: string, paymentMode: string, paymentDetails: string }} input
+ * @param {{ orderId: string, paymentMethod?: string, paymentMode?: string, paymentDetails: string }} input
  */
-export async function updateCourseOrderPayment({ orderId, paymentMode, paymentDetails }) {
+export async function updateCourseOrderPayment({ orderId, paymentMethod, paymentMode, paymentDetails }) {
     if (!orderId || !ObjectId.isValid(orderId)) throw badRequest('A valid order is required.');
-    const payment = parsePayment({ paymentMode, paymentDetails });
+    const payment = await parsePayment({ paymentMethod, paymentMode, paymentDetails });
     const order = await Order.findOneAndUpdate(
         { _id: orderId, order_type: 'course', deletedAt: null },
-        { $set: { payment_mode: payment.mode, payment_details: payment.details, payment_gateway: payment.mode, updatedAt: new Date() } },
+        { $set: {
+            payment_mode: payment.mode, payment_method: payment.method, payment_details: payment.details,
+            payment_gateway: payment.mode, updatedAt: new Date(),
+        } },
         { returnDocument: 'after', runValidators: true },
     ).lean();
     if (!order) {
@@ -324,7 +360,7 @@ export async function updateCourseOrderPayment({ orderId, paymentMode, paymentDe
     }
     await Invoice.updateMany(
         { order_id: order._id, deletedAt: null },
-        { $set: { payment_method: payment.mode, payment_details: payment.details, updatedAt: new Date() } },
+        { $set: { payment_method: invoicePaymentMethod(order), payment_details: payment.details, updatedAt: new Date() } },
     );
     return order;
 }
@@ -339,9 +375,9 @@ export async function updateCourseOrderPayment({ orderId, paymentMode, paymentDe
  * @param {{ orgId: string, items: Array<{ courseId: string, learners: number }>, paymentMode: string, paymentDetails: string,
  *           billing: object, discount?: { type?: string, value?: number, promoCode?: string }, saveToOrganization?: boolean }} input
  */
-export async function purchaseCoursesForOrganization({ orgId, items, paymentMode, paymentDetails, billing, discount = null, saveToOrganization = false, createdBy = null, benefitsNote = null }) {
+export async function purchaseCoursesForOrganization({ orgId, items, paymentMethod, paymentMode, paymentDetails, billing, discount = null, saveToOrganization = false, createdBy = null, benefitsNote = null }) {
     if (!orgId || !ObjectId.isValid(orgId)) throw badRequest('Please select an organization.');
-    const payment = parsePayment({ paymentMode, paymentDetails });
+    const payment = await parsePayment({ paymentMethod, paymentMode, paymentDetails });
     const bill = parseBilling(billing);
     const benefits = parseBenefitsNote(benefitsNote);
     const org = await Organization.findOne({ _id: orgId, deletedAt: null, status: { $ne: 'deleted' } })

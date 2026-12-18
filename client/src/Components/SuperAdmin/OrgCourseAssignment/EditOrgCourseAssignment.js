@@ -11,6 +11,7 @@ import { FormCard, OrgField, OrgName, SectionHead, TableMessage } from './Course
 import OrderPaymentEditor from './OrderPaymentEditor';
 import OrderCourseItems from '../../OrderCourseItems/OrderCourseItems';
 import p from './EditOrgCoursePage.module.css';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -23,10 +24,7 @@ const BackIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  const d = new Date(val);
-  return isNaN(d) ? '—' : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 // Edit Organization Course — one course order (/organization-course-assignment/<orderId>):
 // the courses bought in that order (price per learner, learners, cost as paid; read-only)

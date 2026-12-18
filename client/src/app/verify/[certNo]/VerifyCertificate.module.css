@@ -1,0 +1,87 @@
+/* Public certificate check (QA D4). */
+.page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 16px;
+  background: linear-gradient(160deg, #f0f7f7 0%, #f8fafc 60%);
+}
+
+.card {
+  width: 100%;
+  max-width: 520px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-top: 5px solid #0b7b7b;
+  border-radius: 14px;
+  padding: 32px 32px 28px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+}
+
+.kicker {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #0b7b7b;
+}
+
+.number {
+  margin: 6px 0 18px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #0f172a;
+}
+
+.muted { margin: 0; color: #64748b; font-size: 15px; }
+
+.verdict {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ok { background: #ecfdf5; color: #047857; }
+.bad { background: #fef2f2; color: #b91c1c; margin-bottom: 0; }
+
+.facts {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.facts div {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.facts dt {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.facts dd {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+@media (max-width: 480px) {
+  .card { padding: 24px 20px; }
+  .facts div { grid-template-columns: 1fr; gap: 2px; }
+}

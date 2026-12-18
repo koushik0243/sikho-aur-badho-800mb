@@ -63,7 +63,7 @@ export default function WelcomeScreen() {
   if (step === 'setPassword') {
     return (
       <div className={styles.formBox}>
-        <img src="/logo.png" alt="sikhoaurbadho" className={styles.logoImg} />
+        <img src="/logo.png" alt="SikhoAurBadho" className={styles.logoImg} />
         <p className={styles.tagline}>Create new password</p>
 
         <h2 className={styles.formTitle}>Set Your Password</h2>
@@ -113,7 +113,7 @@ export default function WelcomeScreen() {
 
   return (
     <div className={styles.formBox} style={{ textAlign: 'center' }}>
-      <img src="/logo.png" alt="sikhoaurbadho" className={styles.logoImg} />
+      <img src="/logo.png" alt="SikhoAurBadho" className={styles.logoImg} />
       <p className={styles.tagline}>Sign In Your Account</p>
 
       {/* Success circle */}

@@ -94,7 +94,7 @@ export default function EmployeeProgressReport() {
               { label: 'Items done', align: 'right', render: p => (p.total ? `${p.done} / ${p.total}` : '—') },
               { label: 'Progress', render: p => (p.rate === null ? '—' : <ShareCell share={p.rate} />) },
             ]}
-            footer={<p className={s.note}>Courses = enrolled courses where the phase applies (e.g. only courses with an aptitude test count for phase 1). Items: tests taken, lessons watched, quizzes passed, homework / Zoom done, courses completed.</p>} />
+            footer={<p className={s.note}>Courses = enrolled courses where the phase applies (e.g. only courses with an aptitude test count for phase 1). Items: tests taken, lessons watched, quizzes passed, homework and Zoom done, courses completed, certificates issued.</p>} />
 
           <PagedTable id="pe-h" title="Progress per employee" list={report.enrollments} onPage={goToPage('enrollments')} rowKey={r => `${r.learnerId}-${r.courseId}`}
             empty="No enrolled courses for this selection."
@@ -105,7 +105,7 @@ export default function EmployeeProgressReport() {
               { label: 'Progress', render: r => <ShareCell share={r.progress} /> },
               { label: 'Result', render: r => <><StatusText status={r.status} /><span className={s.subText}>{quizSummary(r)}{r.avgBestScore !== null ? ` · avg best ${r.avgBestScore}%` : ''}</span></> },
             ]}
-            footer={<p className={s.note}>Phases: 1 aptitude test, 2 lessons, 3 chapter quizzes, 4 homework &amp; Zoom, 5 completion &amp; certificate. ✓ done · ◐ in progress · ○ not started · — not in this course.</p>} />
+            footer={<p className={s.note}>Phases: 1 aptitude test, 2 lessons, 3 chapter quizzes, 4 homework, 5 Zoom, 6 completion, 7 certificate. ✓ done · ◐ in progress · ○ not started · — not in this course.</p>} />
 
           <PagedTable id="ch-h" title="Chapter-wise progress" list={report.chapterRows} onPage={goToPage('chapterRows')} rowKey={r => `${r.learnerId}-${r.chapterId}`}
             empty="No chapters for this selection."

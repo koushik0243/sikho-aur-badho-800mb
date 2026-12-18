@@ -61,8 +61,8 @@ export default function EditCourseCategory() {
       await apiServiceHandler('PUT', `course-category/update/${id}`, { title: title.trim(), desc: desc.trim() });
       toast.success('Category updated successfully.');
       router.push('/superadmin/course-category');
-    } catch {
-      toast.warning('Failed to update category. Please try again.');
+    } catch (err) {
+      toast.warning(err?.message || 'Failed to update category. Please try again.');
     } finally {
       setSubmitting(false);
     }

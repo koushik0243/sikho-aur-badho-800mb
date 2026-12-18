@@ -8,6 +8,7 @@ import { STORE_NAME_CHANGED } from '../useStoreName';
 import PasswordInput from '../../PasswordInput/PasswordInput';
 import pageStyles from "./StoreProfile.module.css";
 import { withFormKit } from '../PageKit/PageKit';
+import { currentAccountId } from '../../../utils/authSession';
 
 // Page styles + the shared store owner form look.
 const s = withFormKit(pageStyles);
@@ -60,19 +61,6 @@ export default function StoreProfilePage() {
   const userId = user?._id;
   const orgId = user?.orgId;
 
-  // ── Decode JWT from localStorage as fallback for page-refresh ──
-  function getTokenUserId() {
-    if (typeof window === 'undefined') return null;
-    try {
-      const token = localStorage.getItem('adminToken');
-      if (!token) return null;
-      // Decode JWT payload (base64url → JSON) — client only needs the _id, auth is server-side
-      const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      return payload._id || null;
-    } catch {
-      return null;
-    }
-  }
 
   // ── State ──────────────────────────────────────────────────────
   const [loading, setLoading] = useState(true);
@@ -92,7 +80,7 @@ export default function StoreProfilePage() {
   const [industryOptions, setIndustryOptions] = useState([]);
   const [notifPrefs, setNotifPrefs] = useState([
     { id: 'email',    key: 'email_digest',    label: 'Email Digest',                desc: 'Weekly summary report',              enabled: true  },
-    { id: 'credits',  key: 'credit_alert',   label: 'Credit Alerts',               desc: 'Notify when credits below 20%',      enabled: true  },
+    { id: 'credits',  key: 'credit_alert',   label: 'Learner Seat Alerts',          desc: 'Notify when learner seats run low',      enabled: true  },
     { id: 'zoom',     key: 'zoom_reminder',  label: 'Zoom Session Reminders',      desc: 'Learner progress, quiz failures',    enabled: true  },
     { id: 'cert',     key: 'cert_issue_alert', label: 'Certification Issuance Alerts', desc: 'When learner earns certificate', enabled: false },
   ]);
@@ -104,7 +92,7 @@ export default function StoreProfilePage() {
   // ── Fetch org + user on mount ──────────────────────────────────
   const loadData = useCallback(async () => {
     // Resolve userId — from Redux (just logged in) or from JWT (page refresh)
-    const effectiveUserId = userId || getTokenUserId();
+    const effectiveUserId = userId || currentAccountId();
     if (!effectiveUserId) {
       setLoading(false);
       return;
@@ -180,7 +168,7 @@ export default function StoreProfilePage() {
       setLoading(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);  // run once on mount — getTokenUserId reads localStorage directly
+  }, []);  // run once on mount — currentAccountId reads localStorage directly
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -238,8 +226,8 @@ export default function StoreProfilePage() {
     // Password is optional — leave both fields blank to keep the current password
     // unchanged. If either is filled, both must match and meet the minimum length.
     if (password || confirmPassword) {
-      if (password.length < 6) {
-        setStatus({ type: 'error', message: 'Password must be at least 6 characters.' });
+      if (password.length < 8) {
+        setStatus({ type: 'error', message: 'Password must be at least 8 characters.' });
         return;
       }
       if (password !== confirmPassword) {
@@ -250,7 +238,7 @@ export default function StoreProfilePage() {
 
     setSaving(true);
     setStatus(null);
-    const effectiveUserId = userId || getTokenUserId();
+    const effectiveUserId = userId || currentAccountId();
     try {
       const calls = [];
       const ownerIdToUpdate = resolvedOwnerId || effectiveUserId;
@@ -330,7 +318,7 @@ export default function StoreProfilePage() {
                     <option value="">Select Industry...</option>
                     {industryOptions.map(opt => (
                       <option key={opt._id} value={opt._id}>
-                        {'  '.repeat(opt.depth)}{opt.depth > 0 ? '↳ ' : ''}{opt.name}
+                        {'\u00a0\u00a0\u00a0'.repeat(opt.depth)}{opt.depth > 0 ? '↳ ' : ''}{opt.name}
                       </option>
                     ))}
                   </select>

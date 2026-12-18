@@ -3,6 +3,7 @@ import User from '../users/user.model.js';
 import Organization from '../organizations/organization.model.js';
 import { notify, superAdminRecipients, storeOwnerRecipients } from './notification.service.js';
 import { layoutEmail, orderItemsTable, escapeHtml, rupees } from './email_templates.js';
+import { paymentErrorText } from '../orders/checkout_outcome.js';
 
 // Bell (and email) notifications about course orders. Every function here never throws:
 // order code calls them without waiting (`void notifyOrderPaid(order)`).
@@ -97,10 +98,13 @@ export const notifyOrderFailed = safely('order failed', async (order, { email = 
     const owners = await orderStoreOwners(order);
     const label = orderLabel(order);
     const amount = rupees(order.credit_amount);
+    // Razorpay's reason, e.g. "Payment was unsuccessful due to a temporary issue (BAD_REQUEST_ERROR)".
+    const why = paymentErrorText(order.payment_error);
     const html = email ? layoutEmail({
         heading: 'Your payment did not go through',
         greetingName: order.billing?.name || owners[0]?.name,
         bodyHtml: `<p style="margin:0 0 16px;">The payment of <strong>${escapeHtml(amount)}</strong> for order <strong>${escapeHtml(label)}</strong> failed, so nothing was charged for it and no learners were added.</p>
+            ${why ? `<p style="margin:0 0 16px;">Reason given by the payment gateway: ${escapeHtml(why)}</p>` : ''}
             ${orderItemsTable(order.items)}
             <p style="margin:0 0 16px;">You can place the order again from your cart. If money was deducted, please contact support with the order number.</p>`,
         cta: { label: 'View order', path: storeOwnerOrderLink(order._id) },
@@ -109,7 +113,7 @@ export const notifyOrderFailed = safely('order failed', async (order, { email = 
         userIds: owners.map(o => o._id),
         type: 'order_failed',
         title: `Payment failed for order ${label}`,
-        message: `The payment of ${amount} for ${courseSummary(order)} failed. You can try again from your cart.`,
+        message: `The payment of ${amount} for ${courseSummary(order)} failed${why ? ` — ${why}` : ''}. You can try again from your cart.`,
         link: storeOwnerOrderLink(order._id),
         dedupeKey: `order-failed:${order._id}`,
         email: html ? { to: billingEmails(order, owners), subject: `Payment failed — order ${label}`, html } : null,

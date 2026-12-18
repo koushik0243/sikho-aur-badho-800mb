@@ -10,13 +10,15 @@ const ACCOUNT_TYPE = 'organization';
 import useAuthGuard from '../../hooks/useAuthGuard';
 import useSelfLearner from './SelfLearner/useSelfLearner';
 import { openLearnerView } from './SelfLearner/SelfLearnerPanel';
-import { signOut, loginPath } from '../../utils/authSession';
+import { signOut, loginPath, endSessionOnServer } from '../../utils/authSession';
 import NotificationBell from '../NotificationBell/NotificationBell';
 import useStoreProfileGate from '../../hooks/useStoreProfileGate';
 import useStoreName from './useStoreName';
 import { useStoreCart } from '../../lib/storeCart';
 import { CART_PATH } from './Cart/cartFormat';
 import s from "./StoreOwnerShell.module.css";
+import SidebarNavItem from '../SidebarNavItem';
+import ShellBackButton from '../ShellBackButton';
 
 // ── Section / nav data ──────────────────────────────────────────
 const SECTIONS = [
@@ -125,7 +127,7 @@ export default function StoreOwnerShell({ children }) {
   const router   = useRouter();
   const pathname = usePathname();
   useAuthGuard(); // every action / page change checks the login token
-  useStoreProfileGate();
+  const profileGate = useStoreProfileGate();
   const cart = useStoreCart(user?._id);
   const storeName = useStoreName(user);
   // "Learn myself": the menu offers the owner's learner view once they have added themselves.
@@ -194,6 +196,7 @@ export default function StoreOwnerShell({ children }) {
   // A super admin opened this tab with "Log in" (src/lib/tabSession.js keeps it per tab).
   const impersonation = mounted && typeof window !== 'undefined' ? window.__tabSession?.info() : null;
   function exitImpersonation() {
+    endSessionOnServer(); // ends this tab's sign-in (its own cookie slot) — the super admin stays signed in
     window.__tabSession?.exit();
     window.close(); // tabs opened by the Log in icon can close themselves
     window.location.href = '/superadmin/organizations'; // if the browser kept it open
@@ -270,14 +273,13 @@ export default function StoreOwnerShell({ children }) {
             {openSection.items.map(item => item.separator ? (
               <div key={item.id} className={s.navSeparator} role="separator" />
             ) : (
-              <button key={item.id}
+              <SidebarNavItem key={item.id} item={item}
                       className={`${s.navItem} ${activeItemId === item.id ? s.navItemActive : ''}`}
-                      // Items without a path (Report) are placeholders: no navigation.
-                      onClick={() => { if (!item.path) return; router.push(item.path); setMobileMenuOpen(false); }}
-                      title={item.path ? undefined : 'Coming soon'}>
+                      active={activeItemId === item.id}
+                      onNavigate={() => setMobileMenuOpen(false)}>
                 <span className={s.navItemIcon}>{item.icon}</span>
                 {item.label}
-              </button>
+              </SidebarNavItem>
             ))}
           </div>
         </div>
@@ -292,7 +294,7 @@ export default function StoreOwnerShell({ children }) {
       {impersonation && !impersonation.pending && (
         <div className={s.impBar} role="status">
           <span className={s.impDot} aria-hidden="true" />
-          <span>Logged in as <strong>{impersonation.orgName || userName}</strong> (store owner) from super admin</span>
+          <span>Logged in as <strong>{impersonation.orgName || userName}</strong></span>
           <button type="button" className={s.impExit} onClick={exitImpersonation}>Exit</button>
         </div>
       )}
@@ -308,8 +310,9 @@ export default function StoreOwnerShell({ children }) {
             {mobileMenuOpen ? Icon.close : Icon.menu}
           </button>
           <div className={s.topbarLogo}>
-            <img src="/logo.png" alt="sikhoaurbadho" className={s.logoImg} />
+            <img src="/logo.png" alt="SikhoAurBadho" className={s.logoImg} />
           </div>
+          <ShellBackButton pathname={pathname} menuPaths={ALL_ITEMS.map(i => i.path)} fallback="/storeowner/dashboard" />
           <div className={s.breadcrumb}>
             {/* The store's name (else the signed-in user's; "Store Owner" until known, to match the server render) */}
             <span className={s.crumbUser} title={(mounted && storeName) || userName}>{(mounted && storeName) || userName}</span> / <strong>{pageLabel}</strong>
@@ -376,9 +379,15 @@ export default function StoreOwnerShell({ children }) {
 
       {/* ── Main content ── */}
       <div className={`${s.main}${panelOpen ? ` ${s.mainExpanded}` : ''}`}>
-        <div className={s.content}>
+        <main className={s.content} id="main-content">
+          {profileGate.incomplete && (
+            <div role="status" style={{ margin: '0 0 16px', padding: '12px 16px', borderRadius: 10, background: '#fff6e5', border: '1px solid #f3d6a6', color: '#7a4306', fontSize: 14 }}>
+              <strong>Complete your store profile to continue.</strong>{' '}
+              Fill in your WhatsApp number, industry and number of employees on the Store Profile page. Until then, other pages bring you back here.
+            </div>
+          )}
           {children}
-        </div>
+        </main>
       </div>
 
     </div>

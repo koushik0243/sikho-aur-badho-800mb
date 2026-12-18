@@ -18,11 +18,16 @@ import {
 import RolePermission from '../role_permissions/role_permission.model.js';
 //import otpGenerator from 'otp-generator';
 import nodemailer from 'nodemailer';
-import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt'; // native: runs off the main thread (see user.service.js)
 import { assertLoginAllowed, recordLoginFailure, recordLoginSuccess } from '../_helpers/loginThrottle.js';
-import axios from 'axios';
+import { passwordProblemFor } from '../_helpers/passwordPolicy.js';
+import { samePhonePattern } from '../_helpers/phoneMatch.js';
+import { verifyLoginOtp, resendLoginCode, logout, sendSignIn } from './sign_in.js';
+import { startSession, makeRoomForSlot, newImpersonationSlot, durationMs, sessionEndsAt } from '../_helpers/loginSession.js';
 import crypto from 'crypto';
+import { setAuditTarget } from '../audit_log/audit_context.js';
+import { identityConflict, normalizeEmail } from './identity_uniqueness.js';
+import { listUnassignedLearners } from './unassigned_learners.js';
 
 const transporter = nodemailer.createTransport({
     service: process.env.PROVIDER_NAME,
@@ -31,211 +36,6 @@ const transporter = nodemailer.createTransport({
         pass: process.env.USER_PASSWORD
     }
 });
-
-const buildAdminLoginOtpMail = (otp) => `<div class="container" style="max-width: 600px; margin: auto;">
-                        <div class="card" style="border-radius: 10px; overflow: hidden; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1); border: 2px solid #000; padding: 0px 20px 10px;  background-color: #f8f9fa;">
-                        <div class="card-body">
-
-                            <h2 class="text-center text-primary mb-4">OTP Verification</h2>
-                            <p class="text-center">Your One-Time Password (OTP) is:</p>
-                            <h3 class="text-center" style="font-weight: bold; color: #d9534f;"> ${otp} </h3>
-                            <p class="text-center">Please enter this OTP to complete your login.</p>
-
-                            <hr>
-                            <p class="text-center" style="font-size: 14px; color: #6c757d;">
-                            If you did not request this OTP, please ignore this email.
-                            </p>
-
-                            <hr>
-                            <div class="text-center mt-4">
-                            <p class="text-muted" style="font-size: 12px;">Powered by Womenka Trends Pvt. Ltd.</p>
-                            </div>
-                        </div>
-                        </div>
-                    </div>`;
-
-const getRequestedOtpChannels = (requestBody = {}) => {
-    const normalizedChannels = new Set();
-    const channelFields = [
-        requestBody.otp_channels,
-        requestBody.otpChannels,
-        requestBody.otpDelivery,
-        requestBody.otp_delivery,
-        requestBody.otpMethod,
-        requestBody.otp_method,
-        requestBody.otpBy,
-        requestBody.otp_by,
-        requestBody.sendOtpBy,
-        requestBody.deliveryMode,
-        requestBody.deliveryMethods,
-        requestBody.channels,
-        requestBody.deliveryChannel,
-    ];
-
-    const addChannelValue = (value) => {
-        if (!value) {
-            return;
-        }
-
-        if (Array.isArray(value)) {
-            value.forEach(addChannelValue);
-            return;
-        }
-
-        if (typeof value === 'object') {
-            Object.entries(value).forEach(([key, enabled]) => {
-                if (enabled) {
-                    addChannelValue(key);
-                }
-            });
-            return;
-        }
-
-        if (typeof value !== 'string') {
-            return;
-        }
-
-        value
-            .split(/[,+/|]/)
-            .map((item) => item.trim().toLowerCase())
-            .forEach((item) => {
-                if (['both', 'all', 'sms and email', 'email and sms'].includes(item)) {
-                    normalizedChannels.add('sms');
-                    normalizedChannels.add('email');
-                    return;
-                }
-
-                if (['sms', 'text', 'mobile'].includes(item)) {
-                    normalizedChannels.add('sms');
-                }
-
-                if (['email', 'mail'].includes(item)) {
-                    normalizedChannels.add('email');
-                }
-            });
-    };
-
-    channelFields.forEach(addChannelValue);
-
-    if (requestBody.sendOtpBySms || requestBody.otpBySms || requestBody.smsOtp || requestBody.sms_otp || requestBody.useSms) {
-        normalizedChannels.add('sms');
-    }
-
-    if (requestBody.sendOtpByEmail || requestBody.otpByEmail || requestBody.emailOtp || requestBody.email_otp || requestBody.useEmail) {
-        normalizedChannels.add('email');
-    }
-
-    return [...normalizedChannels];
-};
-
-const normalizeIndianMobileNumber = (phoneNumber) => {
-    const digitsOnly = String(phoneNumber || '').replace(/\D/g, '');
-
-    if (digitsOnly.length === 10) {
-        return digitsOnly;
-    }
-
-    if (digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
-        return digitsOnly.slice(2);
-    }
-
-    if (digitsOnly.length === 13 && digitsOnly.startsWith('091')) {
-        return digitsOnly.slice(3);
-    }
-
-    return null;
-};
-
-const sendAdminLoginOtpSms = async ({ otp, phone, type = 'otp' }) => {
-    const normalizedApiKey = String(process.env.FAST2SMS_API_KEY || '')
-        .trim()
-        .replace(/^['\"]|['\"]$/g, '')
-        .replace(/^Bearer\s+/i, '')
-        .replace(/\s+/g, '');
-
-    if (!normalizedApiKey) {
-        const error = new Error('FAST2SMS API key is not configured.');
-        error.statusCode = 500;
-        throw error;
-    }
-
-    const normalizedPhone = normalizeIndianMobileNumber(phone);
-    if (!normalizedPhone) {
-        const error = new Error('A valid mobile number is required for SMS OTP.');
-        error.statusCode = 400;
-        throw error;
-    }
-
-    const templates = {
-        registration: '205249',
-        otp: '205250',
-        readyshipping: '205251',
-        docsverification: '205252',
-        orderplaced: '205253',
-    };
-
-    const normalizedType = String(type || 'otp').trim().toLowerCase();
-    const templateId = templates[normalizedType];
-
-    if (!templateId) {
-        const error = new Error('Invalid SMS template type.');
-        error.statusCode = 400;
-        throw error;
-    }
-
-    const payload = {
-        route: 'dlt',
-        sender_id: process.env.FAST2SMS_SENDER_ID || 'DHBROT',
-        message: templateId,
-        variables_values: String(otp),
-        numbers: normalizedPhone,
-        schedule_time: '',
-        flash: 0,
-    };
-
-    try {
-        const smsResponse = await axios.post('https://www.fast2sms.com/dev/bulkV2', payload, {
-            headers: {
-                authorization: normalizedApiKey,
-                accept: 'application/json',
-                'content-type': 'application/json',
-            },
-        });
-
-        if (smsResponse.data?.return === false) {
-            const smsMessage = Array.isArray(smsResponse.data?.message)
-                ? smsResponse.data.message.join(', ')
-                : smsResponse.data?.message;
-            const error = new Error(smsMessage || 'Failed to send OTP over SMS.');
-            error.statusCode = 502;
-            throw error;
-        }
-
-        return smsResponse.data;
-    } catch (err) {
-        const providerData = err?.response?.data;
-        const providerMessage = Array.isArray(providerData?.message)
-            ? providerData.message.join(', ')
-            : providerData?.message || err?.message;
-        const providerStatus = err?.statusCode || err?.response?.status || 502;
-        const finalMessage = providerMessage && !String(providerMessage).includes('Request failed with status code')
-            ? providerMessage
-            : (providerStatus === 400 || providerStatus === 401)
-                ? 'SMS provider rejected the request. Please verify FAST2SMS authorization key and recipient mobile number.'
-                : 'Failed to send OTP over SMS.';
-        const error = new Error(finalMessage);
-        error.statusCode = providerStatus;
-        throw error;
-    }
-};
-
-const sendAdminLoginOtpEmail = async ({ otp, email }) => {
-    return transporter.sendMail({
-        to: email,
-        subject: 'Your OTP Code to Login - Womenka Trends Pvt. Ltd.',
-        html: buildAdminLoginOtpMail(otp),
-    });
-};
 
 // A learner's WhatsApp number: 10 digits, optionally after a '+' country code (the same rule
 // as client/src/lib/phone.js). Organization owners' numbers need a country code (ownerWhatsappProblem).
@@ -282,11 +82,12 @@ const createUser = async (req, res, next) => {
         }
         const ownerPhoneError = isOwnerForm(req.body) ? ownerWhatsappProblem(req.body.whatsapp_no) : '';
         if (ownerPhoneError) return res.status(400).json({ status: 400, message: ownerPhoneError });
-        //check the email exist or not
-        const check_email = await User.findOne({ email: req.body.email });
-        if (check_email) {
-            return res.status(400).json({ status: 400, message: "Email already exist." });
-        }
+        req.body.email = normalizeEmail(req.body.email);
+        const weakPassword = passwordProblemFor(newUserType, req.body.password, req.body.email);
+        if (weakPassword) return res.status(400).json({ status: 400, message: weakPassword });
+        // One account per email (any case) and per WhatsApp number (QA B2).
+        const conflict = await identityConflict(req.body);
+        if (conflict) return res.status(409).json({ status: 409, message: conflict.message, field: conflict.field });
 
         const otp = Math.floor(1000 + Math.random() * 9999);
         // const otp = otpGenerator.generate(4, { digits: true });
@@ -338,15 +139,16 @@ const createUser = async (req, res, next) => {
             // Other
             other_info: req.body.other_info,
             // Status
-            status: req.body.status
-
+            status: req.body.status,
+            // Someone else chose this password: the new user picks their own at first sign-in.
+            mustChangePassword: true,
         }
         const data = await UserHelper.createUser(payload);
 
         // const mailOptions = {
-        //                         from: '"Womenka Trends Pvt. Ltd." <koushik@thinksurfmedia.info>',  // Name + email address
+        //                         from: '"SikhoAurBadho" <koushik@thinksurfmedia.info>',  // Name + email address
         //                         to: req.body.email,
-        //                         subject: 'Your OTP Code to Signup - Womenka Trends Pvt. Ltd.',
+        //                         subject: 'Your OTP Code to Signup - SikhoAurBadho',
         //                         html: `<div class="container" style="max-width: 600px; margin: auto;">
         //                                     <div class="card" style="border-radius: 10px; overflow: hidden; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1); border: 2px solid #000; padding: 0px 20px 10px;  background-color: #f8f9fa;">
         //                                     <div class="card-body">
@@ -363,7 +165,7 @@ const createUser = async (req, res, next) => {
 
         //                                         <hr>
         //                                         <div class="text-center mt-4">
-        //                                         <p class="text-muted" style="font-size: 12px;">Powered by Womenka Trends Pvt. Ltd.</p>
+        //                                         <p class="text-muted" style="font-size: 12px;">Powered by SikhoAurBadho</p>
         //                                         </div>
         //                                     </div>
         //                                     </div>
@@ -411,12 +213,31 @@ const LINKED_LEARNER_LOCKED_FIELDS = ['email', 'phone', 'password', 'whatsapp_no
 const updateUser = async (req, res, next) => {
     try {
         // Strip internal auth/verification fields — these must not be freely settable via API
-        const { otp, otpExpires, isVerified, selfOf, ...safeBody } = req.body;
+        const { otp, otpExpires, isVerified, selfOf, resetPasswordToken, resetPasswordExpires, ...safeBody } = req.body;
+        const isSelf = String(req.user?._id) === String(req.params.id);
+        // Nobody suspends or reactivates their own account here (only a super admin may).
+        if (isSelf && req.account?.user_type !== 'superadmin') delete safeBody.status;
         if (await isLinkedLearner(req.params.id)) {
             for (const field of LINKED_LEARNER_LOCKED_FIELDS) delete safeBody[field];
         }
         const ownerPhoneError = isOwnerForm(safeBody) ? ownerWhatsappProblem(safeBody.whatsapp_no) : '';
         if (ownerPhoneError) return res.status(400).json({ status: 400, message: ownerPhoneError });
+        if (safeBody.email !== undefined) {
+            safeBody.email = normalizeEmail(safeBody.email);
+            if (!safeBody.email) delete safeBody.email; // an account always keeps an email
+        }
+        if (safeBody.email !== undefined || safeBody.whatsapp_no !== undefined) {
+            const current = mongoose.isValidObjectId(req.params.id)
+                ? await User.collection.findOne({ _id: new mongoose.Types.ObjectId(req.params.id) }, { projection: { email: 1, whatsapp_no: 1, selfOf: 1 } })
+                : null;
+            const conflict = current && await identityConflict(safeBody, current);
+            if (conflict) return res.status(409).json({ status: 409, message: conflict.message, field: conflict.field });
+        }
+        if (safeBody.password) {
+            const current = await User.findById(req.params.id).select('user_type email').lean();
+            const weak = passwordProblemFor(safeBody.user_type ?? current?.user_type, safeBody.password, safeBody.email ?? current?.email);
+            if (weak) return res.status(400).json({ status: 400, message: weak });
+        }
         if (badLearnerWhatsapp(safeBody.whatsapp_no)) {
             const userType = safeBody.user_type !== undefined
                 ? safeBody.user_type
@@ -425,7 +246,7 @@ const updateUser = async (req, res, next) => {
                 return res.status(400).json({ status: 400, message: LEARNER_WHATSAPP_MESSAGE });
             }
         }
-        const data = await UserHelper.updateUser(req.params.id, safeBody);
+        const data = await UserHelper.updateUser(req.params.id, safeBody, { keepSid: isSelf ? req.user?.sid : null, setBySelf: isSelf });
         // A store owner's linked learner follows their number and stops when they do.
         await syncLinkedLearner(req.params.id, { whatsapp_no: safeBody.whatsapp_no, status: safeBody.status });
         res.status(200).json({ status: 200, message: "Successfully updated.", data });
@@ -554,17 +375,8 @@ const deleteUser = async (req, res, next) => {
     }
 };
 
-const registerUser = async (req, res, next) => {
-    try {
-        const data = await UserHelper.registerUser(req.body);
-        res.status(200).json(data);
-    } catch (err) {
-        next(err);
-    }
-};
-
 // How long a "Log in" (as a store owner or learner) session lasts; the tab's 30-minute idle logout still applies.
-const IMPERSONATION_EXPIRES_IN = '2h';
+const IMPERSONATION_MS = durationMs('2h');
 
 /** Who to log in as: { orgId } → that organization's store owner, { userId } → that learner. */
 async function impersonationTarget({ orgId, userId }) {
@@ -600,18 +412,23 @@ async function impersonationTarget({ orgId, userId }) {
 
 // POST /user/admin/impersonate { orgId } | { userId } — super admin only.
 // Signs the super admin in as an organization's store owner ({ orgId }) or as a learner
-// ({ userId }) in a separate browser tab. The token carries impersonatedBy, so it isn't
+// ({ userId }) in a separate browser tab. The sign-in carries impersonatedBy, so it isn't
 // counted as that user's own login or activity, and every use is written to the server log.
+// It has its own cookies (a per-tab slot, _helpers/loginSession.js): the super admin's own
+// sign-in in their other tabs is untouched, and that tab's Exit ends only this one. At most
+// MAX_IMPERSONATION_SLOTS are open: the oldest ends when another is opened.
 const impersonateUser = async (req, res, next) => {
     try {
         const { user, role, org, error } = await impersonationTarget(req.body || {});
         if (error) return res.status(error[0]).json({ status: error[0], message: error[1] });
+        await makeRoomForSlot(req, res);
 
-        const secret = jwt.sign(
-            { _id: user._id, email: user.email, user_type: user.user_type, impersonatedBy: req.user._id },
-            process.env.JWT_SECRET,
-            { expiresIn: IMPERSONATION_EXPIRES_IN },
-        );
+        const slot = newImpersonationSlot();
+        const session = await startSession(req, res,
+            { _id: String(user._id), email: user.email, user_type: user.user_type, impersonatedBy: String(req.user._id) },
+            { slot, ttlMs: IMPERSONATION_MS });
+        // The audit log names who was opened, and in which organization (QA S5).
+        setAuditTarget({ model: 'User', id: user._id, name: `${user.name || user.email} (${role === 'learner' ? 'learner' : 'store owner'}, ${org.org_name || 'no organization'})` });
         console.info(`[impersonate] super admin ${req.user._id} (${req.user.email}) logged in as ${role} ${user._id} (${user.email}) of org ${org._id}`);
         const name = role === 'learner' ? (user.name || user.email) : (org.org_name || 'the store owner');
         res.status(200).json({
@@ -619,7 +436,7 @@ const impersonateUser = async (req, res, next) => {
             message: `Logged in as ${name}.`,
             data: {
                 _id: user._id, name: user.name, email: user.email, user_type: user.user_type,
-                orgId: user.orgId, orgRole: user.orgRole, status: user.status, secret,
+                orgId: user.orgId, orgRole: user.orgRole, status: user.status, session,
                 impersonation: { role, name: user.name || user.email || '', orgName: org.org_name || '', by: req.user.email || '' },
             },
         });
@@ -628,14 +445,20 @@ const impersonateUser = async (req, res, next) => {
     }
 };
 
+// A super admin's sign-in continues with the emailed code (users/login_otp.js).
+const signInMessage = (data) => (data?.requiresOtp
+    ? `Enter the 6-digit sign-in code we emailed to ${data.sentTo}.`
+    : 'Successfully logged in.');
+
 // Password logins: one user lookup and one password check (in UserHelper), behind the
-// failed-attempt throttle (_helpers/loginThrottle.js).
+// failed-attempt throttle (_helpers/loginThrottle.js). Unknown accounts count as failures
+// exactly like wrong passwords, so the lockout doesn't reveal which accounts exist.
 async function throttledLogin(req, res, next, identifier, login) {
     try {
         assertLoginAllowed(identifier, req.ip);
         const data = await login();
         recordLoginSuccess(identifier);
-        res.status(200).json({ status: 200, message: "Successfully logged in.", data });
+        await sendSignIn(req, res, signInMessage(data), data);
     } catch (err) {
         if (err?.loginFailed) recordLoginFailure(identifier, req.ip);
         next(err);
@@ -650,7 +473,7 @@ const loginUser = (req, res, next) => {
 const gmLoginUser = async (req, res, next) => {
     try {
         const data = await UserHelper.gmLoginUser(req.body);
-        res.status(200).json({ status: 200, message: "Successfully logged in.", data });
+        await sendSignIn(req, res, signInMessage(data), data);
     } catch (err) {
         next(err);
     }
@@ -664,196 +487,6 @@ const adminLoginUser = (req, res, next) => {
     return throttledLogin(req, res, next, identifier, () => UserHelper.adminLoginUser({ identifier, password: req.body.password }));
 };
 
-const adminLoginRequestOtp = async (req, res, next) => {
-    try {
-        assertLoginAllowed(req.body.email, req.ip); // same failed-attempt throttle as password login
-        // .lean(): the raw record, so a missing status isn't filled in as "active"
-        const userDetails = await User.findOne({ email: req.body.email, deletedAt: null }).lean();
-        if (!userDetails) {
-            recordLoginFailure(req.body.email, req.ip);
-            return res.status(400).json({ status: 400, message: "Email does not exist." });
-        }
-
-        const isMatch = await bcrypt.compare(String(req.body.password ?? ''), userDetails.password);
-        if (!isMatch) {
-            recordLoginFailure(req.body.email, req.ip);
-            return res.status(400).json({ status: 400, message: "Password does not match." });
-        }
-        recordLoginSuccess(req.body.email);
-        try { UserHelper.assertActiveStatus(userDetails); }
-        catch (e) { return res.status(400).json({ status: 400, message: e.message }); }
-
-        const otp = Math.floor(1000 + Math.random() * 9999).toString();
-        const payload = {
-            otp: otp,
-            otpExpires: new Date(Date.now() + 15 * 60 * 1000),
-        };
-        await UserHelper.updateUser(userDetails._id, payload);
-
-        const requestedChannels = getRequestedOtpChannels(req.body);
-        if (!requestedChannels.length) {
-            return res.status(400).json({
-                status: 400,
-                message: 'Select at least one OTP delivery option (email or sms).',
-            });
-        }
-
-        const deliveryResult = {
-            email: 'not-requested',
-            sms: 'not-requested',
-        };
-        const allowSmsSimulation = process.env.NODE_ENV !== 'production';
-        let smsDeliveryWarning = null;
-
-        if (requestedChannels.includes('email')) {
-            await sendAdminLoginOtpEmail({ otp, email: userDetails.email });
-            deliveryResult.email = 'sent';
-        }
-
-        if (requestedChannels.includes('sms')) {
-            try {
-                await sendAdminLoginOtpSms({ otp, phone: userDetails.phone || req.body.phone });
-                deliveryResult.sms = 'sent';
-            } catch (smsError) {
-                if (!allowSmsSimulation) {
-                    throw smsError;
-                }
-
-                deliveryResult.sms = 'simulated';
-                smsDeliveryWarning = smsError?.message || 'SMS delivery is simulated in local mode.';
-            }
-        }
-
-        const messageParts = [`Successfully sent OTP via ${requestedChannels.join(' and ')}.`];
-        if (smsDeliveryWarning) {
-            messageParts.push(`SMS fallback (local): ${smsDeliveryWarning}`);
-        }
-
-        const return_data = {
-            status: 200,
-            message: messageParts.join(' '),
-            data: {
-                mail: deliveryResult.email === 'sent' ? 'send' : 'not-requested',
-                sms: deliveryResult.sms === 'sent' ? 'send' : (deliveryResult.sms === 'simulated' ? 'simulated' : 'not-requested'),
-                channels: requestedChannels,
-                delivery: deliveryResult,
-            }
-        };
-
-        res.status(200).json(return_data);
-    } catch (err) {
-        next(err);
-    }
-};
-
-const adminLoginVerifyOtp = async (req, res, next) => {
-    try {
-        const userDetails = await User.findOne({ email: req.body.email, user_type: 'superadmin', deletedAt: null }).lean();
-        if (!userDetails) {
-            return res.status(400).json({ status: 400, message: "Email does not exist." });
-        }
-
-        if (!userDetails.otp || userDetails.otp !== String(req.body.otp)) {
-            return res.status(400).json({ status: 400, message: "OTP does not match." });
-        }
-
-        if (!userDetails.otpExpires || userDetails.otpExpires < Date.now()) {
-            return res.status(400).json({ status: 400, message: "OTP has expired." });
-        }
-        try { UserHelper.assertActiveStatus(userDetails); }
-        catch (e) { return res.status(400).json({ status: 400, message: e.message }); }
-
-        const payload = {
-            otp: null,
-            otpExpires: null,
-        };
-        await UserHelper.updateUser(userDetails._id, payload);
-
-        const token = generateJwtToken(userDetails);
-        UserHelper.markLoggedIn(userDetails._id);
-        return res.status(200).json({
-            status: 200,
-            message: "Successfully verified OTP.",
-            data: {
-                _id: userDetails._id,
-                name: userDetails.name,
-                email: userDetails.email,
-                user_type: userDetails.user_type,
-                status: userDetails.status,
-                secret: token,
-            }
-        });
-    } catch (err) {
-        next(err);
-    }
-};
-
-const verifyUserOtp = async (req, res, next) => {
-    try {
-        const check_otp = await User.findOne({ email: req.body.email, otp: req.body.otp });
-        if (!check_otp) {
-            return res.status(400).json({ status: 400, message: "OTP does not match." });
-        }
-
-        const data = await UserHelper.verifyUserOtp(req.body);
-        res.status(200).json(data);
-    } catch (err) {
-        next(err);
-    }
-};
-
-const resendUserOtp = async (req, res, next) => {
-    try {
-        const user = await User.findOne({ email: req.body.email });
-        if (!user) {
-            return res.status(400).json({ status: 400, message: "Email does not exist." });
-        }
-        const otp = Math.floor(1000 + Math.random() * 9999);
-        const payload = {
-            otp: otp,
-            otpExpires: new Date(Date.now() + 15 * 60 * 1000),
-        };
-
-        await UserHelper.updateUser(user._id, payload);
-
-        await transporter.sendMail({
-            to: req.body.email,
-            subject: "Your OTP Code to Signup - Womenka Trends Pvt. Ltd.",
-            html: `<div class="container" style="max-width: 600px; margin: auto;">
-                        <div class="card" style="border-radius: 10px; overflow: hidden; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1); border: 2px solid #000; padding: 0px 20px 10px;  background-color: #f8f9fa;">
-                        <div class="card-body">
-
-                            <h2 class="text-center text-primary mb-4">OTP Verification</h2>
-                            <p class="text-center">Your One-Time Password (OTP) is:</p>
-                            <h3 class="text-center" style="font-weight: bold; color: #d9534f;"> ${otp} </h3>
-                            <p class="text-center">Please enter this OTP in the application to complete your verification.</p>
-
-                            <hr>
-                            <p class="text-center" style="font-size: 14px; color: #6c757d;">
-                            If you did not request this OTP, please ignore this email.
-                            </p>
-
-                            <hr>
-                            <div class="text-center mt-4">
-                            <p class="text-muted" style="font-size: 12px;">Powered by Womenka Trends Pvt. Ltd.</p>
-                            </div>
-                        </div>
-                        </div>
-                    </div>`,
-        });
-
-        const return_data = {
-            status: 200,
-            message: "Successfully sent OTP.",
-            data: {}
-        };
-
-        res.status(200).json(return_data);
-    } catch (err) {
-        next(err);
-    }
-};
-
 const adminGoogleLogin = async (req, res, next) => {
     try {
         const credential = req.body.credential || req.body.token || req.body.idToken;
@@ -861,73 +494,95 @@ const adminGoogleLogin = async (req, res, next) => {
             return res.status(400).json({ status: 400, message: 'Google credential is required.' });
         }
         const data = await UserHelper.adminGoogleLoginUser(credential);
-        res.status(200).json({ status: 200, message: 'Successfully logged in.', data });
+        await sendSignIn(req, res, signInMessage(data), data);
     } catch (err) {
         next(err);
     }
 };
+
+// "Forgot password" answers the same way, at the same speed, for every email or phone —
+// whether or not it has an account — so the form can't be used to find out who has one.
+// The link is looked up and emailed after the reply, and an account gets at most one
+// link a minute (a repeated request is not turned into a flood of emails).
+const FORGOT_PASSWORD_REPLY = 'If an account exists for that email or phone number, we have emailed it a password reset link. The link is valid for 15 minutes.';
+const RESET_MAIL_GAP_MS = 60 * 1000;
+const lastResetMailAt = new Map(); // account id → time of the last link (this server process)
+
+/** The current account an email or phone number signs in with, or null. */
+async function accountForReset(identifier) {
+    const id = String(identifier || '').trim();
+    if (!id) return null;
+    if (id.includes('@')) {
+        return User.findOne({ email: { $in: [id, id.toLowerCase()] }, deletedAt: null, selfOf: null });
+    }
+    const pattern = samePhonePattern(id);
+    return pattern ? User.findOne({ phone: pattern, deletedAt: null, selfOf: null }) : null;
+}
 
 const forgotPassword = async (req, res, next) => {
-    try {
-        const userDetails = await User.findOne({ email: req.body.email, deletedAt: null });
-        if (!userDetails) {
-            return res.status(400).json({ status: 400, message: "Email does not exist." });
-        }
-
-        // Generate a secure random token
-        const resetToken = crypto.randomBytes(32).toString('hex');
-        const resetTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
-        const expires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-
-        // Save hashed token + expiry to user
-        await User.findByIdAndUpdate(userDetails._id, {
-            $set: {
-                resetPasswordToken: resetTokenHash,
-                resetPasswordExpires: expires,
-                updatedAt: new Date(),
-            }
-        });
-
-        // Build reset link
-        const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
-        const resetLink = `${clientUrl}/login?token=${resetToken}&type=reset`;
-
-        await transporter.sendMail({
-            to: userDetails.email,
-            subject: "Password Reset Link - Womenka Trends Pvt. Ltd.",
-            html: `<div style="max-width:600px;margin:auto;font-family:sans-serif;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;">
-                        <div style="background:#0b7b7b;padding:24px 32px;">
-                            <h2 style="color:#fff;margin:0;font-size:20px;">Password Reset Request</h2>
-                        </div>
-                        <div style="padding:32px;">
-                            <p style="color:#374151;font-size:15px;margin-bottom:8px;">Hi <strong>${userDetails.name}</strong>,</p>
-                            <p style="color:#374151;font-size:14px;line-height:1.6;">
-                                We received a request to reset the password for your account. Click the button below to set a new password.
-                                This link is valid for <strong>15 minutes</strong>.
-                            </p>
-                            <div style="text-align:center;margin:32px 0;">
-                                <a href="${resetLink}" style="background:#0b7b7b;color:#fff;padding:13px 32px;border-radius:8px;text-decoration:none;font-size:15px;font-weight:600;">
-                                    Reset Password
-                                </a>
-                            </div>
-                            <p style="color:#6b7280;font-size:13px;">
-                                If you did not request a password reset, please ignore this email. Your password will not change.
-                            </p>
-                            <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;">
-                            <p style="color:#9ca3af;font-size:12px;text-align:center;">Powered by Womenka Trends Pvt. Ltd.</p>
-                        </div>
-                    </div>`,
-        });
-
-        res.status(200).json({
-            status: 200,
-            message: "Password reset link sent to your email.",
-            data: { mail: "sent" }
-        });
-    } catch (err) {
-        next(err);
-    }
+    const identifier = String(req.body?.email || req.body?.identifier || '').trim();
+    if (!identifier) return res.status(400).json({ status: 400, message: 'Enter your email or phone number.' });
+    // Format first (QA F6): an email address, or a phone number of 7-15 digits.
+    const validFormat = identifier.includes('@')
+        ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier)
+        : /^\+?\d{7,15}$/.test(identifier.replace(/[\s\-()]/g, ''));
+    if (!validFormat) return res.status(400).json({ status: 400, message: 'Enter a valid email address or phone number.' });
+    res.status(200).json({ status: 200, message: FORGOT_PASSWORD_REPLY, data: { mail: 'sent' } });
+    sendResetLink(identifier).catch(err => console.error(`[forgot-password] reset link not sent: ${err.message}`));
 };
+
+async function sendResetLink(identifier) {
+    const userDetails = await accountForReset(identifier);
+    if (!userDetails) return;
+    const last = lastResetMailAt.get(String(userDetails._id));
+    if (last && Date.now() - last < RESET_MAIL_GAP_MS) return;
+    lastResetMailAt.set(String(userDetails._id), Date.now());
+
+    // Generate a secure random token
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const resetTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+    const expires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+
+    // Save hashed token + expiry to user
+    await User.findByIdAndUpdate(userDetails._id, {
+        $set: {
+            resetPasswordToken: resetTokenHash,
+            resetPasswordExpires: expires,
+            updatedAt: new Date(),
+        }
+    });
+
+    // Build reset link
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
+    const resetLink = `${clientUrl}/login?token=${resetToken}&type=reset`;
+
+    await transporter.sendMail({
+        to: userDetails.email,
+        subject: "Password Reset Link - SikhoAurBadho",
+        html: `<div style="max-width:600px;margin:auto;font-family:sans-serif;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;">
+                    <div style="background:#0b7b7b;padding:24px 32px;">
+                        <h2 style="color:#fff;margin:0;font-size:20px;">Password Reset Request</h2>
+                    </div>
+                    <div style="padding:32px;">
+                        <p style="color:#374151;font-size:15px;margin-bottom:8px;">Hi <strong>${userDetails.name}</strong>,</p>
+                        <p style="color:#374151;font-size:14px;line-height:1.6;">
+                            We received a request to reset the password for your account. Click the button below to set a new password.
+                            This link is valid for <strong>15 minutes</strong>.
+                        </p>
+                        <div style="text-align:center;margin:32px 0;">
+                            <a href="${resetLink}" style="background:#0b7b7b;color:#fff;padding:13px 32px;border-radius:8px;text-decoration:none;font-size:15px;font-weight:600;">
+                                Reset Password
+                            </a>
+                        </div>
+                        <p style="color:#6b7280;font-size:13px;">
+                            If you did not request a password reset, please ignore this email. Your password will not change.
+                        </p>
+                        <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;">
+                        <p style="color:#9ca3af;font-size:12px;text-align:center;">Powered by SikhoAurBadho</p>
+                    </div>
+                </div>`,
+    });
+}
 
 const resetPassword = async (req, res, next) => {
     try {
@@ -957,6 +612,12 @@ const resetPassword = async (req, res, next) => {
         if (!user) {
             return res.status(400).json({ status: 400, message: "Reset link is invalid or has expired." });
         }
+        const weak = passwordProblemFor(user.user_type, newPassword, user.email);
+        if (weak) return res.status(400).json({ status: 400, message: weak });
+        // Replacing a password someone else set (QA C7): it must really be a new one.
+        if (user.mustChangePassword && await bcrypt.compare(newPassword, user.password)) {
+            return res.status(400).json({ status: 400, message: "Choose a new password, not the one you were given." });
+        }
 
         // Hash new password and clear reset token
         const salt = await bcrypt.genSalt(10);
@@ -967,6 +628,10 @@ const resetPassword = async (req, res, next) => {
                 password: hashedPassword,
                 resetPasswordToken: null,
                 resetPasswordExpires: null,
+                // Every existing sign-in ends: a stolen token stops working after a reset.
+                passwordChangedAt: new Date(),
+                passwordChangeSid: null,
+                mustChangePassword: false, // the user chose this one themselves
                 updatedAt: new Date(),
             }
         });
@@ -990,13 +655,12 @@ const updateUserPassword = async (req, res, next) => {
                 return res.status(403).json({ status: 403, message: "Not allowed to change this user's password." });
             }
         }
-        if (typeof req.body.password !== 'string' || req.body.password.length < 6) {
-            return res.status(400).json({ status: 400, message: "Password must be at least 6 characters." });
-        }
+        const weak = passwordProblemFor(userDetails.user_type, req.body.password, userDetails.email);
+        if (weak) return res.status(400).json({ status: 400, message: weak });
         const payload = {
             password: req.body.password,
         }
-        await UserHelper.updateUser(req.params.id, payload);
+        await UserHelper.updateUser(req.params.id, payload, { keepSid: isSelf ? req.user?.sid : null, setBySelf: isSelf });
         res.status(200).json({ status: 200, message: "Successfully updated.", data: userDetails });
     } catch (error) {
         next(error);
@@ -1020,8 +684,19 @@ const listOrgLearners = async (req, res, next) => {
     }
 };
 
+// GET /user/admin/unassigned-learners?page=&limit=&search= — learners with no course
+// assigned (QA A9: the same meaning as the dashboard's "Unassigned Learners").
+const unassignedLearners = async (req, res, next) => {
+    try {
+        const result = await listUnassignedLearners(req.query);
+        res.status(200).json({ status: 200, message: "Successfully fetched.", ...result });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // GET /user/session — is this login still good? The portals call it every few minutes and
-// when the tab regains focus. `protect` already rejects a missing, tampered or expired token
+// when the tab regains focus. `protect` already rejects a missing, tampered or ended sign-in
 // (401); this also ends the session when the account was deleted or is no longer active.
 const sessionCheck = async (req, res, next) => {
     try {
@@ -1036,37 +711,12 @@ const sessionCheck = async (req, res, next) => {
         res.status(200).json({
             status: 200,
             message: 'Session is valid.',
-            data: { userId: String(account._id), user_type: account.user_type, expiresAt: req.user?.exp ? req.user.exp * 1000 : null },
+            data: { userId: String(account._id), user_type: account.user_type, expiresAt: sessionEndsAt(req.user) },
         });
     } catch (error) {
         next(error);
     }
 };
-
-const generateJwtToken = (user) => {
-    return jwt.sign(
-        {
-            _id: user._id,
-            email: user.email,
-            name: user.name,
-            // Role checks (requireSuperAdmin) read this, as with the other login tokens (user.service.js).
-            user_type: user.user_type
-        },
-        process.env.JWT_SECRET,
-        {
-            expiresIn: process.env.JWT_EXPIRE
-        }
-    );
-};
-
-const generateRandomPassword = (length = 12) => {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+";
-  let password = "";
-  for (let i = 0; i < length; i++) {
-    password += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return password;
-}
 
 const getGoogleClientId = (req, res, next) => {
     try {
@@ -1090,6 +740,7 @@ Router.get('/admin/list', protect, scopeUserList, listUser);
 Router.get('/admin/delete/:id', protect, requireSuperAdmin, deleteUser);
 Router.get('/admin/list-pagination', protect, scopeUserList, listUserPagination);
 Router.get('/admin/org-learners', protect, requireSuperAdmin, listOrgLearners);
+Router.get('/admin/unassigned-learners', protect, requireSuperAdmin, unassignedLearners);
 Router.get('/admin/org-learners/page', protect, listOrgLearnersPage);
 Router.get('/admin/org-learners/options', protect, listOrgLearnerOptions);
 Router.get('/admin/export', protect, requireSuperAdmin, exportUsers);
@@ -1098,9 +749,12 @@ Router.get('/me/email/pending', protect, pendingEmailChange);
 Router.post('/me/email/request', protect, requestEmailChange);
 Router.post('/me/email/verify', protect, verifyEmailChange);
 Router.put('/me/phone', protect, changePhone);
-Router.post('/register', registerUser);
 Router.post('/login', loginUser);
 Router.get('/session', protect, sessionCheck);
+// Sign-in step 2 for super admins, and Logout (sign_in.js).
+Router.post('/verify-otp', verifyLoginOtp);
+Router.post('/resend-otp', resendLoginCode);
+Router.post('/logout', logout); // works without a valid sign-in: removes the cookies (sign_in.js)
 Router.post('/admin/impersonate', protect, requireSuperAdmin, impersonateUser);
 // "Learn myself": a store owner's own learner profile and switching views (self_learner.js).
 Router.get('/self-learner', protect, getSelfLearner);
@@ -1115,20 +769,13 @@ Router.post('/google-login', gmLoginUser);
 Router.post('/google-signin', gmLoginUser);
 Router.post('/google-sign-in', gmLoginUser);
 
-Router.post('/verify-user-otp', verifyUserOtp);
-Router.post('/resend-user-otp', resendUserOtp);
+// Removed: POST /register (it let anyone create any account, a super admin included) and the
+// old OTP routes (/verify-user-otp, /resend-user-otp, /admin/login/request-otp, /verifyotp):
+// nothing used them, and super admin sign-in codes now go through /verify-otp above.
 Router.post('/forgot-password', forgotPassword);
 Router.post('/reset-password', resetPassword);
 Router.put('/change-password/:id', protect, updateUserPassword);
 
-Router.post('/admin/login/request-otp', adminLoginRequestOtp);
-Router.get('/admin/login/request-otp', (req, res) => {
-    res.status(405).json({
-        status: 405,
-        message: 'Use POST /user/admin/login/request-otp with JSON body (email, password, optional otp_channels: email|sms|both).',
-    });
-});
-Router.post('/admin/login/verifyotp', adminLoginVerifyOtp);
 Router.post('/admin/login/google', adminGoogleLogin);
 Router.post('/admin/login', adminLoginUser);
 Router.get('/google-client-id', getGoogleClientId);

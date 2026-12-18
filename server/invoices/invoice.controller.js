@@ -8,10 +8,10 @@ const Router = express.Router();
 
 // A store owner only ever sees their own organization's invoices, whatever filter is asked for.
 async function scopedFilters(req) {
-    const { status, payment_status, org_id, order_id, date_from, date_to } = req.query;
+    const { status, payment_status, org_id, order_id, date_from, date_to, series } = req.query;
     const me = await requester(req);
     const orgId = me?.user_type === STORE_OWNER ? (me.orgId || '000000000000000000000000') : org_id;
-    return { status, payment_status, org_id: orgId, order_id, date_from, date_to };
+    return { status, payment_status, org_id: orgId, order_id, date_from, date_to, series };
 }
 
 async function canSeeInvoice(req, invoice) {
@@ -101,16 +101,38 @@ const listInvoicePagination = async (req, res, next) => {
     }
 };
 
+// An issued (paid / numbered) invoice is refused with a 409 by the service: GST requires it
+// to stay on record. Only an invoice that was never issued can be deleted.
 const deleteInvoice = async (req, res, next) => {
     try {
         const data = await InvoiceHelper.deleteInvoice(req.params.id);
+        if (!data) return res.status(404).json({ status: 404, message: "Invoice not found." });
         res.status(200).json({ status: 200, message: "Successfully deleted.", data });
     } catch (error) {
         next(error);
     }
 };
 
+// POST /credit-note/:id { reason, refunded? } — super admin only (the router's write policy):
+// cancels an issued invoice with a credit note (invoice.service.js cancelInvoiceWithCreditNote).
+const creditNote = async (req, res, next) => {
+    try {
+        const data = await InvoiceHelper.cancelInvoiceWithCreditNote(req.params.id, {
+            reason: req.body?.reason,
+            refunded: req.body?.refunded === true,
+        });
+        if (!data) return res.status(404).json({ status: 404, message: "Invoice not found." });
+        const taken = data.revokedLearners
+            ? ` ${data.revokedLearners} unused learner${data.revokedLearners !== 1 ? 's were' : ' was'} taken back.`
+            : '';
+        res.status(200).json({ status: 200, message: `Credit note ${data.invoice.credit_note_no} issued.${taken}`, data });
+    } catch (error) {
+        next(error);
+    }
+};
+
 Router.post('/create',          createInvoice);
+Router.post('/credit-note/:id', creditNote);
 Router.get('/list',             listInvoice);
 Router.get('/list-pagination',  listInvoicePagination);
 Router.get('/edit/:id',         editInvoice);

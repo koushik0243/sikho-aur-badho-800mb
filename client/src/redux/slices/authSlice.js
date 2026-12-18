@@ -1,6 +1,6 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import apiServiceHandler from '../../service/apiService';
-import { isTokenExpired, clearStoredSession } from '../../utils/authSession';
+import { currentSession, isSessionOver, saveSession, clearStoredSession } from '../../utils/authSession';
 
 // ---------------------------------------------------------------------------
 // User type → dashboard route mapping
@@ -39,33 +39,36 @@ export const loginUser = createAsyncThunk(
 // and server errors (5xx) are not the user's fault and must not count toward lockout.
 const CREDENTIAL_FAILURE_STATUSES = [400, 401, 403];
 
-/** Step 2 – Verify OTP */
+/**
+ * Step 2 (super admins) – the 6-digit code emailed after the password. The pending
+ * sign-in is named by the challenge token step 1 returned (kept in this slice).
+ */
 export const verifyOtp = createAsyncThunk(
   'auth/verifyOtp',
-  async ({ otp, identifier }, { rejectWithValue }) => {
+  async ({ otp }, { rejectWithValue, getState }) => {
     try {
       const data = await apiServiceHandler('POST', 'user/verify-otp', {
         otp,
-        identifier,
+        challenge: getState().auth.otpChallenge,
       });
       return data;
     } catch (err) {
-      return rejectWithValue(err?.message || 'Invalid OTP. Please try again.');
+      return rejectWithValue(err?.message || 'Invalid code. Please try again.', { restart: Boolean(err?.data?.restart) });
     }
   }
 );
 
-/** Resend OTP */
+/** Resend the sign-in code for the same pending sign-in. */
 export const resendOtp = createAsyncThunk(
   'auth/resendOtp',
-  async ({ identifier }, { rejectWithValue }) => {
+  async (_, { rejectWithValue, getState }) => {
     try {
       const data = await apiServiceHandler('POST', 'user/resend-otp', {
-        identifier,
+        challenge: getState().auth.otpChallenge,
       });
       return data;
     } catch (err) {
-      return rejectWithValue(err?.message || 'Failed to resend OTP.');
+      return rejectWithValue(err?.message || 'Failed to resend the code.', { restart: Boolean(err?.data?.restart) });
     }
   }
 );
@@ -137,7 +140,7 @@ export const logoutUser = createAsyncThunk(
 const initialState = {
   // ── Persisted auth data ─────────────────────────────────────────────────
   user: null,
-  token: null,
+  sessionId: null,    // public id of the sign-in (its tokens are in httpOnly cookies)
   userType: null,
   isAuthenticated: false,
   authReady: false,   // true after rehydrateAuth has run (even if nothing was found)
@@ -146,8 +149,10 @@ const initialState = {
   // Values: 'login' | 'otp' | 'forgotPassword' | 'resetLinkSent' | 'setNewPassword' | 'welcome'
   authView: 'login',
 
-  // ── OTP state ───────────────────────────────────────────────────────────
-  otpIdentifier: null,
+  // ── OTP state (super admin sign-in code) ────────────────────────────────
+  otpIdentifier: null,  // where the code was sent, already masked by the server
+  otpChallenge: null,   // names the pending sign-in (from step 1)
+  notice: null,         // an information message for the current step (not an error)
 
   // ── Forgot-password state ───────────────────────────────────────────────
   resetIdentifier: null,
@@ -163,6 +168,45 @@ const initialState = {
   maxLoginAttempts: 5,
 };
 
+const SIGN_IN_INCOMPLETE = 'Sign-in could not be completed. Please try again.';
+
+/**
+ * A finished sign-in: the server set the login cookies; keep the user and the sign-in's
+ * marker (no token — utils/authSession.js). False when the response carries no session.
+ */
+function applySignIn(state, flat) {
+  const { session, ...user } = flat?.user ?? flat ?? {};
+  const marker = saveSession({ ...user, session: session ?? flat?.session });
+  if (!marker) {
+    state.error = SIGN_IN_INCOMPLETE;
+    return false;
+  }
+  const userType = user.user_type || user.userType || user.role;
+  state.user = user;
+  state.sessionId = marker.id;
+  state.userType = userType;
+  state.isAuthenticated = true;
+  state.authReady = true;
+  state.loginAttempts = 0;
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('authUser', JSON.stringify(user));
+    localStorage.setItem('authUserType', userType || '');
+  }
+  return true;
+}
+
+// A failed sign-in code step: when the server says the pending sign-in is over (expired,
+// too many wrong codes), go back to the password step with its message.
+function restartOrShowError(state, action) {
+  state.loading = false;
+  state.error = action.payload;
+  if (action.meta?.restart) {
+    state.otpChallenge = null;
+    state.otpIdentifier = null;
+    state.authView = 'login';
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Slice
 // ---------------------------------------------------------------------------
@@ -173,6 +217,7 @@ const authSlice = createSlice({
     setAuthView(state, action) {
       state.authView = action.payload;
       state.error = null;
+      state.notice = null;
     },
 
     setWelcomeData(state, action) {
@@ -194,12 +239,12 @@ const authSlice = createSlice({
     },
 
     // The signed-in account changed its own details (e.g. a learner changed their sign-in
-    // email): keep the session with the new details. Store the fresh token first with
-    // renewStoredToken (utils/authSession.js), which also tells the session guard.
+    // email): keep the session with the new details. The server renewed its cookies; store
+    // the new marker first with renewSession (utils/authSession.js), which also tells the
+    // session guard.
     updateSession(state, action) {
-      const { user, token } = action.payload || {};
+      const { user } = action.payload || {};
       if (user) state.user = { ...(state.user || {}), ...user };
-      if (token) state.token = token;
       if (user && typeof window !== 'undefined') localStorage.setItem('authUser', JSON.stringify(state.user));
     },
 
@@ -207,19 +252,19 @@ const authSlice = createSlice({
       state.authReady = true; // Always mark ready, even when nothing is found
       if (typeof window === 'undefined') return;
       try {
-        const token    = localStorage.getItem('adminToken') || localStorage.getItem('BHARAT_TOKEN');
+        const session  = currentSession();
         const userRaw  = localStorage.getItem('authUser');
         const userType = localStorage.getItem('authUserType');
-        if (!token || !userRaw) return;
+        if (!session || !userRaw) return;
 
-        // A login lasts as long as its token (no inactivity timeout; reopening the browser
-        // keeps it). An expired token is treated as logged out rather than rehydrating a
+        // A login lasts until its end time (no inactivity timeout; reopening the browser
+        // keeps it). An ended one is treated as logged out rather than rehydrating a
         // session the server would reject anyway. It is left in storage so the portal's
         // guard (hooks/useAuthGuard.js) can clear it and say "Your session has expired".
-        if (isTokenExpired(String(token).replace(/^"|"$/g, '').replace(/^Bearer\s+/, ''))) return;
+        if (isSessionOver(session)) return;
 
         state.user            = JSON.parse(userRaw);
-        state.token           = token;
+        state.sessionId       = session.id;
         state.userType        = userType || null;
         state.isAuthenticated = true;
       } catch {
@@ -240,8 +285,20 @@ const authSlice = createSlice({
         // apiService returns response.data directly — action.payload IS the response body
         const res = action.payload;
 
-        if (res?.requiresOtp) {
-          state.otpIdentifier = action.meta.arg.identifier;
+        // Super admin: right password, now the emailed code (no session yet).
+        const step = res?.data ?? res;
+        // Right password, but someone else set it (QA C7): choose your own first, then sign in.
+        if (step?.passwordChangeRequired) {
+          state.resetToken = step.resetToken;
+          state.notice = res?.message || null;
+          state.loginAttempts = 0;
+          state.authView = 'setNewPassword';
+          return;
+        }
+        if (step?.requiresOtp) {
+          state.otpIdentifier = step.sentTo || null;
+          state.otpChallenge = step.challenge;
+          state.loginAttempts = 0;
           state.authView = 'otp';
           return;
         }
@@ -258,25 +315,8 @@ const authSlice = createSlice({
           return;
         }
 
-        // API returns a flat object: { _id, name, email, user_type, secret, ... }
-        // (no nested user object; token field is called 'secret')
-        const flat = res?.data ?? res;
-        const userObj = flat?.user ?? flat;
-        const tokenValue = flat?.token || flat?.secret || flat?.user?.token || flat?.user?.secret;
-        const userType = userObj?.user_type || userObj?.userType || userObj?.role;
-
-        state.user = userObj;
-        state.token = tokenValue;
-        state.userType = userType;
-        state.isAuthenticated = true;
-        state.authReady = true;
-        state.loginAttempts = 0;
-
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('adminToken', tokenValue);
-          localStorage.setItem('authUser', JSON.stringify(userObj));
-          localStorage.setItem('authUserType', userType || '');
-        }
+        // API returns a flat object: { _id, name, email, user_type, session: { id, expiresAt } }
+        applySignIn(state, res?.data ?? res);
       })
       .addCase(loginUser.rejected, (state, action) => {
         state.loading = false;
@@ -296,28 +336,18 @@ const authSlice = createSlice({
         state.loading = false;
         const res = action.payload;
         const flat = res?.data ?? res;
-        const userObj = flat?.user ?? flat;
-        const tokenValue = flat?.token || flat?.secret || flat?.user?.token || flat?.user?.secret;
-        const userType = userObj?.user_type || userObj?.userType || userObj?.role;
-
-        state.user = userObj;
-        state.token = tokenValue;
-        state.userType = userType;
-        state.isAuthenticated = true;
-        state.authReady = true;
-        state.loginAttempts = 0;
-        state.otpIdentifier = null;
-
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('adminToken', tokenValue);
-          localStorage.setItem('authUser', JSON.stringify(userObj));
-          localStorage.setItem('authUserType', userType || '');
+        state.otpChallenge = null;
+        // The password used no longer meets the super admin rules: set a new one, then sign in.
+        if (flat?.passwordChangeRequired) {
+          state.resetToken = flat.resetToken;
+          state.notice = res?.message || null;
+          state.otpIdentifier = null;
+          state.authView = 'setNewPassword';
+          return;
         }
+        if (applySignIn(state, flat)) state.otpIdentifier = null;
       })
-      .addCase(verifyOtp.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      });
+      .addCase(verifyOtp.rejected, restartOrShowError);
 
     // ── resendOtp ──────────────────────────────────────────────────────────
     builder
@@ -325,13 +355,12 @@ const authSlice = createSlice({
         state.loading = true;
         state.error = null;
       })
-      .addCase(resendOtp.fulfilled, (state) => {
+      .addCase(resendOtp.fulfilled, (state, action) => {
         state.loading = false;
+        const sentTo = action.payload?.data?.sentTo;
+        if (sentTo) state.otpIdentifier = sentTo;
       })
-      .addCase(resendOtp.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      });
+      .addCase(resendOtp.rejected, restartOrShowError);
 
     // ── forgotPassword ─────────────────────────────────────────────────────
     builder
@@ -360,6 +389,7 @@ const authSlice = createSlice({
         state.authView = 'login';
         state.resetIdentifier = null;
         state.resetToken = null;
+        state.notice = 'Your password has been changed. Sign in with your new password.';
       })
       .addCase(resetPassword.rejected, (state, action) => {
         state.loading = false;
@@ -375,23 +405,7 @@ const authSlice = createSlice({
       .addCase(activateAccount.fulfilled, (state, action) => {
         state.loading = false;
         const res = action.payload;
-        const flat = res?.data ?? res;
-        const userObj = flat?.user ?? flat;
-        const tokenValue = flat?.token || flat?.secret || flat?.user?.token || flat?.user?.secret;
-        const userType = userObj?.user_type || userObj?.userType || userObj?.role;
-
-        state.user = userObj;
-        state.token = tokenValue;
-        state.userType = userType;
-        state.isAuthenticated = true;
-        state.authReady = true;
-        state.welcomeData = null;
-
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('adminToken', tokenValue);
-          localStorage.setItem('authUser', JSON.stringify(userObj));
-          localStorage.setItem('authUserType', userType || '');
-        }
+        if (applySignIn(state, res?.data ?? res)) state.welcomeData = null;
       })
       .addCase(activateAccount.rejected, (state, action) => {
         state.loading = false;
@@ -417,13 +431,14 @@ export const selectIsAuthenticated = (state) => state.auth.isAuthenticated;
 export const selectAuthReady = (state) => state.auth.authReady;
 export const selectUser = (state) => state.auth.user;
 export const selectUserType = (state) => state.auth.userType;
-export const selectToken = (state) => state.auth.token;
 export const selectAuthView = (state) => state.auth.authView;
 export const selectAuthLoading = (state) => state.auth.loading;
 export const selectAuthError = (state) => state.auth.error;
 export const selectLoginAttempts = (state) => state.auth.loginAttempts;
 export const selectMaxLoginAttempts = (state) => state.auth.maxLoginAttempts;
 export const selectOtpIdentifier = (state) => state.auth.otpIdentifier;
+export const selectAuthNotice = (state) => state.auth.notice;
+export const selectResetToken = (state) => state.auth.resetToken;
 export const selectResetIdentifier = (state) => state.auth.resetIdentifier;
 export const selectWelcomeData = (state) => state.auth.welcomeData;
 export const selectDashboardRoute = (state) =>

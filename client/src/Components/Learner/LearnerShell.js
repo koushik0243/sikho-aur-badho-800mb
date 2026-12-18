@@ -8,12 +8,14 @@ import { selectUser, selectUserType, selectAuthReady, selectIsAuthenticated, cle
 // Only learner accounts may use these pages; anyone else is sent to their own dashboard.
 const ACCOUNT_TYPE = 'employee';
 import useAuthGuard from '../../hooks/useAuthGuard';
-import { signOut, loginPath, inLearnerView } from '../../utils/authSession';
+import { signOut, loginPath, inLearnerView, endSessionOnServer } from '../../utils/authSession';
 import { switchView } from '../../lib/viewSwitch';
 import { toast } from 'sonner';
 import NotificationBell from '../NotificationBell/NotificationBell';
 import { LearnerCrumbContext } from './learnerCrumb';
 import s from "./LearnerShell.module.css";
+import SidebarNavItem from '../SidebarNavItem';
+import ShellBackButton from '../ShellBackButton';
 
 // ── Section / nav data ──────────────────────────────────────────
 const SECTIONS = [
@@ -114,6 +116,12 @@ export default function LearnerShell({ children }) {
 
   const activeSection = getActiveSectionFromPath(pathname);
   const activeItemId  = ALL_ITEMS.find(i => pathname === i.path || pathname.startsWith(i.path + '/'))?.id || 'dashboard';
+  // The learner pages are client components and can't set their own title: the tab shows the
+  // menu entry being viewed (QA A20).
+  const activeLabel = ALL_ITEMS.find(i => i.id === activeItemId)?.label;
+  useEffect(() => {
+    if (activeLabel) document.title = `${activeLabel} | SikhoAurBadho`;
+  }, [activeLabel, pathname]);
   const pageLabel     = getActiveLabelFromPath(pathname);
   // A page may name itself (a course page shows the course title): see useLearnerCrumb.
   const [crumb, setCrumb] = useState(null);
@@ -154,6 +162,7 @@ export default function LearnerShell({ children }) {
   // A super admin opened this tab with "Log in" (src/lib/tabSession.js keeps it per tab).
   const impersonation = mounted && typeof window !== 'undefined' ? window.__tabSession?.info() : null;
   function exitImpersonation() {
+    endSessionOnServer(); // ends this tab's sign-in (its own cookie slot) — the super admin stays signed in
     window.__tabSession?.exit();
     window.close(); // tabs opened by the Log in icon can close themselves
     window.location.href = '/superadmin/organization-user-assignment'; // if the browser kept it open
@@ -241,14 +250,13 @@ export default function LearnerShell({ children }) {
           </div>
           <div className={s.navList}>
             {openSection.items.map(item => (
-              <button key={item.id}
+              <SidebarNavItem key={item.id} item={item}
                       className={`${s.navItem} ${activeItemId === item.id ? s.navItemActive : ''}`}
-                      // Items without a path (Report) are placeholders: no navigation.
-                      onClick={() => { if (!item.path) return; router.push(item.path); setMobileMenuOpen(false); }}
-                      title={item.path ? undefined : 'Coming soon'}>
+                      active={activeItemId === item.id}
+                      onNavigate={() => setMobileMenuOpen(false)}>
                 <span className={s.navItemIcon}>{item.icon}</span>
                 {item.label}
-              </button>
+              </SidebarNavItem>
             ))}
           </div>
         </div>
@@ -279,8 +287,9 @@ export default function LearnerShell({ children }) {
             {mobileMenuOpen ? Icon.close : Icon.menu}
           </button>
           <div className={s.topbarLogo}>
-            <img src="/logo.png" alt="sikhoaurbadho" className={s.logoImg} />
+            <img src="/logo.png" alt="SikhoAurBadho" className={s.logoImg} />
           </div>
+          <ShellBackButton pathname={pathname} menuPaths={ALL_ITEMS.map(i => i.path)} fallback="/learner/dashboard" />
           <div className={s.breadcrumb} title={`${userName} / ${crumbLabel}`}>
             {userName} / <strong>{crumbLabel}</strong>
           </div>
@@ -332,9 +341,9 @@ export default function LearnerShell({ children }) {
 
       {/* ── Main content ── */}
       <div className={`${s.main}${panelOpen ? ` ${s.mainExpanded}` : ''}`}>
-        <div className={s.content}>
+        <main className={s.content} id="main-content">
           <LearnerCrumbContext.Provider value={setCrumb}>{children}</LearnerCrumbContext.Provider>
-        </div>
+        </main>
       </div>
 
     </div>

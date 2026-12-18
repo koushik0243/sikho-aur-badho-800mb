@@ -8,6 +8,7 @@ import useScaledIframePreview from '../../../hooks/useScaledIframePreview';
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./EditCertificateTemplate.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { previewSafeHtml } from '../../../lib/certificateHtml';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -124,6 +125,12 @@ export default function EditCertificateTemplate() {
                   <span>Name: <code>{'{{name}}'}</code></span>
                   <span>Course Name: <code>{'{{course}}'}</code></span>
                   <span>Marks: <code>{'{{marks}}'}</code></span>
+                  <span>Date of issue: <code>{'{{date}}'}</code></span>
+                  <span>Certificate ID: <code>{'{{certificate_id}}'}</code></span>
+                  <span>Signatory: <code>{'{{signatory}}'}</code></span>
+                  <span>Signature image: <code>{'{{signature}}'}</code></span>
+                  <span>Verify link: <code>{'{{verify_url}}'}</code></span>
+                  <span>Wording by score: <code>{'{{achievement}}'}</code></span>
                 </div>
               </div>
 
@@ -134,7 +141,7 @@ export default function EditCertificateTemplate() {
                     ref={frameRef}
                     className={s.previewPaneFrame}
                     style={frameStyle}
-                    srcDoc={previewHtml}
+                    srcDoc={previewSafeHtml(previewHtml)}
                     title="Certificate Live Preview"
                     sandbox="allow-same-origin"
                     onLoad={handleLoad}
@@ -168,7 +175,7 @@ export default function EditCertificateTemplate() {
           </div>
           <iframe
             className={s.previewFrame}
-            srcDoc={desc}
+            srcDoc={previewSafeHtml(desc)}
             title="Certificate Preview"
             sandbox="allow-same-origin"
           />

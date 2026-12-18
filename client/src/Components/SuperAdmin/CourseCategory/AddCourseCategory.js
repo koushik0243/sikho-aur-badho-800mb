@@ -47,8 +47,8 @@ export default function AddCourseCategory() {
       await apiServiceHandler('POST', 'course-category/create', { title: title.trim(), desc: desc.trim() });
       toast.success('Category created successfully.');
       router.push('/superadmin/course-category');
-    } catch {
-      toast.warning('Failed to create category. Please try again.');
+    } catch (err) {
+      toast.warning(err?.message || 'Failed to create category. Please try again.');
     } finally {
       setSubmitting(false);
     }

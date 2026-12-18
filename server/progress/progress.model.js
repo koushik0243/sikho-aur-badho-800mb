@@ -9,6 +9,9 @@ const progressSchema = new mongoose.Schema({
   percentage:      { type: Number, default: 0, min: 0, max: 100 },
   lastPosition:    { type: Number, default: 0 },
   completed:       { type: Boolean, default: false },
+  // When the last progress report was counted: watched time may grow no faster than real
+  // time since then (at the player's fastest speed) — progress/watch_credit.js.
+  reportedAt:      { type: Date, default: null },
 }, { timestamps: true });
 
 progressSchema.index({ userId: 1, topicId: 1 }, { unique: true });

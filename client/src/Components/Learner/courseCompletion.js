@@ -23,6 +23,19 @@ export async function recordCourseCompletion(courseId) {
   return recordFrom(res);
 }
 
+/**
+ * The learner's course progress % — the server's one completion figure (lessons watched,
+ * quizzes passed and assignments approved), the same one reports and certificates show.
+ * @returns {Promise<number|null>} null when it couldn't be loaded
+ */
+export async function fetchCourseProgressPercent(courseId) {
+  // Timestamp defeats apiServiceHandler's 60s GET cache.
+  const res = await apiServiceHandler('GET', `progress/course?courseId=${courseId}&t=${Date.now()}`)
+    .catch(() => null);
+  const pct = Number((res?.data ?? res)?.overallPercent);
+  return Number.isFinite(pct) ? pct : null;
+}
+
 /** Set of chapter ids the course had when the certificate was earned. */
 export function completedChapterIdSet(completion) {
   return new Set((completion?.chapterIds || []).map(String));

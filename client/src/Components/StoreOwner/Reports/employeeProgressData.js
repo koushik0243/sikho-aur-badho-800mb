@@ -8,7 +8,7 @@ export const PHASE_STATUS = {
 };
 
 /** Short phase names for table headers. */
-export const PHASE_SHORT = { aptitude: 'Aptitude', lessons: 'Lessons', quizzes: 'Quizzes', activities: 'HW & Zoom', completion: 'Completion' };
+export const PHASE_SHORT = { aptitude: 'Aptitude', lessons: 'Lessons', quizzes: 'Quizzes', homework: 'Homework', zoom: 'Zoom', completion: 'Completion', certificate: 'Certificate' };
 
 export const ENROLLMENT_STATUS = { completed: 'Completed', in_progress: 'In progress', not_started: 'Not started', dropout: 'Stopped' };
 export const CHAPTER_STATUS = { completed: 'Completed', in_progress: 'In progress', not_started: 'Not started' };
@@ -25,14 +25,15 @@ const LEVEL = { beginner: 'Beginner', intermediate: 'Intermediate', expert: 'Exp
 export function phaseText(key, p) {
   if (p.status === 'none') return '—';
   if (key === 'aptitude') return p.done ? `${LEVEL[p.level] || 'Taken'}${p.score !== null ? ` ${p.score}%` : ''}` : 'Not taken';
-  if (key === 'completion') return p.done ? (p.certificate ? 'Certificate' : 'Completed') : PHASE_STATUS[p.status].label;
+  if (key === 'completion') return p.done ? 'Completed' : PHASE_STATUS[p.status].label;
+  if (key === 'certificate') return p.done ? 'Issued' : PHASE_STATUS[p.status].label;
   return `${p.done}/${p.total}${key === 'quizzes' && p.failed ? ` · ${p.failed} failed` : ''}`;
 }
 
 export const quizSummary = (e) => (e.quizzes ? `${e.quizPassed} passed${e.quizFailed ? ` · ${e.quizFailed} failed` : ''} of ${e.quizzes}` : 'No quizzes');
 
 export const RULES_TEXT = [
-  'Phases follow a course in order: aptitude test (when the course has one), lessons (videos watched), chapter quizzes (passed), homework & Zoom (marked done / joined), then completion and certificate.',
+  'Phases follow a course in order: aptitude test (when the course has one), lessons (videos watched), chapter quizzes (passed), homework (approved), Zoom (joined), then completion and the certificate.',
   'A chapter is completed when every lesson video is watched and every chapter quiz is passed (a chapter with only homework / Zoom: when those are done). Quiz result: Passed = every quiz in the chapter passed, Failed = attempted but not passed yet.',
   'Best score = the employee\'s highest quiz score in the chapter. Stopped = no learning on the course for 30+ days.',
 ];

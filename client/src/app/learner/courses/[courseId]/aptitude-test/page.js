@@ -4,10 +4,12 @@ import { useRouter } from 'next/navigation';
 import apiServiceHandler, { clearGetCache } from '../../../../../service/apiService';
 import useVoiceAnswer from '../../../../../hooks/useVoiceAnswer';
 import {
-  unansweredIndexes, nextUnansweredCycling, prevUnansweredCycling, answersForTimeUp,
+  unansweredIndexes, nextUnansweredCycling, answersForTimeUp,
 } from '../../../../../Components/Learner/QuestionFlow';
+import { TypedAnswerBox, AnswerModeToggle } from '../../../../../Components/Learner/TypedAnswer';
 import { normalizeQuizSettings } from '../../../../../Components/Learner/quizSettings';
 import s from './AptitudeTest.module.css';
+import { formatDate } from '../../../../../lib/dateFormat';
 
 /* ── Helpers ─────────────────────────────────────────────────── */
 function toArr(res) {
@@ -32,10 +34,7 @@ function shuffle(list) {
   return out;
 }
 
-function fmtDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
+function fmtDate(d) { return formatDate(d, '—'); }
 
 const LEVEL_LABEL = { beginner: 'Beginner', intermediate: 'Intermediate', expert: 'Expert' };
 
@@ -58,12 +57,6 @@ const XIcon = (
   </svg>
 );
 
-const EyeIcon = (
-  <svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18">
-    <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
-    <path fillRule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clipRule="evenodd" />
-  </svg>
-);
 
 const QuoteIcon = (
   <svg viewBox="0 0 20 20" fill="currentColor" width="13" height="13">
@@ -110,6 +103,9 @@ export default function AptitudeTestPage({ params }) {
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState({}); // qId -> { transcript, status }
+  // qId -> speech recorded but not yet submitted, kept while the learner moves with
+  // Previous / Next so it's still there on return. Never sent: only "Submit Answer" counts.
+  const draftsRef = useRef({});
   // The course's Aptitude Test → Settings (course builder). Same rules as a
   // quiz's settings; attempts / pass mark / max questions don't apply here.
   const [settings, setSettings] = useState(() => normalizeQuizSettings(null));
@@ -123,6 +119,8 @@ export default function AptitudeTestPage({ params }) {
   } = useVoiceAnswer();
   const answersRef = useRef({});
   answersRef.current = answers;
+  // Typing instead of speaking (QA C2) — kept for the whole test once chosen.
+  const [typing, setTyping] = useState(false);
 
   /* ── Load course + selected questions, redirect if not needed ── */
   useEffect(() => {
@@ -173,8 +171,19 @@ export default function AptitudeTestPage({ params }) {
         });
 
         setQuestions(testSettings.questionOrder === 'random' ? shuffle(sorted) : sorted);
+        // Already started (the page was reloaded or reopened): resume with the server's clock —
+        // the test is taken once and its timer never starts again (QA G5/C15).
+        const startRes = await apiServiceHandler('GET', `aptitude-attempt/start?courseId=${courseId}&t=${Date.now()}`).catch(() => null);
+        if (cancelled) return;
+        const started = startRes?.data ?? null;
+        if (started) {
+          setTestElapsed(Math.max(0, Number(started.elapsedSec) || 0));
+          setPhase('question');
+          return;
+        }
         // Auto Start: skip the start screen and go straight into the questions.
-        setPhase(testSettings.quizAutoStart ? 'question' : 'start');
+        if (testSettings.quizAutoStart) await beginTest();
+        else setPhase('start');
       } catch {
         if (!cancelled) router.replace(`/learner/courses/${courseId}`);
       }
@@ -183,12 +192,25 @@ export default function AptitudeTestPage({ params }) {
     return () => { cancelled = true; };
   }, [courseId, router]);
 
-  function startTest() {
+  // Records the start on the server (its clock is the test's clock) and opens the questions.
+  async function beginTest() {
+    let started;
+    try {
+      started = (await apiServiceHandler('POST', 'aptitude-attempt/start', { courseId }))?.data;
+    } catch {
+      router.replace(`/learner/courses/${courseId}`); // already taken, or not available
+      return;
+    }
     setCurrentIdx(0);
     setAnswers({});
+    draftsRef.current = {};
     setEvalResult(null);
-    setTestElapsed(0);
+    setTestElapsed(Math.max(0, Number(started?.elapsedSec) || 0));
     setPhase('question');
+  }
+
+  function startTest() {
+    beginTest();
   }
 
   // Test clock: counts up; with a Time Limit set, the test auto-submits when it runs out.
@@ -208,30 +230,34 @@ export default function AptitudeTestPage({ params }) {
     submitTest(questions, answersForTimeUp(questions, answersRef.current));
   }
 
-  // Reset mic + restore saved transcript on question change
+  // Reset mic + restore the submitted answer (or unsubmitted draft) on question change
   useEffect(() => {
     if (phase !== 'question') return;
     stopRecording();
     const q = questions[currentIdx];
-    const saved = q ? answersRef.current[String(q._id)] : null;
-    resetVoiceInput(saved?.transcript || '');
+    const qKey = q ? String(q._id) : '';
+    const saved = q ? answersRef.current[qKey] : null;
+    resetVoiceInput(saved?.transcript || draftsRef.current[qKey] || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIdx, phase, questions]);
 
-  function advance(status) {
+  function submitAnswer() {
     stopRecording();
-    const q = questions[currentIdx];
-    const qId = String(q._id);
-    const saved = { status, transcript: status === 'answered' ? transcript : '' };
-    const newAnswers = { ...answers, [qId]: saved };
+    const qId = String(questions[currentIdx]._id);
+    const newAnswers = { ...answers, [qId]: { status: 'answered', transcript } };
     setAnswers(newAnswers);
     moveOnOrSubmit(newAnswers);
   }
 
+  function toggleTyping() {
+    stopRecording();
+    setTyping(t => !t);
+  }
+
   // Same flow as the lesson quiz: after each answer go straight to the next
-  // unanswered question, wrapping round to skipped ones after the last
-  // question. The test submits by itself once every question is answered —
-  // never while any is still pending.
+  // unanswered question, wrapping round after the last question. The test
+  // submits by itself once every question is answered — never while any is
+  // still pending.
   function moveOnOrSubmit(answersMap) {
     if (unansweredIndexes(questions, answersMap).length === 0) { submitTest(questions, answersMap); return; }
     const next = nextUnansweredCycling(questions, answersMap, currentIdx);
@@ -239,16 +265,17 @@ export default function AptitudeTestPage({ params }) {
     // else: the current question is the only one left — stay on it
   }
 
-  // Back only steps through questions that still need an answer (wrapping).
-  function goBack() {
+  // Previous / Next (and the All-questions list) move through every question in
+  // order, answered ones included (shown read-only). Unsubmitted speech on the
+  // question being left is kept as a draft.
+  function goToQuestion(idx) {
+    if (idx < 0 || idx >= questions.length || idx === currentIdx) return;
     stopRecording();
-    const prev = prevUnansweredCycling(questions, answers, currentIdx);
-    if (prev !== -1) setCurrentIdx(prev);
-  }
-
-  function goForward() {
-    stopRecording();
-    moveOnOrSubmit(answers);
+    const qId = String(questions[currentIdx]._id);
+    if (answers[qId]?.status !== 'answered') {
+      draftsRef.current = { ...draftsRef.current, [qId]: transcript };
+    }
+    setCurrentIdx(idx);
   }
 
   async function submitTest(qs, allAnswers) {
@@ -294,7 +321,8 @@ export default function AptitudeTestPage({ params }) {
           <p className={s.startSub}>
             Before you start <strong>{courseTitle}</strong>, complete this short aptitude
             test. Answer each question by speaking — your response is transcribed to
-            text automatically. Your score and level will be shown at the end.
+            text automatically — or type it if you don&rsquo;t have a microphone. Your score and
+            level will be shown at the end.
           </p>
           <p className={s.startMeta}>
             {questions.length} question{questions.length !== 1 ? 's' : ''} · Speech-to-text · Hindi or English
@@ -440,9 +468,13 @@ export default function AptitudeTestPage({ params }) {
   const qId = String(q._id);
   const savedAns = answers[qId];
   const isAnswered = savedAns?.status === 'answered';
-  const hasBack = prevUnansweredCycling(questions, answers, currentIdx) !== -1;
-  const allAnswered = unansweredIndexes(questions, answers).length === 0;
+  const isSkipped = savedAns?.status === 'skipped';
+  const allAnswered = unansweredIndexes(questions, answers).length === 0; // answered or skipped
   const hasSpeech = !!String(transcript || '').trim();
+  // No moving while the mic is on or speech is being transcribed — the text
+  // would otherwise land on the wrong question.
+  const navLocked = isRecording || isTranscribing;
+  const navLockTip = navLocked ? 'Stop recording first' : undefined;
 
   return (
     <div className={s.page}>
@@ -455,15 +487,10 @@ export default function AptitudeTestPage({ params }) {
             <span className={s.testHeaderTag}>{MicIcon} Voice Enabled</span>
           </div>
           <div className={s.testHeaderStats}>
-            <div className={s.testHeaderStat}>
-              <span className={s.testHeaderStatLbl}>Watch</span>
-              <span className={s.testHeaderStatIcon}>{EyeIcon}</span>
-            </div>
             {!settings.hideQuizTime && (
               <>
-                <div className={s.testHeaderStatDivider} />
                 <div className={s.testHeaderStat}>
-                  <span className={s.testHeaderStatLbl}>{testTimeLeft === null ? 'Time' : 'Time Left'}</span>
+                  <span className={s.testHeaderStatLbl}>{testTimeLeft === null ? 'Time taken' : 'Time left'}</span>
                   <span className={s.testHeaderStatVal}
                     style={{ color: testTimeLeft !== null && testTimeLeft <= 60 ? '#dc2626' : undefined }}>
                     {fmtSecs(testTimeLeft === null ? testElapsed : testTimeLeft)}
@@ -473,7 +500,7 @@ export default function AptitudeTestPage({ params }) {
             )}
             {!settings.hideQuestionNumber && (
               <>
-                <div className={s.testHeaderStatDivider} />
+                {!settings.hideQuizTime && <div className={s.testHeaderStatDivider} />}
                 <div className={s.testHeaderStat}>
                   <span className={s.testHeaderStatLbl}>Q. No</span>
                   <span className={s.testHeaderStatVal}>Q{currentIdx + 1}/{total}</span>
@@ -484,7 +511,7 @@ export default function AptitudeTestPage({ params }) {
         </div>
 
         {/* Question Layout = All questions: every question listed; the
-            highlighted one is answered below, unanswered ones can be picked. */}
+            highlighted one is shown below, any other can be picked. */}
         {settings.questionLayout === 'all' && (
           <ol className={s.allList}>
             {questions.map((qq, i) => {
@@ -494,11 +521,11 @@ export default function AptitudeTestPage({ params }) {
                 <li key={String(qq._id)}>
                   <button type="button"
                     className={`${s.allItem} ${isCurrent ? s.allItemCurrent : ''} ${done ? s.allItemDone : ''}`}
-                    disabled={done || isCurrent || isRecording || isTranscribing}
-                    onClick={() => { stopRecording(); setCurrentIdx(i); }}>
+                    disabled={isCurrent || navLocked}
+                    onClick={() => goToQuestion(i)}>
                     {!settings.hideQuestionNumber && <span className={s.allNum}>Q{i + 1}</span>}
                     <span className={s.allText}>{qq.question}</span>
-                    <span className={s.allStatus}>{done ? 'Answered' : isCurrent ? 'Answering' : 'Pending'}</span>
+                    <span className={s.allStatus}>{done ? 'Answered' : isCurrent ? 'Answering' : answers[String(qq._id)]?.status === 'skipped' ? 'Skipped' : 'Pending'}</span>
                   </button>
                 </li>
               );
@@ -512,9 +539,15 @@ export default function AptitudeTestPage({ params }) {
           <p className={s.scoringTags}>Speech-To-Text · Semantic Scoring · Partial Credit Enabled</p>
 
           <div className={s.answerBox}>
+            {isSkipped && !isAnswered && (
+              <p className={s.micPrompt} role="status">You skipped this question — you can still answer it before the test is submitted.</p>
+            )}
+            {typing && !isAnswered ? (
+              <TypedAnswerBox id={`apt-answer-${qId}`} value={transcript || ''} onChange={setTranscript} disabled={isTranscribing} />
+            ) : (
             <div className={s.transcriptArea}>
               {isAnswered ? (
-                <span>{savedAns.transcript || <em>No speech recorded.</em>}</span>
+                <span>{savedAns.transcript || <em>No answer recorded.</em>}</span>
               ) : (transcript || liveText) ? (
                 <span>
                   {transcript}
@@ -524,6 +557,7 @@ export default function AptitudeTestPage({ params }) {
                 <span className={s.transcriptPlaceholder}>Your answer will appear here as you speak…</span>
               )}
             </div>
+            )}
 
             {!isAnswered && (
               <div className={s.clearRow}>
@@ -544,7 +578,7 @@ export default function AptitudeTestPage({ params }) {
 
             {isAnswered ? (
               <div className={s.answeredBadge}>{CheckIcon} Answer submitted — read only</div>
-            ) : (
+            ) : typing ? null : (
               <div className={s.micRow}>
                 <button
                   className={`${s.micCircleBtn} ${isRecording ? s.micActive : ''}`}
@@ -575,31 +609,37 @@ export default function AptitudeTestPage({ params }) {
               </div>
             )}
 
-            {micError && <p className={s.micError}>{micError}</p>}
+            {micError && !typing && <p className={s.micError}>{micError}</p>}
+            {!isAnswered && <AnswerModeToggle typing={typing} onToggle={toggleTyping} disabled={isTranscribing} />}
           </div>
         </div>
 
         {/* Footer */}
         <div className={s.testFooter}>
-          {hasBack && (
-            <button className={s.backBtn} onClick={goBack}>← Back</button>
-          )}
-          {isAnswered ? (
-            <button className={s.submitBtn} onClick={goForward}>
-              {allAnswered ? 'Submit Test' : 'Next →'}
+          <button type="button" className={s.navBtn}
+            onClick={() => goToQuestion(currentIdx - 1)}
+            disabled={currentIdx === 0 || navLocked} title={navLockTip}>
+            ← Previous
+          </button>
+          <button type="button" className={s.navBtn}
+            onClick={() => goToQuestion(currentIdx + 1)}
+            disabled={currentIdx >= total - 1 || navLocked} title={navLockTip}>
+            Next →
+          </button>
+          {allAnswered && !(!isAnswered && hasSpeech) ? (
+            <button type="button" className={s.submitBtn} onClick={() => submitTest(questions, answers)}>
+              Submit Test
             </button>
-          ) : (
-            <>
-              <button
-                className={s.submitBtn}
-                onClick={() => advance('answered')}
-                disabled={isRecording || isTranscribing || !hasSpeech}
-                title={!hasSpeech ? 'Record your answer first' : undefined}
-              >
-                Submit Answer
-              </button>
-              <button className={s.skipBtn} onClick={() => advance('skipped')}>Skip Question</button>
-            </>
+          ) : !isAnswered && (
+            <button
+              type="button"
+              className={s.submitBtn}
+              onClick={submitAnswer}
+              disabled={navLocked || !hasSpeech}
+              title={!hasSpeech ? (typing ? 'Type your answer first' : 'Record or type your answer first') : undefined}
+            >
+              Submit Answer
+            </button>
           )}
         </div>
       </div>

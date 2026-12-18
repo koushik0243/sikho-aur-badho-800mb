@@ -1,0 +1,18 @@
+/* Delete category dialog (DeleteCategoryDialog.js). */
+.title { font-size: 16px; font-weight: 600; }
+.body { font-size: 14px; color: #243535; }
+.body p { margin: 0 0 10px; }
+.muted { color: #6b7c7c; }
+.error { color: #b42318; }
+.warn {
+  padding: 10px 12px; border-radius: 8px;
+  background: #fff6e5; border: 1px solid #f3d6a6; color: #7a4306;
+}
+.courses { margin: 0 0 14px; padding-left: 20px; display: grid; gap: 2px; }
+.label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.moveRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.select {
+  flex: 1 1 220px; min-width: 0; height: 34px; padding: 0 10px;
+  border: 1px solid #cfdcdc; border-radius: 8px; background: #fff; font-size: 13.5px;
+}
+.select:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 1px; }

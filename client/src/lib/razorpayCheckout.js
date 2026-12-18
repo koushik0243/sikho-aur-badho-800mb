@@ -22,10 +22,27 @@ function loadCheckoutScript() {
   return scriptPromise;
 }
 
+// Our logo in the Checkout window (otherwise Razorpay shows the logo of the Razorpay account).
+const BRAND_LOGO_PATH = '/logo.png';
+
+/** The failure Checkout reported, in the shape the server keeps (orders/checkout_outcome.js). */
+function failureFrom(resp) {
+  const e = resp?.error || {};
+  return {
+    code: e.code || null,
+    description: e.description || null,
+    reason: e.reason || null,
+    source: e.source || null,
+    step: e.step || null,
+    payment_id: e.metadata?.payment_id || null,
+  };
+}
+
 /**
  * Opens Checkout and settles when it ends:
  *  - resolves { status: 'paid', razorpayOrderId, razorpayPaymentId, signature } on success
- *  - resolves { status: 'dismissed', lastError } when the window is closed without paying
+ *  - resolves { status: 'dismissed', lastError, failure } when the window is closed without
+ *    paying; `failure` is the last failed attempt as Checkout reported it (null if none)
  * @param {{ keyId: string, razorpayOrderId: string, amount: number, currency: string,
  *           name: string, description: string, prefill?: object }} options
  */
@@ -33,6 +50,7 @@ export async function openRazorpayCheckout({ keyId, razorpayOrderId, amount, cur
   await loadCheckoutScript();
   return new Promise((resolve) => {
     let lastError = null;
+    let failure = null;
     const rzp = new window.Razorpay({
       key: keyId,
       order_id: razorpayOrderId,
@@ -40,6 +58,7 @@ export async function openRazorpayCheckout({ keyId, razorpayOrderId, amount, cur
       currency,
       name,
       description,
+      image: `${window.location.origin}${BRAND_LOGO_PATH}`,
       prefill,
       theme: { color: '#0b7b7b' },
       handler: (resp) => resolve({
@@ -48,10 +67,13 @@ export async function openRazorpayCheckout({ keyId, razorpayOrderId, amount, cur
         razorpayPaymentId: resp.razorpay_payment_id,
         signature: resp.razorpay_signature,
       }),
-      modal: { ondismiss: () => resolve({ status: 'dismissed', lastError }) },
+      modal: { ondismiss: () => resolve({ status: 'dismissed', lastError, failure }) },
     });
     // A failed attempt keeps the window open so the payer can retry; remember the reason.
-    rzp.on('payment.failed', (resp) => { lastError = resp?.error?.description || 'The payment failed.'; });
+    rzp.on('payment.failed', (resp) => {
+      lastError = resp?.error?.description || 'The payment failed.';
+      failure = failureFrom(resp);
+    });
     rzp.open();
   });
 }

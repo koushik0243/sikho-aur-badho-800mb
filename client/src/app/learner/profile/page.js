@@ -6,10 +6,11 @@ import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { selectUser, selectAuthReady, updateSession } from '../../../redux/slices/authSlice';
 import ChangeSignInModal from './ChangeSignInModal';
-import { renewStoredToken } from '../../../utils/authSession';
+import { renewSession } from '../../../utils/authSession';
 import apiServiceHandler from '../../../service/apiService';
 import { API_URL } from '../../../lib/constant';
 import s from "./Profile.module.css";
+import { formatDate } from '../../../lib/dateFormat';
 
 // Parse/format a plain `YYYY-MM-DD` string as a LOCAL date (not UTC) — avoids the
 // classic off-by-one-day bug `new Date('YYYY-MM-DD')` / `date.toISOString()` causes
@@ -39,10 +40,7 @@ const NOTIF_FIELD_MAP = {
   lang:     'language_change_noti',
 };
 
-function fmtDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-}
+function fmtDate(d) { return formatDate(d, '—'); }
 
 // ── Gauge ring ────────────────────────────────────────────────────────────────
 function StatBar({ pct = 0 }) {
@@ -269,6 +267,8 @@ export default function ProfilePage() {
   const userName    = profile?.name    || user?.name  || user?.email || 'Learner';
   const userEmail   = profile?.email   || user?.email || '—';
   const userMobile  = profile?.phone      || '—';
+  // The number the store owner entered when adding the learner (QA D9) — not a sign-in number.
+  const userWhatsapp = profile?.whatsapp_no || '';
   const userDept    = profile?.department || '—';
   const userEmpId   = profile?.emp_id     || '—';
   const userZip     = profile?.zipcode    || '—';
@@ -356,6 +356,13 @@ export default function ProfilePage() {
                   {!isOwnersLearner && <button type="button" className={s.changeLink} onClick={() => setSignInModal('phone')}
                     aria-label="Change your sign-in mobile number">{profile?.phone ? 'Change' : 'Add'}</button>}
                 </span>
+              </div>
+              <div className={s.detailItem}>
+                <span className={s.detailLabel}>WhatsApp Number</span>
+                <span className={s.detailVal}>{userWhatsapp || '—'}</span>
+                {userWhatsapp && !profile?.phone && !isOwnersLearner && (
+                  <span className={s.signInNote}>Added by your organization. Use “Add” above to also sign in with a mobile number.</span>
+                )}
               </div>
               {isOwnersLearner && (
                 <p className={s.signInNote}>
@@ -469,12 +476,12 @@ export default function ProfilePage() {
           fromEmailLink={!signInModal}
           currentValue={openModal === 'email' ? profile?.email || user?.email || '' : profile?.phone || ''}
           onClose={closeSignInModal}
-          onChanged={({ user: changed, token }) => {
+          onChanged={({ user: changed, session }) => {
             if (!changed) return;
             setProfile(prev => ({ ...(prev || {}), email: changed.email, phone: changed.phone }));
-            // The server's fresh token carries the new email; keep this tab signed in with it.
-            const renewed = renewStoredToken(token);
-            dispatch(updateSession({ user: { email: changed.email, phone: changed.phone }, token: renewed ? token : undefined }));
+            // The server renewed this sign-in's cookies with the new details; keep its marker.
+            renewSession({ ...changed, session });
+            dispatch(updateSession({ user: { email: changed.email, phone: changed.phone } }));
           }}
         />
       )}

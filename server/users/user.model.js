@@ -18,7 +18,9 @@ const Users = new Schema(
 
         // Personal Information
         name: { type: String, required: true },        
-        email: { type: String, required: true, unique: true },        
+        // Saved trimmed and in lowercase, so the unique index ignores case (QA B2). Queries
+        // through the model are lowercased too; scripts/normalize-user-emails.mjs fixes older rows.
+        email: { type: String, required: true, unique: true, trim: true, lowercase: true },
         password: { type: String, required: true },        
         phone: { type: String, required: false, default: null },
         alt_phone: { type: String, required: false, default: null },
@@ -66,6 +68,15 @@ const Users = new Schema(
         otpExpires: { type: Date, required: false, default: null },        
         resetPasswordToken: { type: String, required: false, default: null },
         resetPasswordExpires: { type: Date, required: false, default: null },
+        // When the password last changed: sign-ins from before then stop working
+        // (_helpers/session.js). passwordChangeSid is the one session kept — the one the
+        // user changed their own password from.
+        passwordChangedAt: { type: Date, default: null },
+        passwordChangeSid: { type: String, default: null },
+        // The password was set by someone else (a store owner's temporary password for a
+        // learner, a super admin creating or resetting an account): the user must choose
+        // their own at their next sign-in before getting in (QA C7, users/user.service.js).
+        mustChangePassword: { type: Boolean, default: false },
         isVerified: { type: Boolean, default: false },        
         lastLoginAt: { type: Date, default: null }, // set on each successful sign-in
         // A learner's own email change waiting for the code sent to the new address

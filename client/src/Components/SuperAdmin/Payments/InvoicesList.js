@@ -12,6 +12,10 @@ import { usePaymentMethods } from '../../../lib/paymentMethods';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
 import { orderItemLabel } from '../../../lib/orderDisplay';
+import {
+  ISSUED_DELETE_HINT, LEGACY_NO_HINT, invoiceNoText, isCreditNoted, isInvoiceIssued, isLegacyInvoiceNo,
+} from '../../../lib/invoiceStatus';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -31,12 +35,7 @@ const TrashIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function fmtAmount(val, currency = 'INR') {
   if (val === null || val === undefined) return '—';
@@ -54,12 +53,23 @@ const PAYMENT_STATUSES = [
   { value: 'refunded', label: 'Refunded' },
 ];
 
+// The "Series" filter: invoices numbered in the current series (INV-<FY>-NNNNN) or kept with
+// an older number (shown with the Legacy tag).
+const SERIES_FILTER = {
+  key: 'series', label: 'Series', allLabel: 'All Series',
+  options: [
+    { value: 'current', label: 'Current (INV-FY-NNNNN)' },
+    { value: 'legacy',  label: 'Legacy numbers' },
+  ],
+};
+
 /**
  * invoice/list-pagination query for one page: the filters plus page / limit / sort / dir.
  * The server sorts (by the clicked column, otherwise most recent payment first) and pages.
  */
 function invoicePageParams(filters, { page, sortKey, sortDir }) {
   const params = new URLSearchParams(listFilterParams(filters, { orgParam: 'org_id', statusParam: 'payment_status' }));
+  if (filters.series) params.set('series', filters.series);
   params.set('page', String(page));
   params.set('limit', String(LIMIT));
   if (sortKey) {
@@ -157,11 +167,12 @@ export default function InvoicesList() {
     const { id } = confirm;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `invoice/delete/${id}`)
-      .then(() => { toast.error('Invoice deleted.'); fetchInvoices(); })
-      .catch(() => toast.warning('Delete failed.'));
+      .then(() => { toast.success('Invoice deleted.'); fetchInvoices(); })
+      .catch(err => toast.warning(err?.message || 'Delete failed.'));
   }
 
-  const pageIds = pageRows.map(inv => inv._id);
+  // Issued (paid / numbered) invoices can't be deleted, so they can't be selected either.
+  const pageIds = pageRows.filter(inv => !isInvoiceIssued(inv)).map(inv => inv._id);
   const allSelected = pageIds.length > 0 && pageIds.every(id => selected.includes(id));
   const toggleAll = () => setSelected(allSelected ? [] : pageIds);
   const toggleOne = id => setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
@@ -170,9 +181,14 @@ export default function InvoicesList() {
     setBulkConfirm(false);
     const ids = [...selected];
     setSelected([]);
-    Promise.all(ids.map(id => apiServiceHandler('GET', `invoice/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} invoice${ids.length !== 1 ? 's' : ''} deleted.`); fetchInvoices(); })
-      .catch(() => toast.warning('Some deletes failed.'));
+    Promise.allSettled(ids.map(id => apiServiceHandler('GET', `invoice/delete/${id}`)))
+      .then(results => {
+        const failed = results.filter(r => r.status === 'rejected');
+        const done = ids.length - failed.length;
+        if (done) toast.success(`${done} invoice${done !== 1 ? 's' : ''} deleted.`);
+        if (failed.length) toast.warning(failed[0].reason?.message || `${failed.length} invoice${failed.length !== 1 ? 's' : ''} could not be deleted.`);
+        fetchInvoices();
+      });
   }
 
   const sortable = { cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' };
@@ -199,7 +215,7 @@ export default function InvoicesList() {
       <div className={s.pageHeader} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '12px' }}>
         <div>
           <h1 className={s.pageTitle}>Invoices</h1>
-          <p className={s.pageSubtitle}>Credit purchase invoices</p>
+          <p className={s.pageSubtitle}>Invoices for course and credit purchases. A canceled sale keeps its invoice, marked with its credit note.</p>
         </div>
         <button className={s.btnAdd} onClick={() => router.push('/superadmin/payments/invoices/add')}>
           <PlusIcon />
@@ -214,6 +230,7 @@ export default function InvoicesList() {
           statuses={PAYMENT_STATUSES}
           filters={filters}
           onFilter={setFilter}
+          extraSelects={[SERIES_FILTER]}
           onClear={resetFilters}
           canClear={hasFilters}
         />
@@ -224,7 +241,7 @@ export default function InvoicesList() {
               <tr>
                 <th className={s.checkTh}><input type="checkbox" aria-label="Select all invoices on this page" checked={allSelected} onChange={toggleAll} /></th>
                 <th>#</th>
-                <th style={sortable} onClick={() => toggleSort('invoice_no')}>Invoice / Order No{sortArrow('invoice_no')}</th>
+                <th style={sortable} onClick={() => toggleSort('invoice_no')}>Invoice / Order No / Ref{sortArrow('invoice_no')}</th>
                 <th style={sortable} onClick={() => toggleSort('org_name')}>Organization{sortArrow('org_name')}</th>
                 <th style={sortable} onClick={() => toggleSort('credit_title')}>Purchased Item{sortArrow('credit_title')}</th>
                 <th style={sortable} onClick={() => toggleSort('total_amount')}>Total{sortArrow('total_amount')}</th>
@@ -243,17 +260,25 @@ export default function InvoicesList() {
                 <tr key={inv._id}>
                   <td className={s.checkTd}>
                     <input type="checkbox" aria-label={`Select invoice ${inv.invoice_no || ''}`}
+                      disabled={isInvoiceIssued(inv)} title={isInvoiceIssued(inv) ? ISSUED_DELETE_HINT : undefined}
                       checked={selected.includes(inv._id)} onChange={() => toggleOne(inv._id)} />
                   </td>
                   <td>{(shownPage - 1) * LIMIT + idx + 1}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'nowrap' }}>
-                    <strong>{inv.invoice_no || '—'}</strong>
+                    {inv.invoice_no ? <strong>{inv.invoice_no}</strong> : <span style={{ color: '#6b7280' }}>{invoiceNoText(inv)}</span>}
+                    {isLegacyInvoiceNo(inv.invoice_no) && <span className={s.tagLegacy} title={LEGACY_NO_HINT}>Legacy</span>}
                     <div style={{ color: '#6b7280' }}>{inv.order_no || inv.order_id?.order_no || '—'}</div>
+                    {inv.reference_no && <div style={{ color: '#0b7b7b' }} title="Common reference of this invoice and its order">{inv.reference_no}</div>}
                   </td>
                   <td>{inv.org_id?.org_name || '—'}</td>
                   <td>{purchasedLabel(inv)}</td>
                   <td>{fmtAmount(inv.total_amount, inv.currency)}</td>
-                  <td style={{ textTransform: 'capitalize' }}>{inv.payment_status || '—'}</td>
+                  <td>
+                    <span style={{ textTransform: 'capitalize' }}>{inv.payment_status || '—'}</span>
+                    {isCreditNoted(inv) && (
+                      <div className={s.tagCancelled} title={inv.credit_note_reason || undefined}>Cancelled · {inv.credit_note_no}</div>
+                    )}
+                  </td>
                   <td>{paymentMethodLabel(inv.payment_method)}</td>
                   <td>{fmtDate(inv.payment_date)}</td>
                   <td>
@@ -261,9 +286,12 @@ export default function InvoicesList() {
                       <button data-action="view" className={s.btnView} title="View" aria-label="View invoice" onClick={() => router.push(`/superadmin/payments/invoices/view/${inv._id}`)}>
                         <EyeIcon />
                       </button>
-                      <button data-action="delete" className={s.btnDelete} title="Delete" aria-label="Delete invoice" onClick={() => setConfirm({ show: true, id: inv._id })}>
-                        <TrashIcon />
-                      </button>
+                      {/* Only an invoice that was never issued (unpaid, no number) can be deleted. */}
+                      {!isInvoiceIssued(inv) && (
+                        <button data-action="delete" className={s.btnDelete} title="Delete" aria-label="Delete invoice" onClick={() => setConfirm({ show: true, id: inv._id })}>
+                          <TrashIcon />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

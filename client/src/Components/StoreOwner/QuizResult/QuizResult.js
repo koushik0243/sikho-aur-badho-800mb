@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import s from './QuizResult.module.css';
 import QuizResultReport from './QuizResultReport';
 import OrgFilterField from '../../OrgFilterField/OrgFilterField';
+import { formatDate } from '../../../lib/dateFormat';
 
 const BackArrow = (
   <svg viewBox="0 0 20 20" fill="currentColor">
@@ -24,10 +25,7 @@ function toArr(res) {
   return [];
 }
 
-function fmtDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
+function fmtDate(d) { return formatDate(d, '—'); }
 function fmtTimeOfDay(d) {
   if (!d) return '';
   return new Date(d).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -66,6 +64,9 @@ const ChevronIcon = (
 export default function QuizResult({ orgId: orgIdProp = '', orgName = '', orgSelect = null } = {}) {
   const router = useRouter();
   const user = useSelector(selectUser);
+  // A link from a report opens this page with the learner and course already picked.
+  const searchParams = useSearchParams();
+  const idParam = (key) => (/^[a-f\d]{24}$/i.test(searchParams.get(key) || '') ? searchParams.get(key) : '');
 
   const [orgId, setOrgId] = useState(null);
   // The page offers an organization picker and nothing is picked yet: load no learners.
@@ -74,8 +75,8 @@ export default function QuizResult({ orgId: orgIdProp = '', orgName = '', orgSel
   const [coursesForDrop, setCoursesForDrop] = useState([]);
   const [chapters, setChapters] = useState([]);
 
-  const [selectedLearner, setSelectedLearner] = useState('');
-  const [selectedCourse, setSelectedCourse] = useState('');
+  const [selectedLearner, setSelectedLearner] = useState(() => idParam('learnerId'));
+  const [selectedCourse, setSelectedCourse] = useState(() => (idParam('learnerId') ? idParam('courseId') : ''));
   const [selectedChapter, setSelectedChapter] = useState('');
 
   const [loadingBase, setLoadingBase] = useState(true);

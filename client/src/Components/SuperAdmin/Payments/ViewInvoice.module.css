@@ -313,3 +313,39 @@
 
 /* Under a purchased course: when its learners expire (PurchasedCoursesBlock showExpiry). */
 .itemExpiry.itemExpiry { display: block; margin-top: 2px; color: #6b7280; font-weight: 500; font-size: 12.5px !important; }
+
+/* Header actions: Cancel with credit note · Credit note PDF · Download PDF. */
+.headActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.btnCreditNote {
+  background: #fff;
+  color: #b91c1c;
+  border: 1px solid #f3c4c4;
+  border-radius: 7px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.btnCreditNote:hover { background: #fdecec; border-color: #e8a3a3; }
+.btnCreditNote:focus-visible { outline: 2px solid #b91c1c; outline-offset: 2px; }
+
+/* An invoice canceled with a credit note: what, when and why, above the details. */
+.creditNoteBanner {
+  margin: 14px 20px 0;
+  padding: 10px 14px;
+  border-left: 3px solid #b91c1c;
+  border-radius: 6px;
+  background: #fdf2f2;
+  color: #7f1d1d;
+  font-size: 13px;
+  line-height: 1.5;
+}

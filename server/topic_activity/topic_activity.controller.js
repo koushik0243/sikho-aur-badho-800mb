@@ -5,7 +5,12 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import TopicActivity, { isHomeworkDone, allVideos } from './topic_activity.model.js';
+import {
+  videoAttempt, reviewHistory, currentAttempt, attemptState, uploadCheck, reviewCheck,
+  videoEditProblem, videoDecisionProblem, deleteProblem,
+} from './assignment_attempts.js';
 import { sendEmail } from '../_helpers/sendEmail.js';
+import { listReviewQueue, notifyUploadForReview, canSeeQueue } from './review_queue.js';
 import {
   initialVideoStatus, queueConversion, isAllowedVideoName,
   ALLOWED_VIDEO_FORMATS_LABEL,
@@ -36,12 +41,11 @@ export const MAX_SUBMISSION_BYTES = 800 * 1024 * 1024;
 const MAX_SUBMISSION_LABEL = '800 MB';
 export const MAX_VIDEOS_PER_ASSIGNMENT = 50;     // the highest "How many videos can upload?" allowed
 export const DEFAULT_VIDEOS_PER_ASSIGNMENT = 10; // assignments saved before the field existed
-/** The most videos a learner can ever upload for this assignment ("How many videos can upload?"). */
+/** The most videos a learner can upload per attempt for this assignment ("How many videos can upload?"). */
 const videoLimit = (topic) => {
   const n = Number(topic?.maxVideos);
   return Number.isInteger(n) && n >= 1 ? Math.min(n, MAX_VIDEOS_PER_ASSIGNMENT) : DEFAULT_VIDEOS_PER_ASSIGNMENT;
 };
-const limitMessage = (limit) => `You can upload only ${limit} video${limit === 1 ? '' : 's'} for this assignment.`;
 const SUBMISSION_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'private', 'assignment-submissions');
 
 const submissionUpload = multer({
@@ -119,9 +123,10 @@ const record = (type) => async (req, res, next) => {
 };
 
 // POST /topic-activity/assignment-submit — multipart { courseId, topicId, video }
-// Adds one video (≤ 800 MB) to the learner's assignment — one at a time, until it is approved,
-// and never more than the assignment's "How many videos can upload?" in total (rejections
-// don't reset it). Every upload puts it back to "waiting for review".
+// Adds one video (≤ 800 MB) to the learner's current attempt — one at a time, until it is
+// approved, and never more than the assignment's "How many videos can upload?" per attempt.
+// A rejection opens a new attempt with a fresh allowance (assignment_attempts.js); the
+// rejected videos stay as history. Every upload puts it back to "waiting for review".
 const submitAssignment = (req, res, next) => {
   submissionUpload(req, res, async (uploadErr) => {
     const uploaded = req.file?.filename;
@@ -138,10 +143,12 @@ const submitAssignment = (req, res, next) => {
       const { topic, error } = await checkTopic(userId, courseId, topicId, 'assignment_done');
       if (error) { removeFile(uploaded); return res.status(error[0]).json({ status: error[0], message: error[1] }); }
 
-      const previous = await TopicActivity.findOne({ userId, topicId: topic._id, type: 'assignment_done' }).select('submission videos review').lean();
-      if (previous?.review?.status === 'approved') { removeFile(uploaded); return badRequest(res, 'This assignment is already complete.'); }
-      const earlier = allVideos(previous);
-      if (earlier.length === 0) {
+      const previous = await TopicActivity.findOne({ userId, topicId: topic._id, type: 'assignment_done' }).select('submission videos review reviews').lean();
+      const limit = videoLimit(topic);
+      // Checked again when saving (addVideo); this early check skips probing a video we'd refuse.
+      const allowed = uploadCheck(previous, limit);
+      if (!allowed.ok) { removeFile(uploaded); return badRequest(res, allowed.message); }
+      if (allVideos(previous).length === 0) {
         // The first video: earlier chapters must be complete and this chapter's lessons
         // watched to 100%. (Once a video is in, more uploads and re-uploads stay open.)
         try {
@@ -154,8 +161,6 @@ const submitAssignment = (req, res, next) => {
           return res.status(gateErr.status).json({ status: gateErr.status, code: gateErr.code, message: gateErr.message });
         }
       }
-      const limit = videoLimit(topic);
-      if (earlier.length >= limit) { removeFile(uploaded); return badRequest(res, limitMessage(limit)); }
       // Plays in every browser as is ('ready'), or is converted to MP4 first ('processing').
       let status;
       try {
@@ -168,53 +173,62 @@ const submitAssignment = (req, res, next) => {
         file: req.file.filename, originalName: req.file.originalname, mimeType: req.file.mimetype,
         size: req.file.size, uploadedAt: new Date(), comment: null, status,
       };
-      const data = await addVideo({ userId, courseId, topic, previous, earlier, submission, limit });
-      if (!data) { removeFile(uploaded); return badRequest(res, limitMessage(limit)); }
+      const saved = await addVideo({ userId, courseId, topic, submission, limit });
+      if (saved.error) { removeFile(uploaded); return res.status(saved.error[0]).json({ status: saved.error[0], message: saved.error[1] }); }
+      const data = saved.record;
       if (status === 'processing') queueSubmissionConversion(data._id, submission.file);
       res.status(200).json({ status: 200, message: 'Video uploaded — waiting for review.', data: publicRecord(data) });
+      void notifyUploadForReview(data); // the reviewers hear about it (QA D6)
     } catch (error) { removeFile(uploaded); next(error); }
   });
 };
 
+const SAVE_TRIES = 3;
+const CHANGED_JUST_NOW = [409, 'This assignment changed just now — please reload and try again.'];
+/** The "waiting for review" state an upload puts the homework in. */
+const pendingReview = (attempt) => ({ status: 'pending', note: '', reviewedBy: null, reviewerName: '', reviewerRole: '', reviewedAt: null, attempt });
+
 /**
- * Save one more video — atomically, so two uploads at the same moment can never take the
- * learner past the limit. Returns the updated record, or null when the limit (or an
- * approval) got there first.
+ * Save one more video in the learner's current attempt. The record is only written if it
+ * is unchanged since it was read (updatedAt), so two uploads — or an upload and a review —
+ * at the same moment can never get past the limit or land in the wrong attempt; on a clash
+ * it reads again and re-checks. Returns { record } or { error: [status, message] }.
  */
-async function addVideo({ userId, courseId, topic, previous, earlier, submission, limit }) {
+async function addVideo({ userId, courseId, topic, submission, limit }) {
   const key = { userId, topicId: topic._id, type: 'assignment_done' };
-  const pending = { status: 'pending', note: '', reviewedBy: null, reviewerName: '', reviewedAt: null };
-  if (Array.isArray(previous?.videos) && previous.videos.length) {
-    // Only matches while the record still has fewer than `limit` videos (no videos[limit-1]).
-    return TopicActivity.findOneAndUpdate(
-      { ...key, 'review.status': { $ne: 'approved' }, [`videos.${limit - 1}`]: { $exists: false } },
-      { $push: { videos: submission }, $set: { submission, review: pending } },
-      { returnDocument: 'after' },
-    ).lean();
+  for (let i = 0; i < SAVE_TRIES; i += 1) {
+    const rec = await TopicActivity.findOne(key).lean();
+    const allowed = uploadCheck(rec, limit);
+    if (!allowed.ok) return { error: [400, allowed.message] };
+    const video = { ...submission, attempt: allowed.attempt };
+    const history = reviewHistory(rec);
+    const set = {
+      videos: [...allVideos(rec), video], submission: video, review: pendingReview(allowed.attempt),
+      // An older record's only decision becomes the start of its history before `review` is reset.
+      ...(history.length ? { reviews: history } : {}),
+    };
+    if (rec) {
+      const record = await TopicActivity.findOneAndUpdate(
+        { _id: rec._id, updatedAt: rec.updatedAt ?? null }, { $set: set }, { returnDocument: 'after' },
+      ).lean();
+      if (record) return { record };
+      continue; // changed meanwhile: read again
+    }
+    try {
+      const created = await TopicActivity.create({ ...key, courseId: oid(courseId), chapterId: topic.chapterId || null, ...set });
+      return { record: created.toObject() };
+    } catch (err) {
+      if (err?.code !== 11000) throw err; // another upload created the record a moment ago: read again
+    }
   }
-  // First video (or an old record that only has a single `submission`).
-  try {
-    return await TopicActivity.findOneAndUpdate(
-      { ...key, 'videos.0': { $exists: false }, 'review.status': { $ne: 'approved' } },
-      {
-        $set: { videos: [...earlier, submission], submission, review: pending },
-        $setOnInsert: { userId, courseId: oid(courseId), chapterId: topic.chapterId || null, topicId: topic._id, type: 'assignment_done' },
-      },
-      { upsert: true, returnDocument: 'after' },
-    ).lean();
-  } catch (err) {
-    // Another upload created the record a moment ago: add this one after it (same limit).
-    if (err?.code !== 11000) throw err;
-    const now = await TopicActivity.findOne(key).select('videos').lean();
-    if (!Array.isArray(now?.videos) || !now.videos.length) throw err;
-    return addVideo({ userId, courseId, topic, previous: now, earlier: now.videos, submission, limit });
-  }
+  return { error: CHANGED_JUST_NOW };
 }
 
 // POST /topic-activity/assignment-video-delete { courseId, topicId, video } — the learner's own record.
-// Deletes one uploaded video (and its file) while the assignment isn't approved. Its upload
-// slot is freed. The review is kept (never cleared to null): a record with no video and no
-// review would count as an old "Mark as Done" and complete the homework.
+// Deletes one video of the current attempt (and its file) while it waits for review. Its upload
+// slot is freed. Videos of reviewed attempts are history and stay. The review is kept (never
+// cleared to null): a record with no video and no review would count as an old "Mark as Done"
+// and complete the homework.
 const deleteAssignmentVideo = async (req, res, next) => {
   try {
     const { courseId, topicId } = req.body || {};
@@ -229,13 +243,14 @@ const deleteAssignmentVideo = async (req, res, next) => {
     const list = allVideos(rec);
     const target = list[n - 1];
     if (!target) return res.status(404).json({ status: 404, message: 'Video not found.' });
-    if (rec.review?.status === 'approved') return badRequest(res, 'This assignment is approved — its videos can no longer be changed.');
+    const problem = deleteProblem(rec, n);
+    if (problem) return badRequest(res, problem);
 
     const rest = list.filter((_, i) => i !== n - 1);
-    const review = rec.review || { status: 'pending', note: '', reviewedBy: null, reviewerName: '', reviewedAt: null };
+    const review = rec.review || pendingReview(currentAttempt(rec));
     // Only if nothing changed since it was read (e.g. an upload or approval at the same moment).
     const data = await TopicActivity.findOneAndUpdate(
-      { ...key, updatedAt: rec.updatedAt, 'review.status': { $ne: 'approved' } },
+      { ...key, updatedAt: rec.updatedAt ?? null, 'review.status': { $ne: 'approved' } },
       { $set: { videos: rest, submission: rest[rest.length - 1] || null, review } },
       { returnDocument: 'after' },
     ).lean();
@@ -257,6 +272,7 @@ const publicVideo = (v, i) => {
   const comments = videoComments(v).map(publicComment);
   return {
     n: i + 1, originalName: v.originalName, size: v.size, uploadedAt: v.uploadedAt,
+    attempt: videoAttempt(v), // the attempt it was sent in (assignment_attempts.js)
     status: v.status || 'ready', // 'processing' while being converted to MP4 (older videos have none)
     comments,
     comment: comments[comments.length - 1] || null, // the latest (for older screens)
@@ -267,14 +283,27 @@ const publicRecord = (r) => ({
   _id: r._id, topicId: r.topicId, type: r.type, createdAt: r.createdAt,
   submission: r.submission ? { originalName: r.submission.originalName, size: r.submission.size, uploadedAt: r.submission.uploadedAt } : null,
   videos: allVideos(r).map(publicVideo),
-  review: publicReview(r.review),
+  ...(r.type === 'assignment_done' ? publicAttempts(r) : { review: publicReview(r.review) }),
 });
-const publicReview = (rv) => (rv ? { status: rv.status, note: rv.note || '', reviewerName: rv.reviewerName || '', reviewedAt: rv.reviewedAt || null } : null);
+const publicReview = (rv) => (rv ? {
+  status: rv.status, note: rv.note || '', reviewerName: rv.reviewerName || '', reviewerRole: rv.reviewerRole || '',
+  reviewedAt: rv.reviewedAt || null, ...(rv.attempt ? { attempt: rv.attempt } : {}),
+} : null);
+/**
+ * The review side of a homework record: the latest `review`, every decision so far
+ * (`reviews`, oldest first), the attempt the learner is on, and where it stands (`state`).
+ */
+const publicAttempts = (r) => ({
+  review: publicReview(r?.review),
+  reviews: reviewHistory(r).map(publicReview),
+  attempt: currentAttempt(r),
+  state: attemptState(r),
+});
 
 /** A learner's own records for a course, as GET /mine returns them (also used by the learner course bundle). */
 export async function listMyCourseActivity({ userId, courseId }) {
   const rows = await TopicActivity.find({ userId, courseId })
-    .select('topicId type createdAt submission videos review').lean();
+    .select('topicId type createdAt submission videos review reviews').lean();
   return rows.map(publicRecord);
 }
 
@@ -349,6 +378,7 @@ const submissions = async (req, res, next) => {
         originalName: r.submission.originalName, size: r.submission.size, uploadedAt: r.submission.uploadedAt,
         videoStatus: r.submission.status || 'ready', // the latest video's playback readiness
         review: publicReview(r.review), userId: r.userId, courseId: r.courseId, chapterId: r.chapterId, topicId: r.topicId,
+        attempt: videoAttempt(r.submission), // the attempt the latest video was sent in (2+ = a re-upload)
         videoCount: allVideos(r).length,
       };
     });
@@ -431,7 +461,7 @@ const reviewItems = async (req, res, next) => {
         recordId: r?._id || null,
         submission: r?.submission ? { originalName: r.submission.originalName, size: r.submission.size, uploadedAt: r.submission.uploadedAt } : null,
         videos: allVideos(r).map(publicVideo),
-        review: publicReview(r?.review),
+        ...publicAttempts(r), // review, reviews (history), attempt, state
         // done = counts as complete: approved by a reviewer (or an old pre-video "Mark as Done")
         done: isHomeworkDone(r),
       };
@@ -496,12 +526,13 @@ const chapterLearners = async (req, res, next) => {
 //   approved ("Approved") → complete; from then on nothing can be changed (no comments, no review).
 //   reupload ("Rejected") → the learner must upload again; they are emailed and see it in their activity.
 // approved → the homework is complete (works even if no video was uploaded).
-// reupload → the learner must upload a new video; they are emailed and it shows in their activity.
+// reupload → only for an attempt with videos waiting; it opens the learner's next attempt.
+// Every decision is added to `reviews` (history) — earlier ones are never overwritten.
 const reviewAssignment = async (req, res, next) => {
   try {
     const { userId, topicId, status } = req.body || {};
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 1000) : '';
-    if (!['approved', 'reupload'].includes(status)) return badRequest(res, 'Choose "Mark as complete" or "Ask to re-upload".');
+    if (!['approved', 'reupload'].includes(status)) return badRequest(res, 'Choose "Approve" or "Reject".');
     if (!isId(topicId)) return badRequest(res, 'A valid assignment is required.');
     const { who, learner, error } = await reviewerFor(req, userId);
     if (error) return res.status(error[0]).json({ status: error[0], message: error[1] });
@@ -513,20 +544,15 @@ const reviewAssignment = async (req, res, next) => {
     if (!enrolled) return badRequest(res, 'This learner is not enrolled in the course.');
 
     const existing = await TopicActivity.findOne({ userId: learner._id, topicId: topic._id, type: 'assignment_done' }).lean();
-    if (existing?.review?.status === 'approved') return badRequest(res, 'This assignment is already approved — it can no longer be changed.');
-    if (status === 'reupload' && !existing?.submission) return badRequest(res, 'The learner has not uploaded a video yet — there is nothing to reject.');
+    const allowed = reviewCheck(existing, status);
+    if (!allowed.ok) return badRequest(res, allowed.message);
 
-    const review = { status, note, reviewedBy: oid(who.userId), reviewerName: who.name, reviewedAt: new Date() };
-    const set = { review };
-    const data = await TopicActivity.findOneAndUpdate(
-      { userId: learner._id, topicId: topic._id, type: 'assignment_done' },
-      {
-        $set: set,
-        // (no video yet → a new record starts with none; with videos, $set above already sets it)
-        $setOnInsert: { userId: learner._id, courseId: topic.courseId, chapterId: topic.chapterId || null, topicId: topic._id, type: 'assignment_done', ...(set.submission ? {} : { submission: null }) },
-      },
-      { upsert: true, returnDocument: 'after' },
-    ).lean();
+    const review = {
+      status, note, reviewedBy: oid(who.userId), reviewerName: who.name,
+      reviewerRole: who.role === 'owner' ? 'owner' : 'superadmin', reviewedAt: new Date(), attempt: allowed.attempt,
+    };
+    const data = await saveReview({ existing, learner, topic, review });
+    if (!data) return res.status(CHANGED_JUST_NOW[0]).json({ status: CHANGED_JUST_NOW[0], message: CHANGED_JUST_NOW[1] });
     res.status(200).json({ status: 200, message: status === 'approved' ? 'Assignment approved.' : 'Assignment rejected — the learner has been asked to upload again.', data: publicRecord(data) });
 
     if (status === 'reupload' && learner.email) {
@@ -538,8 +564,47 @@ const reviewAssignment = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+/**
+ * Store a final decision: it becomes `review` (the current state) and is added to `reviews`
+ * (history). Only written if the record is unchanged since it was read, so a decision can
+ * never land on an attempt the learner replaced a moment ago. Approving a learner with no
+ * record yet creates one with no video. Returns the saved record, or null on a clash.
+ */
+async function saveReview({ existing, learner, topic, review }) {
+  const reviews = [...reviewHistory(existing), review];
+  if (existing) {
+    const set = { review, reviews };
+    // Every video of the decided attempt carries a decision, so none still reads "not approved
+    // or rejected" after it.
+    if (Array.isArray(existing.videos) && existing.videos.length) {
+      const decision = {
+        status: review.status === 'approved' ? 'approved' : 'rejected',
+        reviewedBy: review.reviewedBy, reviewerName: review.reviewerName,
+        reviewerRole: review.reviewerRole, reviewedAt: review.reviewedAt,
+      };
+      // A video the reviewer already marked keeps its own mark; the others get the decision.
+      const videos = existing.videos.map(v => (videoAttempt(v) === review.attempt && !v.decision ? { ...v, decision } : v));
+      Object.assign(set, { videos, submission: videos[videos.length - 1] });
+    }
+    return TopicActivity.findOneAndUpdate(
+      { _id: existing._id, updatedAt: existing.updatedAt ?? null }, { $set: set }, { returnDocument: 'after' },
+    ).lean();
+  }
+  try {
+    const created = await TopicActivity.create({
+      userId: learner._id, courseId: topic.courseId, chapterId: topic.chapterId || null, topicId: topic._id,
+      type: 'assignment_done', submission: null, review, reviews,
+    });
+    return created.toObject();
+  } catch (err) {
+    if (err?.code === 11000) return null; // the learner uploaded at the same moment
+    throw err;
+  }
+}
+
 // POST /topic-activity/video-comment { userId, topicId, video, note }
-// The reviewer's comment on one uploaded video (1-based `video`). Not allowed once approved.
+// The reviewer's comment on one uploaded video (1-based `video`). Only on the latest attempt's
+// videos, and not once approved — earlier attempts are history.
 const commentVideo = async (req, res, next) => {
   try {
     const { userId, topicId } = req.body || {};
@@ -552,64 +617,63 @@ const commentVideo = async (req, res, next) => {
 
     const existing = await TopicActivity.findOne({ userId: learner._id, topicId: oid(topicId), type: 'assignment_done' }).lean();
     const list = allVideos(existing);
-    if (!Number.isInteger(n) || n < 1 || n > list.length) return badRequest(res, 'Video not found.');
-    if (existing.review?.status === 'approved') return badRequest(res, 'This assignment is already approved — it can no longer be commented on.');
+    const problem = videoEditProblem(existing, n);
+    if (problem) return badRequest(res, problem);
 
     const comment = { note, status: '', reviewedBy: oid(who.userId), reviewerName: who.name, reviewedAt: new Date() };
     // Each comment is added to the video's list — earlier comments are kept.
     const videos = list.map((v, i) => (i === n - 1 ? { ...v, comments: [...videoComments(v), comment], comment } : v));
+    // Only if unchanged since it was read: writing the whole list must not drop a video the
+    // learner uploaded at the same moment.
     const data = await TopicActivity.findOneAndUpdate(
-      { _id: existing._id },
+      { _id: existing._id, updatedAt: existing.updatedAt ?? null },
       { $set: { videos, submission: videos[videos.length - 1] } },
       { returnDocument: 'after' },
     ).lean();
+    if (!data) return res.status(CHANGED_JUST_NOW[0]).json({ status: CHANGED_JUST_NOW[0], message: CHANGED_JUST_NOW[1] });
     res.status(200).json({ status: 200, message: `Comment added to Video ${n}.`, data: publicRecord(data) });
   } catch (error) { next(error); }
 };
 
-// POST /topic-activity/video-review { userId, topicId, video, status: 'approved' | 'rejected' }
-// Approve or Reject one uploaded video (1-based `video`). A super admin and the learner's
-// store owner can both decide, and either can change the other's decision (the latest
-// stands; each sees who made it). Not allowed once the whole assignment is approved.
-const reviewVideo = async (req, res, next) => {
+// GET /topic-activity/review-queue — assignment videos waiting for review, oldest first, with
+// the count (QA D6): a super admin sees every organization, a store owner their own learners.
+const reviewQueue = async (req, res, next) => {
+  try {
+    const who = await viewer(req);
+    if (!canSeeQueue(who)) return res.status(403).json({ status: 403, message: 'Only a super admin or store owner can see the review queue.' });
+    const data = await listReviewQueue(who);
+    res.status(200).json({ status: 200, message: 'Success.', data });
+  } catch (error) { next(error); }
+};
+
+// POST /topic-activity/video-decision { userId, topicId, video, status: 'approved' | 'rejected' }
+// The reviewer's mark on one uploaded video (1-based `video`). It can be changed until the
+// assignment's final decision (POST /review). The page summarises the marks ("Accepted: 2,
+// Rejected: 1"); the assignment itself is closed only by POST /review.
+const decideVideo = async (req, res, next) => {
   try {
     const { userId, topicId, status } = req.body || {};
     const n = Number.parseInt(req.body?.video, 10);
-    if (!['approved', 'rejected'].includes(status)) return badRequest(res, 'Choose Approve or Reject.');
     if (!isId(topicId)) return badRequest(res, 'A valid assignment is required.');
+    if (!['approved', 'rejected'].includes(status)) return badRequest(res, 'Choose Approve or Reject.');
     const { who, learner, error } = await reviewerFor(req, userId);
     if (error) return res.status(error[0]).json({ status: error[0], message: error[1] });
 
     const existing = await TopicActivity.findOne({ userId: learner._id, topicId: oid(topicId), type: 'assignment_done' }).lean();
-    const list = allVideos(existing);
-    if (!Number.isInteger(n) || n < 1 || n > list.length) return badRequest(res, 'Video not found.');
-    if (existing.review?.status === 'approved') return badRequest(res, 'This assignment is already approved — its videos can no longer be changed.');
+    const problem = videoDecisionProblem(existing, n);
+    if (problem) return badRequest(res, problem);
 
-    const target = list[n - 1];
     const decision = {
       status, reviewedBy: oid(who.userId), reviewerName: who.name,
       reviewerRole: who.role === 'owner' ? 'owner' : 'superadmin', reviewedAt: new Date(),
     };
-    const notApproved = { 'review.status': { $ne: 'approved' } };
-    let saved;
-    if (Array.isArray(existing.videos) && existing.videos.length) {
-      // Only while video n is still the same file (the learner may delete one meanwhile).
-      saved = await TopicActivity.updateOne(
-        { _id: existing._id, ...notApproved, [`videos.${n - 1}.file`]: target.file },
-        { $set: { [`videos.${n - 1}.decision`]: decision } },
-      );
-      // Keep the `submission` mirror of the latest video in step.
-      if (saved.matchedCount) await TopicActivity.updateOne({ _id: existing._id, 'submission.file': target.file }, { $set: { 'submission.decision': decision } });
-    } else {
-      // An older record that only has `submission`: it becomes Video 1 of `videos`.
-      const video = { ...target, decision };
-      saved = await TopicActivity.updateOne(
-        { _id: existing._id, ...notApproved, 'videos.0': { $exists: false }, 'submission.file': target.file },
-        { $set: { videos: [video], submission: video } },
-      );
-    }
-    if (!saved.matchedCount) return res.status(409).json({ status: 409, message: 'This assignment changed just now — please reload and try again.' });
-    const data = await TopicActivity.findById(existing._id).lean();
+    const videos = allVideos(existing).map((v, i) => (i === n - 1 ? { ...v, decision } : v));
+    const data = await TopicActivity.findOneAndUpdate(
+      { _id: existing._id, updatedAt: existing.updatedAt ?? null },
+      { $set: { videos, submission: videos[videos.length - 1] } },
+      { returnDocument: 'after' },
+    ).lean();
+    if (!data) return res.status(CHANGED_JUST_NOW[0]).json({ status: CHANGED_JUST_NOW[0], message: CHANGED_JUST_NOW[1] });
     res.status(200).json({ status: 200, message: `Video ${n} ${status === 'approved' ? 'approved' : 'rejected'}.`, data: publicRecord(data) });
   } catch (error) { next(error); }
 };
@@ -639,8 +703,9 @@ Router.get('/submissions', submissions);
 // GET /submissions/:id/video is mounted in app.js (mediaProtect), not here.
 Router.get('/review-items', reviewItems);
 Router.get('/chapter-learners', chapterLearners);
+Router.get('/review-queue', reviewQueue);
 Router.post('/review', reviewAssignment);
 Router.post('/video-comment', commentVideo);
-Router.post('/video-review', reviewVideo);
+Router.post('/video-decision', decideVideo);
 
 export default Router;

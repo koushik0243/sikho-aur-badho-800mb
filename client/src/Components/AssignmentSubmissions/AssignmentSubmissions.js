@@ -89,7 +89,7 @@ export default function AssignmentSubmissions({
                         {showLearner && <td><span className={s.strong}>{orDash(r.learner?.name)}</span>{r.learner?.email && <span className={s.subText}>{r.learner.email}</span>}</td>}
                         {showOrganization && <td>{r.organization}</td>}
                         <td><span className={s.strong}>{r.topic}</span><span className={s.subText}>{r.course} · {r.chapter}</span></td>
-                        <td className={s.nowrap}>{fmtDate(r.uploadedAt)}</td>
+                        <td className={s.nowrap}>{fmtDate(r.uploadedAt)}{r.attempt > 1 && <span className={s.subText}>Attempt {r.attempt} (re-upload)</span>}</td>
                         <td>{(() => { const [label, cls] = REVIEW[r.review?.status || 'pending'] || REVIEW.pending; return <span className={`${s.pill} ${s[cls]}`}>{label}</span>; })()}</td>
                         <td className={s.num}>{formatBytes(r.size)}</td>
                         <td className={s.actionCol}>

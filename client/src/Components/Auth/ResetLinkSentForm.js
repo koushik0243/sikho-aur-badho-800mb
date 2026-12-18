@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { useRouter } from 'next/navigation';
 import {
   forgotPassword,
   setAuthView,
@@ -12,6 +13,7 @@ import styles from './Auth.module.css';
 
 export default function ResetLinkSentForm() {
   const dispatch = useDispatch();
+  const router = useRouter();
   const loading = useSelector(selectAuthLoading);
   const resetIdentifier = useSelector(selectResetIdentifier);
   const [resent, setResent] = useState(true);
@@ -25,7 +27,7 @@ export default function ResetLinkSentForm() {
   return (
     <div className={styles.formBox} style={{ textAlign: 'center' }}>
       {/* Brand Logo */}
-      <img src="/logo.png" alt="sikhoaurbadho" className={styles.logoImg} />
+      <img src="/logo.png" alt="SikhoAurBadho" className={styles.logoImg} />
       <p className={styles.tagline}>Sign in to continue</p>
 
       {/* Success circle */}
@@ -37,8 +39,8 @@ export default function ResetLinkSentForm() {
         Check your inbox
       </h2>
       <p style={{ fontSize: 13, color: '#4b5563', marginBottom: 16, textAlign: 'center' }}>
-        A reset link was sent to{' '}
-        <strong>{resetIdentifier}</strong>.
+        If an account exists for{' '}
+        <strong>{resetIdentifier}</strong>, we have emailed it a reset link.
       </p>
 
       <div className={styles.infoBox} style={{ justifyContent: 'center' }}>
@@ -73,7 +75,7 @@ export default function ResetLinkSentForm() {
       <button
         type="button"
         className={styles.backLink}
-        onClick={() => dispatch(setAuthView('login'))}
+        onClick={() => { dispatch(setAuthView('login')); router.push('/login'); }}
       >
         ← or back to login
       </button>

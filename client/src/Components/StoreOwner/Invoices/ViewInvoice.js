@@ -11,7 +11,9 @@ import Link from 'next/link';
 import { isCourseOrder, orderNumber, createdByText } from '../../../lib/orderDisplay';
 import { invoiceGstLines, gstLineLabel } from '../../../lib/gstLines';
 import OrderCourseItems from '../../OrderCourseItems/OrderCourseItems';
-import { addressRows, invoiceAddress, sameAsBilling } from '../../../lib/addressDisplay';
+import { addressRows, invoiceAddress } from '../../../lib/addressDisplay';
+import { LEGACY_NO_HINT, invoiceNoText, isCreditNoted, isInvoiceIssued, isLegacyInvoiceNo } from '../../../lib/invoiceStatus';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared store owner detail-page look.
 const vp = withDetailKit(pageStyles);
@@ -35,12 +37,7 @@ const PAYMENT_STATUS_BADGE = {
   refunded: 'badgeRefunded',
 };
 
-function fmtDate(val) {
-  if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch { return '—'; }
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function fmtAmount(val) {
   const n = val != null ? parseFloat(val) : null;
@@ -64,10 +61,10 @@ export default function ViewInvoice() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  async function handleDownloadPDF() {
+  async function handleDownloadPDF(creditNote = false) {
     if (!inv) return;
     setGenerating(true);
-    try { await generateInvoicePDF(inv, { paymentMethodLabel }); }
+    try { await generateInvoicePDF(inv, { paymentMethodLabel, creditNote }); }
     finally { setGenerating(false); }
   }
 
@@ -92,10 +89,11 @@ export default function ViewInvoice() {
     ? inv.payment_status.charAt(0).toUpperCase() + inv.payment_status.slice(1)
     : '—';
 
+  // An unpaid invoice has no number yet, so there is no GST invoice to download.
+  const issued = Boolean(inv.invoice_no);
   const credit = inv.order_id?.credit_id ?? {};
-  // Invoices store who they are billed / shipped to as bill_* and ship_* fields.
+  // Invoices store who they are billed to as bill_* fields.
   const billing = invoiceAddress(inv, 'bill');
-  const shipping = invoiceAddress(inv, 'ship');
 
   return (
     <>
@@ -115,17 +113,34 @@ export default function ViewInvoice() {
           <div className={vp.detailHeadLeft}>
             <div className={vp.detailAvatarAmber}>INV</div>
             <div>
-              <h1 className={vp.detailTitle}>{inv.invoice_no || 'Invoice'}</h1>
+              <h1 className={vp.detailTitle}>{inv.invoice_no || `Invoice (${invoiceNoText(inv).toLowerCase()})`}</h1>
               <div className={vp.detailBadges}>
                 <span className={badgeCls}>{statusText}</span>
+                {isCreditNoted(inv) && <span className={vp.badgeFailed}>Cancelled</span>}
+                {isLegacyInvoiceNo(inv.invoice_no) && <span className={vp.badgeNeutral} title={LEGACY_NO_HINT}>Legacy number</span>}
               </div>
             </div>
           </div>
-          <button className={vp.btnPDF} onClick={handleDownloadPDF} disabled={generating}>
-            <PdfIcon />
-            {generating ? 'Generating…' : 'Download PDF'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {isCreditNoted(inv) && (
+              <button type="button" className={vp.btnPDF} onClick={() => handleDownloadPDF(true)} disabled={generating}>
+                <PdfIcon />
+                {generating ? 'Generating…' : 'Credit note PDF'}
+              </button>
+            )}
+            <button type="button" className={vp.btnPDF} onClick={() => handleDownloadPDF(false)} disabled={generating || !issued}
+              title={issued ? undefined : 'The invoice PDF is available once the payment is received and the invoice is issued.'}>
+              <PdfIcon />
+              {generating ? 'Generating…' : 'Download PDF'}
+            </button>
+          </div>
         </div>
+        {isCreditNoted(inv) && (
+          <div role="note" style={{ margin: '14px 20px 0', padding: '10px 14px', borderLeft: '3px solid #b91c1c', borderRadius: 6, background: '#fdf2f2', color: '#7f1d1d', fontSize: 13 }}>
+            <strong>This invoice was cancelled with credit note {inv.credit_note_no}</strong> on {fmtDate(inv.credit_note_date)}.
+            {inv.credit_note_reason ? <> Reason: {inv.credit_note_reason}</> : null}
+          </div>
+        )}
 
         <div className={vp.detailSectionsGrid}>
           <div className={vp.sectionBlock}>
@@ -151,6 +166,10 @@ export default function ViewInvoice() {
                   <span className={vp.sectionValue}>{inv.benefits_note || inv.order_id.benefits_note}</span>
                 </div>
               )}
+              <div className={vp.sectionRow}>
+                <span className={vp.sectionLabel}>Invoice Date</span>
+                <span className={vp.sectionValue}>{isInvoiceIssued(inv) ? fmtDate(inv.issued_at || inv.createdAt) : 'Not issued yet'}</span>
+              </div>
               <div className={vp.sectionRow}>
                 <span className={vp.sectionLabel}>Payment Date</span>
                 <span className={vp.sectionValue}>{fmtDate(inv.payment_date || inv.createdAt)}</span>
@@ -215,10 +234,6 @@ export default function ViewInvoice() {
           )}
 
           {billing && <AddressSection title="Billing Info" rows={addressRows(billing)} />}
-          {(billing || shipping) && (
-            <AddressSection title="Shipping Info"
-              rows={billing && sameAsBilling(billing, shipping) ? [['Address', 'Same as billing details']] : addressRows(shipping)} />
-          )}
         </div>
       </div>
 

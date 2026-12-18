@@ -7,6 +7,7 @@ import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./EditCourseSubCategory.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
+import { categoryOptions } from '../../../lib/categoryPath';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -75,8 +76,8 @@ export default function EditCourseSubCategory() {
       });
       toast.success('Sub-category updated successfully.');
       router.push('/superadmin/course-subcategory');
-    } catch {
-      toast.warning('Failed to update sub-category. Please try again.');
+    } catch (err) {
+      toast.warning(err?.message || 'Failed to update sub-category. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -109,8 +110,8 @@ export default function EditCourseSubCategory() {
                 disabled={loading}
               >
                 <option value="">-- Select a category --</option>
-                {categories.map(c => (
-                  <option key={c._id} value={c._id}>{c.title}</option>
+                {categoryOptions(categories).map(c => (
+                  <option key={c._id} value={c._id}>{c.label}</option>
                 ))}
               </select>
               {errors.categoryId && <span className={s.errorMsg}>{errors.categoryId}</span>}

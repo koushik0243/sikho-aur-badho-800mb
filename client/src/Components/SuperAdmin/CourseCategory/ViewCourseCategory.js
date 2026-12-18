@@ -9,6 +9,7 @@ import vsPage from "./ViewCourseCategory.module.css";
 import ViewToolbar from '../../ViewToolbar/ViewToolbar';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { orDash } from '../../../lib/displayValue';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -26,12 +27,7 @@ const BackArrow = (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 export default function ViewCourseCategory() {
   const router  = useRouter();

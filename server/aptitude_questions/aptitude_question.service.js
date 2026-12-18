@@ -57,8 +57,12 @@ export const generateAndSaveQuestions = async ({ courseId, courseTitle, courseDe
 
   // 50 aptitude questions (20 beginner, 20 intermediate, 10 advanced), in Hindi whatever
   // language the context and lesson videos are in (see _helpers/qaHindi.js).
+  // The course's existing aptitude questions are kept out of the new set: Re-Generate always
+  // gives new questions.
+  const existingFilter = { deletedAt: null, courseId: courseId && ObjectId.isValid(courseId) ? new ObjectId(courseId) : null };
+  const existing = (await AptitudeQuestion.find(existingFilter).select('question').lean()).map(q => q.question);
   const { questions, warning: tierWarning } = await generateHindiQASet({
-    client, role: 'an expert aptitude-test author', basis: 'context', contentSection,
+    client, role: 'an expert aptitude-test author', basis: 'context', contentSection, existing,
   });
   // Lessons whose script isn't ready yet weren't used: say so, so the admin can generate again later.
   const pendingWarning = lessonScripts.pendingCount

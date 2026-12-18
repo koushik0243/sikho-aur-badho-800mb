@@ -11,6 +11,8 @@ import { accessStatus } from '../../../lib/accessExpiry';
 import pageStyles from "./AssignCourses.module.css";
 import { withFormKit } from '../PageKit/PageKit';
 import { isOwnSelfLearner } from '../SelfLearner/useSelfLearner';
+import { currentAccountId } from '../../../utils/authSession';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared store owner form look.
 const s = withFormKit(pageStyles);
@@ -98,15 +100,6 @@ export default function AssignCoursesPage() {
     return () => clearTimeout(t);
   }, [assignmentSearch]);
 
-  function getTokenUserId() {
-    if (typeof window === 'undefined') return null;
-    try {
-      const token = localStorage.getItem('adminToken');
-      if (!token) return null;
-      const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      return payload._id || null;
-    } catch { return null; }
-  }
 
   const loadAssignments = useCallback(async () => {
     if (!orgId) return;
@@ -153,7 +146,7 @@ export default function AssignCoursesPage() {
     try {
       let effectiveOrgId = user?.orgId ? idOf(user.orgId) : null;
       if (!effectiveOrgId) {
-        const uid = user?._id || getTokenUserId();
+        const uid = user?._id || currentAccountId();
         if (uid) {
           const r = await apiServiceHandler('GET', `user/admin/edit/${uid}`);
           const rec = r?.data ?? r;
@@ -358,7 +351,7 @@ export default function AssignCoursesPage() {
 
   function formatDate(dateStr) {
     if (!dateStr) return '—';
-    return new Date(dateStr).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return formatDate(dateStr);
   }
 
   const totalLearnerPages  = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
@@ -618,7 +611,9 @@ export default function AssignCoursesPage() {
             <div className={s.modalTitle}>Remove {checked.size} Assignment{checked.size > 1 ? 's' : ''}</div>
             <p className={s.modalBody}>
               Are you sure you want to remove {checked.size} selected assignment{checked.size > 1 ? 's' : ''}?
-              This action cannot be undone.
+              <br/><strong>The learner seats they used are not given back</strong> — giving a course to a
+              learner again later uses another of the learners you bought for it.
+              <br/>This action cannot be undone.
             </p>
             <div className={s.modalActions}>
               <button className={s.modalBtnCancel} onClick={() => setConfirmBulk(false)} disabled={bulkDeleting}>
@@ -661,6 +656,8 @@ export default function AssignCoursesPage() {
               Remove <strong>{confirmItem.title || 'this course'}</strong> from{' '}
               <strong>{confirmItem.learnerName || 'this learner'}</strong>?
               {confirmItem.ended && <><br/>Access to this course has ended, so the learner’s progress in it is removed too.</>}
+              <br/><strong>The learner seat it used is not given back</strong> — assigning this course again
+              later uses another of the learners you bought for it.
               <br/>This action cannot be undone.
             </p>
             <div className={s.modalActions}>

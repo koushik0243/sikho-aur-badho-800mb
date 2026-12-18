@@ -3,6 +3,9 @@
 // Uploads may be MP4, WebM, MOV, AVI or MKV, but browsers only reliably play
 // H.264/AV1 in MP4 and VP8/VP9/AV1 in WebM. Each upload is probed with ffmpeg:
 //   • already browser-safe          → kept as is ("ready" straight away)
+//   • browser-safe, no length in its header (e.g. a WebM recorded in a browser)
+//                                    → copied into the same format again, which writes it
+//                                      (its length is measured by reading the file meanwhile)
 //   • H.264 in another container    → repackaged into MP4 (fast, no quality loss)
 //   • anything else (HEVC, MPEG-4…) → re-encoded to H.264/AAC MP4
 // Conversion runs in the background; the record's status field is "processing"
@@ -18,6 +21,7 @@ import { createJobQueue } from './jobQueue.js';
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 const PROBE_TIMEOUT_MS = 60 * 1000;
+const MEASURE_TIMEOUT_MS = 5 * 60 * 1000; // reads the whole file (no decoding)
 const CONVERT_TIMEOUT_MS = 4 * 60 * 60 * 1000; // a 2 GB re-encode can take a while
 const STDERR_LIMIT = 20000;
 // One conversion at a time: a re-encode already uses every CPU core.
@@ -107,18 +111,67 @@ export async function probeVideo(filePath) {
   };
 }
 
+/**
+ * The length of a video whose header has none (QA D3 — e.g. a WebM recorded in a browser,
+ * "Duration: N/A"): the whole file is read once without decoding (stream copy to nowhere) and
+ * the last timestamp is its length. Resolves to seconds, or null when it can't be read.
+ */
+export async function measureDurationSec(filePath) {
+  let last = 0;
+  let pending = '';
+  const { code } = await runFfmpeg([
+    '-hide_banner', '-nostdin', '-loglevel', 'error', '-nostats', '-i', filePath,
+    '-map', '0:V:0?', '-map', '0:a:0?', '-c', 'copy', '-progress', 'pipe:1', '-f', 'null', '-',
+  ], MEASURE_TIMEOUT_MS, {
+    onStdout: (text) => {
+      const lines = (pending + text).split('\n');
+      pending = lines.pop(); // a line cut between two chunks is read with the next one
+      for (const line of lines) {
+        const m = /^out_time_us=(\d+)/.exec(line.trim());
+        if (m) last = Math.max(last, Number(m[1]) / 1e6);
+      }
+    },
+  });
+  return code === 0 && last > 0 ? last : null;
+}
+
+/** The video's length in seconds: from its header, else measured (null when unknown). */
+export async function videoLengthSec(filePath, probe = null) {
+  const p = probe || await probeVideo(filePath);
+  return p.durationSec > 0 ? p.durationSec : measureDurationSec(filePath);
+}
+
 const MP4_AUDIO = new Set(['', 'aac', 'mp3']);
 const WEBM_AUDIO = new Set(['', 'opus', 'vorbis']);
 const isWebH264 = ({ videoCodec, pixFmt }) => videoCodec === 'h264' && /^yuvj?420p$/.test(pixFmt);
 
-/** 'none' | 'remux' | 'remux-audio' | 'transcode' — what it takes to make the file browser-safe. */
+/**
+ * 'none' | 'rewrap' | 'remux' | 'remux-audio' | 'transcode' — what it takes to make the file
+ * browser-safe. 'rewrap': already plays, but its header has no length (browsers then show
+ * "Infinity"), so it is copied into the same format again, which writes the length.
+ */
 export function planConversion(ext, probe) {
   const { videoCodec, audioCodec } = probe;
   const e = ext.toLowerCase();
-  if ((e === '.mp4' || e === '.m4v') && (isWebH264(probe) || videoCodec === 'av1') && MP4_AUDIO.has(audioCodec)) return 'none';
-  if (e === '.webm' && ['vp8', 'vp9', 'av1'].includes(videoCodec) && WEBM_AUDIO.has(audioCodec)) return 'none';
+  const playable = ((e === '.mp4' || e === '.m4v') && (isWebH264(probe) || videoCodec === 'av1') && MP4_AUDIO.has(audioCodec))
+    || (e === '.webm' && ['vp8', 'vp9', 'av1'].includes(videoCodec) && WEBM_AUDIO.has(audioCodec));
+  if (playable) return probe.durationSec > 0 ? 'none' : 'rewrap';
   if (isWebH264(probe)) return MP4_AUDIO.has(audioCodec) ? 'remux' : 'remux-audio';
   return 'transcode';
+}
+
+/** Copies a playable video into the same format again, so its header carries the length. */
+async function rewrapVideo(src, dest) {
+  const webm = path.extname(src).toLowerCase() === '.webm';
+  const { code, signal, stderr } = await runFfmpeg([
+    '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', src,
+    '-map', '0:V:0?', '-map', '0:a:0?', '-sn', '-dn', '-c', 'copy',
+    ...(webm ? ['-f', 'webm'] : ['-movflags', '+faststart', '-f', 'mp4']),
+    dest,
+  ], CONVERT_TIMEOUT_MS);
+  if (code === 0) return;
+  if (signal) throw new Error('Preparing the video took too long.');
+  throw new Error(`Could not prepare the video: ${stderr.trim().split('\n').pop() || `ffmpeg exited with code ${code}`}`);
 }
 
 const CODEC_ARGS = {
@@ -155,13 +208,13 @@ export async function initialVideoStatus(filePath) {
 }
 
 /**
- * initialVideoStatus plus the video's length: { status, durationSec } (durationSec null
- * when unknown). Throws when the file isn't a readable video.
+ * initialVideoStatus plus the video's length: { status, durationSec } — from the header, else
+ * measured (null when it can't be read at all). Throws when the file isn't a readable video.
  */
 export async function inspectVideo(filePath) {
   const probe = await probeVideo(filePath);
   const plan = planConversion(path.extname(filePath), probe);
-  return { status: plan === 'none' ? 'ready' : 'processing', durationSec: probe.durationSec };
+  return { status: plan === 'none' ? 'ready' : 'processing', durationSec: await videoLengthSec(filePath, probe) };
 }
 
 /** Seconds → { duration_hr, duration_min, duration_sec } (whole numbers, as stored on a topic). */
@@ -186,11 +239,15 @@ async function convertAndSwap(src, save) {
   const plan = planConversion(path.extname(src), await probeVideo(src));
   let dest = null;
   if (plan !== 'none') {
-    const base = path.basename(src, path.extname(src));
-    dest = path.join(path.dirname(src), `${base}${path.extname(src).toLowerCase() === '.mp4' ? '-web' : ''}.mp4`);
+    const ext = path.extname(src);
+    const base = path.basename(src, ext);
+    dest = plan === 'rewrap'
+      ? path.join(path.dirname(src), `${base}-fixed${ext.toLowerCase()}`)
+      : path.join(path.dirname(src), `${base}${ext.toLowerCase() === '.mp4' ? '-web' : ''}.mp4`);
     const partial = `${dest}.part`;
     try {
-      await convertToMp4(src, partial, plan);
+      if (plan === 'rewrap') await rewrapVideo(src, partial);
+      else await convertToMp4(src, partial, plan);
       await fsp.rename(partial, dest);
     } finally {
       await fsp.rm(partial, { force: true }).catch(() => {});

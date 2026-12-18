@@ -1,25 +1,20 @@
 'use client';
 
 import { Card } from '../PageKit/PageKit';
-import { addressRows, orderAddress, sameAsBilling } from '../../../lib/addressDisplay';
+import { addressRows, orderAddress } from '../../../lib/addressDisplay';
 import s from './ViewOrder.module.css';
 
 /**
- * Who the order is billed and shipped to. Shipping reads "Same as billing details" when the
- * order has none or it repeats the billing details. Older orders have no billing details:
+ * Who the order is billed to. Older orders have no billing details:
  * their invoice is billed to the organization's saved details.
  */
 export default function OrderAddressCard({ order }) {
   const billing = orderAddress(order.billing);
-  const shipping = orderAddress(order.shipping);
-  const shipSame = Boolean(billing) && sameAsBilling(billing, shipping);
   return (
-    <Card id="order-addresses" title="Billing & shipping">
+    <Card id="order-addresses" title="Billing details">
       <div className={s.addressGrid}>
         <AddressColumn title="Billing details" rows={addressRows(billing)}
-          empty="Not entered with this order. The invoice uses your organisation's saved details." />
-        <AddressColumn title="Shipping details" rows={shipSame ? [] : addressRows(shipping)}
-          empty="Same as billing details" />
+          empty="Not entered with this order. The invoice uses your organization's saved details." />
       </div>
     </Card>
   );

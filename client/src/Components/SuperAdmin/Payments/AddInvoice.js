@@ -14,6 +14,7 @@ import { orderDiscount, orderCourseAmount } from '../../../lib/orderDiscount';
 import { INDIAN_STATES, orgContactEmail, orgContactPhone } from '../../../lib/orderBilling';
 import PurchasedCoursesBlock, { fmtAmount } from './PurchasedCoursesBlock';
 import fPage from './PaymentForm.module.css';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const f = withAdminKit(fPage);
@@ -79,7 +80,7 @@ const EMPTY = {
 };
 
 const pct = (rate) => (rate == null ? '' : String(Math.round(rate * 10000) / 100)); // 0.09 → "9"
-const shortDate = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+const shortDate = (d) => (d ? formatDate(d) : '');
 /** The organization id of an order (organizer_id comes populated from order/list). */
 const orderOrgId = (o) => String(o?.organizer_id?._id ?? o?.organizer_id ?? '');
 const ORDER_STATUS_LABELS = { pending: 'Pending', failed: 'Failed', canceled: 'Canceled', refunded: 'Refunded' };
@@ -131,8 +132,6 @@ export default function AddInvoice() {
   // Every order, as listed in Payments → Orders; narrowed to the chosen organization's.
   const [allOrders, setAllOrders]   = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
-  // "Same as billing address": the shipping fields show (and save) the billing fields.
-  const [sameShip, setSameShip]     = useState(false);
   const [errors, setErrors]         = useState({});
   const [submitting, setSubmitting] = useState(false);
   // Increments on every organization pick, so a slow response for an earlier pick is ignored.
@@ -181,11 +180,7 @@ export default function AddInvoice() {
     });
     setErrors(prev => (prev[key] ? { ...prev, [key]: undefined } : prev));
   }
-  const bind = (key) => {
-    // While "Same as billing address" is ticked, a shipping field shows its billing field.
-    const shown = sameShip && key.startsWith('ship_') ? `bill_${key.slice(5)}` : key;
-    return { id: `inv-${key}`, value: form[shown], onChange: e => setField(key, e.target.value) };
-  };
+  const bind = (key) => ({ id: `inv-${key}`, value: form[key], onChange: e => setField(key, e.target.value) });
 
   /**
    * Picks an organization: pre-fills billing from its details (and the GST type from its
@@ -241,12 +236,6 @@ export default function AddInvoice() {
       const current = await handleOrgChange(orgId, orderId);
       if (!current) return;   // another organization was picked meanwhile
     }
-    if (order?.shipping) {
-      // The order's own shipping address; "Same as billing" only when it is the billing one.
-      const ship = addressFields('ship', order.shipping);
-      const bill = order.billing ? addressFields('bill', order.billing) : null;
-      setSameShip(Boolean(bill) && ADDRESS_KEYS.every(k => ship[`ship_${k}`] === bill[`bill_${k}`]));
-    }
     setForm(prev => {
       let next = { ...prev, order_id: orderId };
       if (!order) return next;
@@ -270,22 +259,8 @@ export default function AddInvoice() {
           bill_country: b.country || next.bill_country, bill_pincode: b.pincode || next.bill_pincode,
         };
       }
-      if (order.shipping) next = { ...next, ...addressFields('ship', order.shipping) };
       return withTotals(next);
     });
-  }
-
-  /** The shipping fields set to the billing fields. */
-  const withShipFromBill = (prev) => ({ ...prev, ...Object.fromEntries(ADDRESS_KEYS.map(k => [`ship_${k}`, prev[`bill_${k}`]])) });
-
-  /**
-   * "Same as billing address": ticking copies the billing fields into the shipping fields and
-   * keeps them in step (read-only); unticking leaves the copied values to edit.
-   */
-  function changeSameShip(same) {
-    setForm(withShipFromBill);
-    setSameShip(same);
-    if (same) setErrors(prev => ({ ...prev, ship_email: undefined }));
   }
 
   function validate() {
@@ -302,7 +277,6 @@ export default function AddInvoice() {
       if (badRate(form.sgst_percent)) e.sgst_percent = 'Enter an SGST rate from 0 to 100.';
     }
     if (form.bill_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.bill_email.trim())) e.bill_email = 'Enter a valid email address.';
-    if (!sameShip && form.ship_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.ship_email.trim())) e.ship_email = 'Enter a valid email address.';
     return e;
   }
 
@@ -319,9 +293,7 @@ export default function AddInvoice() {
     setSubmitting(true);
     try {
       const inter = form.gst_type === 'inter';
-      // "Same as billing address": the shipping fields are the billing fields as they are now.
-      const saved = sameShip ? withShipFromBill(form) : form;
-      const { gst_type: _gstType, ...fields } = saved; // gst_type only drives the form
+      const { gst_type: _gstType, ...fields } = form; // gst_type only drives the form
       await apiServiceHandler('POST', 'invoice/create', {
         ...fields,
         sub_total:    Number(form.sub_total),
@@ -350,11 +322,14 @@ export default function AddInvoice() {
 
   const selectedOrder = allOrders.find(o => String(o._id) === form.order_id) || null;
   // The orders to pick from: the chosen organization's, or every order before one is chosen.
-  const orderOptions = form.org_id ? allOrders.filter(o => orderOrgId(o) === form.org_id) : allOrders;
+  // Only orders with status Success can have an invoice (canceled, failed, pending and refunded
+  // orders never do).
+  const successOrders = allOrders.filter(o => String(o.status).toLowerCase() === 'success');
+  const orderOptions = form.org_id ? successOrders.filter(o => orderOrgId(o) === form.org_id) : successOrders;
   const orderHint = ordersLoading ? null
-    : allOrders.length === 0 ? 'There are no orders yet (Payments → Orders).'
-    : form.org_id && orderOptions.length === 0 ? 'This organization has no orders yet.'
-    : 'From Payments → Orders; picking one also picks its organization. The invoice gets the order’s matching number (ORD-… → INV-…). Orders that already have one can’t be picked.';
+    : successOrders.length === 0 ? 'There are no successful orders yet (Payments → Orders). Only orders with status Success can have an invoice.'
+    : form.org_id && orderOptions.length === 0 ? 'This organization has no successful orders yet.'
+    : 'Only orders with status Success are listed; picking one also picks its organization. Orders that already have an invoice can’t be picked.';
   const cur = form.currency || 'INR';
   const money = (v) => (cur === 'INR' ? fmtAmount(v) : `${cur} ${num(v).toFixed(2)}`);
 
@@ -396,7 +371,7 @@ export default function AddInvoice() {
                     <option value="">{ordersLoading ? 'Loading orders…' : '— Select order —'}</option>
                     {orderOptions.map(o => (
                       <option key={o._id} value={String(o._id)} disabled={Boolean(o.invoice_id)}>
-                        {orderNumber(o)}{form.org_id ? '' : ` · ${o.organizer_id?.org_name || 'Unknown organization'}`} · {orderItemLabel(o)} · ₹{Number(o.credit_amount || 0).toFixed(2)}{o.purchase_date ? ` · ${shortDate(o.purchase_date)}` : ''}{ORDER_STATUS_LABELS[o.status] ? ` · ${ORDER_STATUS_LABELS[o.status]}` : ''}{o.invoice_id ? ` · has invoice ${o.invoice_no}` : ''}
+                        {orderNumber(o)}{form.org_id ? '' : ` · ${o.organizer_id?.org_name || 'Unknown organization'}`} · {orderItemLabel(o)} · ₹{Number(o.credit_amount || 0).toFixed(2)}{o.purchase_date ? ` · ${shortDate(o.purchase_date)}` : ''}{ORDER_STATUS_LABELS[o.status] ? ` · ${ORDER_STATUS_LABELS[o.status]}` : ''}{o.invoice_id ? (o.invoice_no ? ` · has invoice ${o.invoice_no}` : ' · has an unpaid invoice') : ''}
                       </option>
                     ))}
                   </select>
@@ -459,7 +434,10 @@ export default function AddInvoice() {
             <div className={f.sectionBlock}>
               <div className={f.sectionTitle}>Payment Info</div>
               <div className={f.sectionRows}>
-                <Row label="Payment Status" htmlFor="inv-payment_status">
+                <Row label="Payment Status" htmlFor="inv-payment_status"
+                  hint={form.payment_status === 'paid'
+                    ? 'Saving as Paid issues the invoice: it gets the next invoice number (INV-…), and it can’t be deleted afterwards.'
+                    : 'An unpaid invoice has no invoice number. It gets the next number once it is paid.'}>
                   <select className={f.field} {...bind('payment_status')}>
                     {PAYMENT_STATUSES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
@@ -503,32 +481,6 @@ export default function AddInvoice() {
                 </Row>
                 {addrRow('bill', 'country', 'Country', { placeholder: 'Country' })}
                 {addrRow('bill', 'pincode', 'Pincode', { placeholder: 'Pincode', className: `${f.field} ${f.narrow}` })}
-              </div>
-            </div>
-
-            {/* ── Shipping Details ── */}
-            <div className={f.sectionBlock}>
-              <div className={f.sectionTitle}>
-                <span>Shipping Details</span>
-                <label className={f.sameCheck}>
-                  <input type="checkbox" checked={sameShip} onChange={e => changeSameShip(e.target.checked)} />
-                  <span>Same as billing address</span>
-                </label>
-              </div>
-              <div className={f.sectionRows}>
-                {addrRow('ship', 'name', 'Name', { placeholder: 'Shipping name', disabled: sameShip })}
-                {addrRow('ship', 'email', 'Email', { type: 'email', placeholder: 'shipping@example.com', disabled: sameShip })}
-                {addrRow('ship', 'phone', 'Phone', { placeholder: '+91 XXXXXXXXXX', disabled: sameShip })}
-                {addrRow('ship', 'gst_no', 'GST No', { maxLength: 15, placeholder: 'GST number', disabled: sameShip })}
-                {addrRow('ship', 'addr', 'Address', { placeholder: 'Street address', disabled: sameShip })}
-                <Row label="City / State" htmlFor="inv-ship_city">
-                  <div className={f.inline}>
-                    <input className={f.field} placeholder="City" disabled={sameShip} {...bind('ship_city')} />
-                    <input className={f.field} placeholder="State" list="inv-state-list" aria-label="Shipping state" disabled={sameShip} {...bind('ship_state')} />
-                  </div>
-                </Row>
-                {addrRow('ship', 'country', 'Country', { placeholder: 'Country', disabled: sameShip })}
-                {addrRow('ship', 'pincode', 'Pincode', { placeholder: 'Pincode', className: `${f.field} ${f.narrow}`, disabled: sameShip })}
               </div>
             </div>
 

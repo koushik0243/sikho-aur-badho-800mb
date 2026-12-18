@@ -91,6 +91,35 @@ export async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) 
     return { id: body.id, amount: body.amount, currency: body.currency };
 }
 
+// Looking up what happened at Checkout is a quick read; it must never hold up a page for long.
+const LOOKUP_TIMEOUT_MS = 6000;
+
+/**
+ * The payment attempts made on a Razorpay order (newest first, as Razorpay lists them): each
+ * { id, status: 'created'|'authorized'|'captured'|'refunded'|'failed', method, error_code,
+ *   error_description, error_reason, error_source, error_step }.
+ * @returns {Promise<object[]>} throws (statusCode 502) when Razorpay can't be asked
+ */
+export async function fetchRazorpayOrderPayments(razorpayOrderId) {
+    const { keyId, keySecret } = credentials();
+    let res;
+    try {
+        res = await fetch(`${API_BASE}/orders/${encodeURIComponent(razorpayOrderId)}/payments`, {
+            headers: { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}` },
+            signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+        });
+    } catch (err) {
+        console.error('[razorpay] payments lookup failed:', err.message);
+        throw httpError(502, 'Could not reach the payment gateway.');
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(body?.items)) {
+        console.error('[razorpay] payments lookup rejected:', res.status, body?.error?.description || '');
+        throw httpError(502, 'The payment gateway did not return the payments.');
+    }
+    return body.items;
+}
+
 function safeEqualHex(expectedHex, givenHex) {
     const a = Buffer.from(String(expectedHex), 'utf8');
     const b = Buffer.from(String(givenHex || ''), 'utf8');

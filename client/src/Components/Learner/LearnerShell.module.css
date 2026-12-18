@@ -685,3 +685,7 @@
   .switchViewBtn.switchViewBtn { width: 34px; padding: 0; justify-content: center; }
   .switchViewText.switchViewText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
+
+/* Sidebar entries are links (QA A15): no underline, visible keyboard focus. */
+a.navItem, a.navItem:hover, a.navItem:focus { text-decoration: none; }
+a.navItem:focus-visible { outline: 2px solid #0b7b7b; outline-offset: -2px; }

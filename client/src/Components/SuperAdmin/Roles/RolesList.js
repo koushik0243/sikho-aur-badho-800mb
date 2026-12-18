@@ -9,6 +9,7 @@ import ConfirmModal from '../ConfirmModal';
 import sPage from "./RolesList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -35,12 +36,7 @@ const TrashIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function toTypeLabel(val) {
   if (!val) return '—';
@@ -127,7 +123,7 @@ export default function RolesList() {
     const id = confirm.id;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `role/delete/${id}`)
-      .then(() => { toast.error('Role deleted.'); fetchRoles(); })
+      .then(() => { toast.success('Role deleted.'); fetchRoles(); })
       .catch(() => toast.warning('Delete failed.'));
   }
 
@@ -141,7 +137,7 @@ export default function RolesList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `role/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} role${ids.length !== 1 ? 's' : ''} deleted.`); fetchRoles(); })
+      .then(() => { toast.success(`${ids.length} role${ids.length !== 1 ? 's' : ''} deleted.`); fetchRoles(); })
       .catch(() => toast.warning('Some deletes failed'));
   }
 

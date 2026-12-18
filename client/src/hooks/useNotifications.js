@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import apiServiceHandler from '../service/apiService';
 import { API_URL } from '../lib/constant';
-import { getStoredToken, isTokenExpired, forceLogout } from '../utils/authSession';
+import { sessionProblem, forceLogout, reasonFor401 } from '../utils/authSession';
 
 // The signed-in account's notification feed (bell in the super admin, store owner and
 // learner shells). Server: server/notifications (GET mine, POST mark-read/:id,
@@ -20,16 +20,13 @@ const PAGE_SIZE = 20;
  * such a session themselves. A 401 signs out like every other request does.
  */
 async function fetchFeed() {
-  const token = getStoredToken();
-  if (!token || isTokenExpired(token)) return null;
+  if (sessionProblem()) return null;
   try {
-    const res = await axios.get(`${API_URL}/notification/mine`, {
-      params: { page: 1, limit: PAGE_SIZE },
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    // The sign-in cookies go with it (lib/apiCredentials.js).
+    const res = await axios.get(`${API_URL}/notification/mine`, { params: { page: 1, limit: PAGE_SIZE } });
     return res.data?.data || null;
   } catch (err) {
-    if (err?.response?.status === 401) forceLogout('invalid');
+    if (err?.response?.status === 401) forceLogout(reasonFor401(err));
     throw err;
   }
 }

@@ -76,7 +76,10 @@ export default function AddLearnerAssignCourse() {
     return () => { cancelled = true; };
   }, [orgId]);
 
-  function setField(key, val) { setForm(prev => ({ ...prev, [key]: val })); }
+  function setField(key, val) {
+    setForm(prev => ({ ...prev, [key]: val }));
+    setErrors(prev => (prev[key] ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)) : prev)); // QA B11
+  }
 
   function toggleCourse(id) {
     setSelectedIds(prev => {
@@ -93,7 +96,7 @@ export default function AddLearnerAssignCourse() {
     if (!form.email.trim()) e.email = 'Email is required.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email = 'Enter a valid email address.';
     if (!form.password) e.password = 'Password is required.';
-    else if (form.password.length < 6) e.password = 'Minimum 6 characters.';
+    else if (form.password.length < 8) e.password = 'Minimum 8 characters.';
     if (!form.confirm_password) e.confirm_password = 'Please confirm password.';
     else if (form.password !== form.confirm_password) e.confirm_password = 'Passwords do not match.';
     if (selectedIds.size === 0) e.courses = 'Please select at least one course to assign.';
@@ -203,7 +206,7 @@ export default function AddLearnerAssignCourse() {
 
             <div className={s.formGroup}>
               <label>Password <span className={s.required}>*</span></label>
-              <PasswordInput className={s.input} placeholder="Minimum 6 characters"
+              <PasswordInput className={s.input} placeholder="Minimum 8 characters"
                 value={form.password} onChange={e => setField('password', e.target.value)}
                 autoComplete="new-password" readOnly={pwReadOnly} onFocus={() => setPwReadOnly(false)} />
               {errors.password && <p className={s.errorMsg}>{errors.password}</p>}

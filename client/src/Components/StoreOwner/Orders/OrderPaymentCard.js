@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { kit as k, Card } from '../PageKit/PageKit';
-import { paymentMethodLabel, paymentNotes } from './orderViewUtils';
+import { paymentFailureText, paymentMethodLabel, paymentNotes } from './orderViewUtils';
+import { usePaymentMethods } from '../../../lib/paymentMethods';
 import s from './ViewOrder.module.css';
 
 const COPY_RESET_MS = 2000;
@@ -17,10 +18,13 @@ const CopyIcon = (
 /** How the order was paid and the references needed to trace it (Razorpay ids, order id). */
 export default function OrderPaymentCard({ order }) {
   const notes = paymentNotes(order);
+  const { methods } = usePaymentMethods();
+  const failure = order.status === 'failed' ? paymentFailureText(order) : '';
   return (
     <Card id="order-payment" title="Payment">
       <dl className={s.payList}>
-        <PayRow label="Method">{paymentMethodLabel(order)}</PayRow>
+        <PayRow label="Method">{paymentMethodLabel(order, methods)}</PayRow>
+        {failure && <PayRow label="Why it failed"><span className={s.notes}>{failure}</span></PayRow>}
         {order.razorpay_payment_id && (
           <PayRow label="Payment ID"><CopyValue value={order.razorpay_payment_id} name="payment ID" /></PayRow>
         )}

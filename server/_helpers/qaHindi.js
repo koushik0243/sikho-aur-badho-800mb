@@ -144,11 +144,71 @@ export async function generateHindiQuestions({ client, systemText, prompt, optio
   return hindi;
 }
 
-function tierPrompt({ role, contentSection, basis, tier }) {
+// ── Re-generation never repeats (QA: every Generate / Re-Generate gives new questions) ────
+//
+// The questions the quiz (or the aptitude test) already holds — written by hand or generated,
+// selected or not — are given to the model as "do not repeat", and every new question is also
+// compared with them here: one that asks the same thing (most of its words are the same) is
+// dropped, and the missing ones are asked for again (up to MAX_TOP_UP_ROUNDS times).
+
+const SIMILAR_AT = 0.5;       // share of shared words (Jaccard) from which two questions are "the same"
+const MAX_TOP_UP_ROUNDS = 2;  // extra requests for a tier that lost questions to repeats
+const MAX_AVOID_LISTED = 80;  // existing questions named in a prompt (the newest ones)
+const AVOID_TEXT_MAX = 160;   // characters of each listed question
+// Hindi and English words that carry no meaning of their own, so they don't make two questions alike.
+const FILLER_WORDS = new Set(['का', 'की', 'के', 'है', 'हैं', 'था', 'थी', 'थे', 'में', 'से', 'को', 'पर', 'और', 'या', 'क्या', 'कौन', 'कौनसा', 'कैसे', 'क्यों', 'कब', 'कहाँ', 'कि', 'यह', 'वह', 'एक', 'जो', 'ने', 'तो', 'भी', 'होता', 'होती', 'होते', 'किया', 'करता', 'करते', 'जाता', 'जाती', 'जाते', 'the', 'a', 'an', 'is', 'are', 'of', 'in', 'to', 'and', 'what', 'which', 'how', 'why']);
+
+/** The meaningful words of a question, lower-cased (Devanagari marks stay part of their word). */
+export function questionWords(text) {
+  const words = String(text || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  return new Set(words.filter(w => w.length > 1 && !FILLER_WORDS.has(w)));
+}
+
+/** 0 (nothing in common) to 1 (the same words) between two questions. */
+export function questionSimilarity(a, b) {
+  const x = questionWords(a);
+  const y = questionWords(b);
+  if (!x.size || !y.size) return 0;
+  let shared = 0;
+  x.forEach(w => { if (y.has(w)) shared += 1; });
+  return shared / (x.size + y.size - shared);
+}
+
+/** True when `text` asks the same thing as one of `others`. */
+export const repeatsAny = (text, others) => others.some(o => questionSimilarity(text, o) >= SIMILAR_AT);
+
+/**
+ * Splits new questions into those that are new and those that repeat an existing question (or
+ * an earlier one of the same list).
+ * @param {{ question: string }[]} questions
+ * @param {string[]} existing the question texts already held
+ * @returns {{ fresh: object[], repeats: object[] }}
+ */
+export function splitRepeats(questions, existing) {
+  const seen = [...existing];
+  const fresh = [];
+  const repeats = [];
+  for (const q of questions) {
+    if (repeatsAny(q?.question, seen)) { repeats.push(q); continue; }
+    fresh.push(q);
+    seen.push(q.question);
+  }
+  return { fresh, repeats };
+}
+
+/** The prompt part naming the questions to stay away from ('' when there are none). */
+export function avoidSection(existing) {
+  const list = existing.filter(t => String(t || '').trim()).slice(-MAX_AVOID_LISTED)
+    .map(t => `- ${String(t).replace(/\s+/g, ' ').trim().slice(0, AVOID_TEXT_MAX)}`);
+  if (!list.length) return '';
+  return `\nALREADY ASKED — do NOT repeat, rephrase or ask about the same fact as any of these. Write different questions on other parts of the content:\n${list.join('\n')}\n`;
+}
+
+function tierPrompt({ role, contentSection, basis, tier, avoid = [] }) {
   return `You are ${role}. Based on the following ${basis}, generate exactly ${tier.count} short-answer questions in Hindi, all of "${tier.difficulty}" difficulty (${tier.focus}).
 
 ${contentSection}
-
+${avoidSection(avoid)}
 Requirements:
 - Exactly ${tier.count} questions, every one with "difficulty": "${tier.difficulty}"
 - No two questions may ask the same thing
@@ -172,16 +232,39 @@ ${QA_JSON_FORMAT}`;
  *   contentSection  — the content block (transcript / context)
  * @returns {Promise<{ questions: object[], warning: string|null }>}
  */
-export async function generateHindiQASet({ client, role, basis, contentSection, options = QA_COMPLETION_OPTIONS }) {
+export async function generateHindiQASet({ client, role, basis, contentSection, existing = [], options = QA_COMPLETION_OPTIONS }) {
   const systemText = `You are ${role}. Return ONLY a valid JSON object, no markdown.`;
-  const settled = await Promise.allSettled(QA_TIERS.map(tier =>
-    generateHindiQuestions({ client, systemText, prompt: tierPrompt({ role, contentSection, basis, tier }), options })
-      .then(qs => qs.slice(0, tier.count).map(q => ({ ...q, difficulty: tier.difficulty })))));
+  // One tier: ask, drop what repeats an existing question, and ask again for what is missing.
+  const oneTier = async (tier) => {
+    const kept = [];
+    const avoid = [...existing];
+    for (let round = 0; round <= MAX_TOP_UP_ROUNDS && kept.length < tier.count; round += 1) {
+      const need = tier.count - kept.length;
+      let asked;
+      try {
+        asked = await generateHindiQuestions({ client, systemText, prompt: tierPrompt({ role, contentSection, basis, tier: { ...tier, count: need }, avoid }), options });
+      } catch (err) {
+        if (round === 0) throw err; // nothing yet: the tier failed
+        break; // a top-up failed: keep what is new
+      }
+      const { fresh, repeats } = splitRepeats(asked.slice(0, need + 5), [...existing, ...kept.map(q => q.question)]);
+      kept.push(...fresh.slice(0, need).map(q => ({ ...q, difficulty: tier.difficulty })));
+      avoid.push(...repeats.map(q => q.question), ...fresh.map(q => q.question));
+    }
+    return kept;
+  };
+  const settled = await Promise.allSettled(QA_TIERS.map(oneTier));
   const questions = settled.filter(r => r.status === 'fulfilled').flatMap(r => r.value);
-  if (!questions.length) throw settled.find(r => r.status === 'rejected').reason;
+  if (!questions.length) {
+    const failed = settled.find(r => r.status === 'rejected');
+    if (failed) throw failed.reason;
+    throw Object.assign(new Error('No new questions could be made: the lesson content is already covered by the questions you have. Add more content or write some by hand.'), { statusCode: 422 });
+  }
   const failedTiers = QA_TIERS.filter((_, i) => settled[i].status === 'rejected').map(t => t.difficulty);
-  const warning = failedTiers.length
-    ? `The ${failedTiers.join(' and ')} questions could not be generated this time. Click Re-Generate to add them.`
-    : null;
+  const shortTiers = existing.length ? QA_TIERS.filter((t, i) => settled[i].status === 'fulfilled' && settled[i].value.length < t.count).map(t => t.difficulty) : [];
+  const warning = [
+    failedTiers.length ? `The ${failedTiers.join(' and ')} questions could not be generated this time. Click Re-Generate to add them.` : null,
+    shortTiers.length ? `Fewer new ${shortTiers.join(' and ')} questions than usual: the rest would have repeated questions you already have.` : null,
+  ].filter(Boolean).join(' ') || null;
   return { questions, warning };
 }

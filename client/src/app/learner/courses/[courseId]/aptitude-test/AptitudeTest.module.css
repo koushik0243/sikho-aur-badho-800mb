@@ -384,20 +384,24 @@
   border-top: 1px solid #e8eeee;
 }
 
-.backBtn {
-  padding: 11px 24px;
-  background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
-  color: #fff;
-  border: none;
+/* Previous / Next: step through every question in order (outlined, so the
+   filled Submit button stays the main action). */
+.navBtn {
+  padding: 10px 20px;
+  background: #fff;
+  color: #047279;
+  border: 1.5px solid #047279;
   border-radius: 9px;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 0.15s;
   white-space: nowrap;
+  transition: background-color 0.15s, opacity 0.15s;
 }
 
-.backBtn:hover { opacity: 0.88; }
+.navBtn:hover:not(:disabled) { background: #eef8f7; }
+.navBtn:focus-visible { outline: 2px solid #299c8f; outline-offset: 2px; }
+.navBtn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .submitBtn {
   margin-left: auto;
@@ -415,19 +419,11 @@
 .submitBtn:hover { opacity: 0.88; }
 .submitBtn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-.skipBtn {
-  padding: 11px 24px;
-  background: linear-gradient(180deg, #047279 0%, #299c8f 100%);
-  color: #fff;
-  border: none;
-  border-radius: 9px;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.15s;
+/* Phones: Previous / Next / Submit wrap instead of overflowing the card. */
+@media (max-width: 640px) {
+  .testFooter { padding: 12px 14px 16px; gap: 10px; flex-wrap: wrap; }
+  .testFooter > button { flex: 1 1 auto; }
 }
-
-.skipBtn:hover { opacity: 0.88; }
 
 /* ── Results (full-width layout matching the Aptitude Results history page) ── */
 .resultsPage {

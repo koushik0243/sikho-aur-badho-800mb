@@ -34,5 +34,5 @@ function useOwnOrgId() {
 /** Store owner · Report → Learners: their own organization's learners. */
 export default function StoreOwnerLearnersReport() {
   const { orgId, loading } = useOwnOrgId();
-  return <LearnersReport orgId={orgId} orgLoading={loading} reportUrl={learnerUrl} />;
+  return <LearnersReport orgId={orgId} orgLoading={loading} reportUrl={learnerUrl} quizResultPath="/storeowner/quiz-result" />;
 }

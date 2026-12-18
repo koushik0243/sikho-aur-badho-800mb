@@ -16,16 +16,47 @@ const HINDI_SCRIPT_PROMPT = 'यह उत्तर हिंदी में �
 const NO_SPEECH_PROB = 0.6;
 const LOW_CONFIDENCE_LOGPROB = -1;
 
-/** Text of a verbose_json result, without the stretches Whisper flags as non-speech. */
+// Whisper's own repetition signal (QA C19/D12): a segment whose text compresses this well is a
+// loop ("I like teamwork. I like teamwork. I like teamwork…") rather than speech.
+const MAX_COMPRESSION_RATIO = 2.4;
+
+const sameWords = (a, b) => normalizeForCompare(a) === normalizeForCompare(b);
+function normalizeForCompare(text) {
+  return String(text).toLowerCase().replace(/[\s.,!?;:'"“”‘’।॥-]+/g, ' ').trim();
+}
+
+/**
+ * Removes a sentence said again right after itself (QA C19/D12: the same sentence 4–6 times in
+ * a row in the answer box). Sentences end with . ! ? or the Hindi danda । ; only back-to-back
+ * repeats go — the same sentence said again later in the answer stays.
+ */
+export function collapseRepeats(text) {
+  const sentences = String(text || '').match(/[^.!?।]+[.!?।]*\s*/g) || [];
+  const kept = [];
+  for (const sentence of sentences) {
+    if (!sentence.trim()) continue;
+    if (kept.length && sameWords(kept[kept.length - 1], sentence)) continue;
+    kept.push(sentence.trim());
+  }
+  return kept.join(' ').trim();
+}
+
+/**
+ * Text of a verbose_json result, without the stretches Whisper flags as non-speech or as a
+ * repetition loop, and without a segment that only repeats the one before it.
+ */
 function spokenText(result) {
   const segments = Array.isArray(result?.segments) ? result.segments : null;
-  if (!segments) return String(result?.text || '').trim();
-  return segments
-    .filter(seg => !(seg.no_speech_prob > NO_SPEECH_PROB && seg.avg_logprob < LOW_CONFIDENCE_LOGPROB))
-    .map(seg => String(seg.text || '').trim())
-    .filter(Boolean)
-    .join(' ')
-    .trim();
+  if (!segments) return collapseRepeats(String(result?.text || '').trim());
+  const texts = [];
+  for (const seg of segments) {
+    if (seg.no_speech_prob > NO_SPEECH_PROB && seg.avg_logprob < LOW_CONFIDENCE_LOGPROB) continue;
+    if (seg.compression_ratio > MAX_COMPRESSION_RATIO) continue;
+    const t = String(seg.text || '').trim();
+    if (!t || (texts.length && sameWords(texts[texts.length - 1], t))) continue;
+    texts.push(t);
+  }
+  return collapseRepeats(texts.join(' ').trim());
 }
 
 // ── Hindi must come out in Devanagari ─────────────────────────────────────────

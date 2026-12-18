@@ -5,7 +5,7 @@ import Topic from '../topics/topic.model.js';
 
 /**
  * A course can be published only when it has at least one chapter holding both a lesson
- * and a quiz. Anything less is a draft: a "Publish" request saves it as a draft, and a
+ * (with its video) and a quiz. Anything less is a draft: a "Publish" request saves it as a draft, and a
  * published course that loses its last such chapter (the lesson, quiz or chapter is
  * deleted) goes back to draft.
  */
@@ -22,7 +22,8 @@ export async function isCoursePublishable(courseId) {
     const chapterIds = await Chapter.distinct('_id', { courseId: course, deletedAt: null, status: { $ne: 'inactive' } });
     if (!chapterIds.length) return false;
     const live = { chapterId: { $in: chapterIds }, deletedAt: null };
-    const withLesson = await Topic.distinct('chapterId', { ...live, video_type: 'lesson' });
+    // The lesson must have its video (QA B6/B7): a lesson without one can't be published.
+    const withLesson = await Topic.distinct('chapterId', { ...live, video_type: 'lesson', videoUrl: { $nin: [null, ''] } });
     if (!withLesson.length) return false;
     return Boolean(await Topic.exists({ ...live, chapterId: { $in: withLesson }, video_type: 'quiz' }));
 }

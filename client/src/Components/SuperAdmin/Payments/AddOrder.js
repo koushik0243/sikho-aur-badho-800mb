@@ -10,8 +10,9 @@ import { coursePrice } from '../../StoreOwner/Cart/cartFormat';
 import {
   EMPTY_BILLING, PROMO_CODE_RE, billingErrors, billingFromOrg, previewOrder, orgContactEmail, orgContactPhone,
 } from '../../../lib/orderBilling';
+import { paymentDetailsPlaceholder, usePaymentMethods } from '../../../lib/paymentMethods';
 import {
-  Field, Icon, OrderHeader, OrderStepper, ReadField, StepCard, fmtAmount, fmtDate, styles as s,
+  Field, Icon, OrderHeader, OrderStepper, ReadField, StepCard, revealStep, fmtAmount, fmtDate, styles as s,
 } from './OrderPage/OrderParts';
 import OrderCoursesTable from './OrderPage/OrderCoursesTable';
 import OrderBillingFields from './OrderPage/OrderBillingFields';
@@ -20,10 +21,6 @@ import AddOrderSummary from './OrderPage/AddOrderSummary';
 const LIST_PATH = '/superadmin/payments/orders';
 const MAX_DETAILS = 2000;
 const MAX_BENEFITS = 500;
-const PAYMENT_MODES = [
-  { value: 'offline', label: 'Offline' },
-  { value: 'online',  label: 'Online' },
-];
 const STEP = { org: 'order-step-1', courses: 'order-step-2', billing: 'order-step-3', payment: 'order-step-4' };
 
 /** Rates from setting/gst, or null when they can't be used. */
@@ -59,7 +56,8 @@ export default function AddOrder() {
   const [saveToOrg, setSaveToOrg]   = useState(true);
   const [discount, setDiscount]     = useState({ type: 'none', value: '' });
   const [promoCode, setPromoCode]   = useState('');
-  const [mode, setMode]             = useState('');
+  const [method, setMethod]         = useState('');   // a master-list payment method's slug
+  const { options: methodOptions, loading: methodsLoading } = usePaymentMethods();
   const [details, setDetails]       = useState('');
   const [benefits, setBenefits]     = useState(''); // anything given besides the discount
   const [errors, setErrors]         = useState({});
@@ -110,13 +108,14 @@ export default function AddOrder() {
   const promo = promoCode.trim().toUpperCase();
   const promoError = promo && !PROMO_CODE_RE.test(promo) ? 'Letters, numbers, - and _ only (up to 30).' : '';
   const shownBilling = showErrors ? billErrs : {};
-  const discountError = errors.discount || (showErrors ? preview.discountError : '');
+  // Shown as soon as a value is typed, not only after Submit (QA B12).
+  const discountError = errors.discount || ((showErrors || String(discount.value ?? '').trim() !== '') ? preview.discountError : '');
 
   const steps = [
     { id: STEP.org, label: 'Organization', done: Boolean(orgId) },
     { id: STEP.courses, label: 'Courses & learners', done: selectedIds.length > 0 },
     { id: STEP.billing, label: 'Billing details', done: Boolean(orgId) && Object.keys(billErrs).length === 0 },
-    { id: STEP.payment, label: 'Payment', done: Boolean(mode) && Boolean(details.trim()) },
+    { id: STEP.payment, label: 'Payment', done: Boolean(method) && Boolean(details.trim()) },
   ];
 
   function clearError(key) { setErrors(prev => (prev[key] ? { ...prev, [key]: undefined } : prev)); }
@@ -145,7 +144,7 @@ export default function AddOrder() {
     if (Object.keys(billErrs).length) e.billing = true;
     if (preview.discountError) e.discount = preview.discountError;
     if (promoError) e.promo = promoError;
-    if (!mode) e.mode = 'Please select a payment mode.';
+    if (!method) e.mode = 'Please select a payment method.';
     if (!details.trim()) e.details = 'Please enter the payment reference or details.';
     return e;
   }
@@ -154,9 +153,13 @@ export default function AddOrder() {
   function showFirstProblem(errs) {
     const field = errs.orgId ? 'order-org' : errs.courses ? null : errs.billing ? `bill-${Object.keys(billErrs)[0]}`
       : errs.discount ? 'disc-value' : errs.promo ? 'disc-promo' : errs.mode ? 'pay-mode' : errs.details ? 'pay-details' : null;
-    const el = field ? document.getElementById(field) : document.getElementById(STEP.courses);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (field) el?.focus({ preventScroll: true });
+    const target = field || STEP.courses;
+    revealStep(target); // a collapsed card opens first
+    setTimeout(() => {
+      const el = document.getElementById(target);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (field) el?.focus({ preventScroll: true });
+    }, 0);
   }
 
   async function handleSubmit(e) {
@@ -176,7 +179,7 @@ export default function AddOrder() {
       const res = await apiServiceHandler('POST', 'order/purchase-courses', {
         orgId,
         items: lines.map(l => ({ courseId: l.courseId, learners: l.learners })),
-        paymentMode: mode,
+        paymentMethod: method,
         paymentDetails: details.trim(),
         billing: { ...billing, gst_no: billing.gst_no.replace(/\s/g, '').toUpperCase() },
         discount: { type: discount.type, value: Number(discount.value) || 0, promoCode: promo },
@@ -249,19 +252,19 @@ export default function AddOrder() {
 
             <StepCard id={STEP.payment} n={4} title="Payment details" subtitle="Record the payment already received for this order.">
               <div className={s.grid2}>
-                <Field label="Payment mode" htmlFor="pay-mode" required error={errors.mode}>
-                  <select id="pay-mode" className={s.control} value={mode} disabled={submitting}
+                <Field label="Payment method" htmlFor="pay-mode" required error={errors.mode}>
+                  <select id="pay-mode" className={s.control} value={method} disabled={submitting}
                     aria-invalid={Boolean(errors.mode) || undefined}
-                    onChange={e => { setMode(e.target.value); clearError('mode'); }}>
-                    <option value="">Select payment mode</option>
-                    {PAYMENT_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    onChange={e => { setMethod(e.target.value); clearError('mode'); }}>
+                    <option value="">{methodsLoading ? 'Loading methods…' : 'Select payment method'}</option>
+                    {methodOptions.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </select>
                 </Field>
                 <ReadField label="Amount to record" value={fmtAmount(preview.credit_amount)} amount />
                 <Field label="Payment reference / details" htmlFor="pay-details" required error={errors.details}
                   hint={`${details.length} / ${MAX_DETAILS}`} className={s.span2}>
                   <textarea id="pay-details" className={s.control} rows={3} maxLength={MAX_DETAILS} disabled={submitting}
-                    placeholder={mode === 'online' ? 'e.g. Transaction / UPI reference number and date' : 'e.g. Cheque number, bank and date received'}
+                    placeholder={paymentDetailsPlaceholder(method)}
                     aria-invalid={Boolean(errors.details) || undefined} value={details}
                     onChange={e => { setDetails(e.target.value); clearError('details'); }} />
                 </Field>

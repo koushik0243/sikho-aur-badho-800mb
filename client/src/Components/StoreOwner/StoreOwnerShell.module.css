@@ -766,3 +766,7 @@
 .userMenuSwitch.userMenuSwitch { color: #0b6767; font-weight: 600; }
 .userMenuSwitch.userMenuSwitch:hover { background: #eef8f7; color: #084f4f; }
 .userMenuSwitch.userMenuSwitch:disabled { opacity: 0.65; cursor: default; }
+
+/* Sidebar entries are links (QA A15): no underline, visible keyboard focus. */
+a.navItem, a.navItem:hover, a.navItem:focus { text-decoration: none; }
+a.navItem:focus-visible { outline: 2px solid #0b7b7b; outline-offset: -2px; }

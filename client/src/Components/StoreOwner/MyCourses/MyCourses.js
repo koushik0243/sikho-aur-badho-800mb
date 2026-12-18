@@ -8,6 +8,7 @@ import apiServiceHandler from '../../../service/apiService';
 import s from "./MyCourses.module.css";
 import StoreCourseCard from '../CourseTile/StoreCourseCard';
 import { formatSeatExpiry, seatStatus } from '../../../lib/seatExpiry';
+import { currentAccountId } from '../../../utils/authSession';
 
 const Icon = {
   level:    <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M3 3a1 1 0 000 2v8a2 2 0 002 2h2.586l-1.293 1.293a1 1 0 101.414 1.414L10 15.414l2.293 2.293a1 1 0 001.414-1.414L12.414 15H15a2 2 0 002-2V5a1 1 0 100-2H3zm11.707 4.707a1 1 0 00-1.414-1.414L10 9.586 8.707 8.293a1 1 0 00-1.414 0l-2 2a1 1 0 101.414 1.414L8 10.414l1.293 1.293a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
@@ -17,15 +18,6 @@ const Icon = {
   inactive: <svg viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M13.477 14.89A6 6 0 015.11 6.524L13.477 14.89zm1.414-1.414L6.524 5.11a6 6 0 018.367 8.367zM18 10a8 8 0 11-16 0 8 8 0 0116 0z" clipRule="evenodd" /></svg>,
 };
 
-function getTokenUserId() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const token = localStorage.getItem('adminToken');
-    if (!token) return null;
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return payload._id || null;
-  } catch { return null; }
-}
 
 const PAGE_SIZE = 12;
 
@@ -54,7 +46,7 @@ export default function MyCoursesPage() {
     try {
       let effectiveOrgId = user?.orgId ? String(user.orgId) : null;
       if (!effectiveOrgId) {
-        const uid = user?._id || getTokenUserId();
+        const uid = user?._id || currentAccountId();
         if (uid) {
           const r = await apiServiceHandler('GET', `user/admin/edit/${uid}`);
           const rec = r?.data ?? r;
@@ -350,7 +342,7 @@ export default function MyCoursesPage() {
           </div>
         ) : filteredCourses.length === 0 ? (
           <div className={s.empty}>
-            {courses.length === 0 ? 'No courses assigned to this organisation yet.' : 'No courses match your filters.'}
+            {courses.length === 0 ? 'No courses assigned to this organization yet.' : 'No courses match your filters.'}
           </div>
         ) : (
           <div className={s.courseGrid} role="list" aria-label="My courses">
@@ -367,6 +359,7 @@ export default function MyCoursesPage() {
                 <StoreCourseCard
                   key={item._id}
                   course={c}
+                  purchased
                   footer={
                     <>
                       <span className={s.learnerChip}>
@@ -387,7 +380,7 @@ export default function MyCoursesPage() {
                     </>
                   }
                   action={cId
-                    ? { label: 'Details', onClick: () => router.push(`/storeowner/my-courses/${cId}`) }
+                    ? { label: 'Details', arrow: true, onClick: () => router.push(`/storeowner/my-courses/${cId}`) }
                     : { label: 'Details', disabled: true }}
                 />
               );

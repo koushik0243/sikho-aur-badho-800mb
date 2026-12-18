@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { usePathname, useRouter } from 'next/navigation';
 import { selectUser, selectAuthReady, selectIsAuthenticated } from '../redux/slices/authSlice';
@@ -42,7 +42,10 @@ async function fetchIsProfileComplete(user) {
     }
     if (!orgData) return false; // signed up but no org record yet — treat as incomplete
 
-    return !REQUIRED_ORG_FIELDS.some(f => !isFilled(orgData[f]));
+    // Industry: the Store Profile's Industry field, or the industry types the admin chose
+    // when creating the organization (QA B9).
+    const hasIndustry = isFilled(orgData.industry) || (Array.isArray(orgData.industryTypeIds) && orgData.industryTypeIds.length > 0);
+    return hasIndustry && !REQUIRED_ORG_FIELDS.filter(f => f !== 'industry').some(f => !isFilled(orgData[f]));
   } catch {
     return true; // a transient API failure must never trap the owner in a redirect loop
   }
@@ -56,6 +59,9 @@ async function fetchIsProfileComplete(user) {
  * rechecked again for the rest of the session.
  */
 export default function useStoreProfileGate() {
+  // true while the owner's profile is incomplete: the shell shows a banner explaining why
+  // the pages keep sending them to the Store Profile (QA B9).
+  const [incomplete, setIncomplete] = useState(false);
   const user      = useSelector(selectUser);
   const authReady = useSelector(selectAuthReady);
   const isAuthed  = useSelector(selectIsAuthenticated);
@@ -74,10 +80,14 @@ export default function useStoreProfileGate() {
       if (cancelled) return;
       if (complete) {
         confirmedComplete.current = true;
+        setIncomplete(false);
         return;
       }
+      setIncomplete(true);
       if (pathname !== PROFILE_PATH) router.replace(PROFILE_PATH);
     });
     return () => { cancelled = true; };
   }, [authReady, isAuthed, user, pathname, router]);
+
+  return { incomplete, profilePath: PROFILE_PATH };
 }

@@ -9,6 +9,9 @@ const SeatBatchSchema = new Schema({
   orderId:     { type: Schema.Types.ObjectId, ref: 'Order', default: null },
   learners:    { type: Number, required: true, min: 0 },   // bought in this purchase
   remaining:   { type: Number, required: true, min: 0 },   // not yet assigned
+  // Unused learners taken back when the order's invoice was canceled with a credit note
+  // (course_seat.service.js revokeOrderSeats). learners = assigned + remaining + revoked.
+  revoked:     { type: Number, default: 0, min: 0 },
   purchasedAt: { type: Date, required: true },
   expiresAt:   { type: Date, default: null },              // null = never expires
 });

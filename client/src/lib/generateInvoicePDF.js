@@ -2,6 +2,7 @@ import apiServiceHandler from '../service/apiService';
 import { invoiceGstLines, formatGstPercent } from './gstLines';
 import { orderCourseItems } from './orderDisplay';
 import { amountInWords, gstStateCode, pdfSafe } from './invoiceWords';
+import { formatDate } from './dateFormat';
 
 // The tax invoice PDF, downloaded from the invoice page by the super admin and by store
 // owners (same layout for both). The seller's details (GSTIN, PAN, bank, SAC, …) come from
@@ -49,12 +50,7 @@ const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? 
 const plural = (n, word) => `${n} ${word}${n !== 1 ? 's' : ''}`;
 const shortId = (id) => (id ? String(id).slice(-8).toUpperCase() : '');
 
-function fmtDate(val) {
-  if (!val) return '';
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, ''); }
 
 /**
  * An image with its empty margins trimmed and scaled to at most `maxPx` wide, as a data URL
@@ -195,10 +191,16 @@ function invoiceFacts(invoice, company, paymentMethodLabel) {
 /**
  * Builds and downloads the tax invoice PDF.
  * @param {object} invoice the invoice with order_id (and its items) and org_id populated
- * @param {{ paymentMethodLabel?: (value: string) => string }} [opts] names the stored payment
- *   method (see lib/paymentMethods.js usePaymentMethods)
+ * @param {{ paymentMethodLabel?: (value: string) => string, creditNote?: boolean }} [opts]
+ *   paymentMethodLabel names the stored payment method (see lib/paymentMethods.js
+ *   usePaymentMethods); creditNote prints the invoice's credit note instead (when it has one);
+ *   viewIn is a browser window (opened in the click, so it isn't blocked): the PDF is shown in it
+ *   instead of being downloaded
  */
-export async function generateInvoicePDF(invoice, { paymentMethodLabel = v => v || '' } = {}) {
+export async function generateInvoicePDF(invoice, { paymentMethodLabel = v => v || '', creditNote = false, viewIn = null } = {}) {
+  // creditNote: the same document as a CREDIT NOTE (its own number and date) that cancels
+  // this invoice — the amounts it reverses are the invoice's.
+  const asCreditNote = Boolean(creditNote && invoice.credit_note_no);
   const [{ jsPDF }, company, logo, signature] = await Promise.all([import('jspdf'), loadCompany(), loadLogo(), loadSignature()]);
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const f = invoiceFacts(invoice, company, paymentMethodLabel);
@@ -255,14 +257,20 @@ export async function generateInvoicePDF(invoice, { paymentMethodLabel = v => v 
   doc.setFillColor(...TEAL);
   doc.rect(SPLIT, headTop, rightW, 9, 'F');
   font('bold', 13, [255, 255, 255]);
-  text('TAX INVOICE', SPLIT + rightW / 2, headTop + 6.4, { align: 'center' });
+  text(asCreditNote ? 'CREDIT NOTE' : 'TAX INVOICE', SPLIT + rightW / 2, headTop + 6.4, { align: 'center' });
   const cellW = rightW / 2;
   const cellH = (headH - 9) / 3;
-  [
-    ['Invoice No.', invoice.invoice_no, 'Dated', fmtDate(invoice.createdAt)],
+  const invoiceDate = fmtDate(invoice.issued_at || invoice.createdAt);
+  const place = [f.buyerState, f.buyerCode].filter(Boolean).join(', ');
+  (asCreditNote ? [
+    ['Credit Note No.', invoice.credit_note_no, 'Dated', fmtDate(invoice.credit_note_date)],
+    ['Against Invoice No.', invoice.invoice_no, 'Invoice Dated', invoiceDate],
+    ['Order / Enrolment ID', f.orderNo, 'Place of Supply', place],
+  ] : [
+    ['Invoice No.', invoice.invoice_no, 'Dated', invoiceDate],
     ['Order / Enrolment ID', f.orderNo, 'Mode / Terms of Payment', f.payment],
-    ['Reference No. & Date', f.reference, 'Place of Supply', [f.buyerState, f.buyerCode].filter(Boolean).join(', ')],
-  ].forEach(([l1, v1, l2, v2], row) => {
+    ['Reference No. & Date', f.reference, 'Place of Supply', place],
+  ]).forEach(([l1, v1, l2, v2], row) => {
     const cy = headTop + 9 + row * cellH;
     cell(SPLIT, cy, cellW, cellH, l1, v1);
     cell(SPLIT + cellW, cy, cellW, cellH, l2, v2);
@@ -528,7 +536,20 @@ export async function generateInvoicePDF(invoice, { paymentMethodLabel = v => v 
     text(`SUBJECT TO ${pdfSafe(company.jurisdiction).toUpperCase()} JURISDICTION`, PW / 2, y, { align: 'center' });
   }
   font('normal', 6.8, MUTED);
-  text('This is a Computer Generated Invoice', PW / 2, y + 3.6, { align: 'center' });
+  text(`This is a Computer Generated ${asCreditNote ? 'Credit Note' : 'Invoice'}`, PW / 2, y + 3.6, { align: 'center' });
+  if (invoice.credit_note_no) {
+    // Said on both documents: what cancels what, and why.
+    font('bold', 7.5, [185, 28, 28]);
+    const line = asCreditNote
+      ? `Cancels invoice ${invoice.invoice_no || ''} in full.${invoice.credit_note_reason ? ` Reason: ${invoice.credit_note_reason}` : ''}`
+      : `CANCELLED by credit note ${invoice.credit_note_no} dated ${fmtDate(invoice.credit_note_date)}.`;
+    text(wrap(line, W - 10).slice(0, 2), PW / 2, y + 8, { align: 'center' });
+  }
 
-  doc.save(`${pdfSafe(invoice.invoice_no || 'invoice').replace(/[^\w.-]+/g, '_')}.pdf`);
+  const fileNo = asCreditNote ? invoice.credit_note_no : (invoice.invoice_no || 'invoice');
+  if (viewIn) {
+    viewIn.location.href = doc.output('bloburl');
+    return;
+  }
+  doc.save(`${pdfSafe(fileNo).replace(/[^\w.-]+/g, '_')}.pdf`);
 }

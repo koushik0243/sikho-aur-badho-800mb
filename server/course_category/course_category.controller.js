@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 import multer from 'multer';
 import * as CourseCategoryHelper from './course_category.service.js';
+import { coursesUsing, moveCoursesOff } from './category_rules.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -112,11 +113,11 @@ const deleteCourseCategory = async (req, res, next) => {
 
 const checkCourseCategoryTitle = async (req, res, next) => {
     try {
-        const { title, excludeId } = req.query;
+        const { title, excludeId, parentId } = req.query;
         if (!title) {
             return res.status(400).json({ status: 400, message: "title is required." });
         }
-        const data = await CourseCategoryHelper.checkCourseCategoryTitle(title, excludeId || null);
+        const data = await CourseCategoryHelper.checkCourseCategoryTitle(title, excludeId || null, parentId);
         res.status(200).json({ status: 200, message: "Successfully checked.", data });
     } catch (error) {
         next(error);
@@ -141,7 +142,31 @@ const deleteCategoryTree = async (req, res, next) => {
     }
 };
 
+// GET /course-category/usage/:id — the courses using a category / sub-category or anything
+// under it (QA B5: shown before deleting). POST /course-category/move-courses/:id
+// { targetId } — moves those courses to another category so it can be deleted.
+const categoryUsage = async (req, res, next) => {
+    try {
+        const data = await coursesUsing(req.params.id);
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+const moveCategoryCourses = async (req, res, next) => {
+    try {
+        const moved = await moveCoursesOff(req.params.id, req.body?.targetId);
+        const message = moved === 1 ? '1 course moved.' : `${moved} courses moved.`;
+        res.status(200).json({ status: 200, message, data: { moved } });
+    } catch (error) {
+        next(error);
+    }
+};
+
 Router.post('/create', createCourseCategory);
+Router.get('/usage/:id', categoryUsage);
+Router.post('/move-courses/:id', moveCategoryCourses);
 Router.get('/list-all', listAllCategories);
 Router.get('/list', listCourseCategory);
 Router.get('/list-pagination', listCourseCategoryPagination);

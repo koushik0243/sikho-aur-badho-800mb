@@ -74,7 +74,7 @@ export default function OrganizationSignup() {
     else if (!WHATSAPP_NO_REGEX.test(ownerWhatsapp.trim()))
       e.owner_whatsapp = 'Enter a valid 10-digit mobile number (optionally with +91).';
     if (!ownerPassword) e.owner_password = 'Password is required.';
-    else if (ownerPassword.length < 6) e.owner_password = 'Password must be at least 6 characters.';
+    else if (ownerPassword.length < 8) e.owner_password = 'Password must be at least 8 characters.';
     if (ownerPassword !== ownerConfirmPassword)
       e.owner_confirm = 'Passwords do not match.';
     return e;
@@ -110,7 +110,7 @@ export default function OrganizationSignup() {
     <div className={s.page}>
       <div className={s.container}>
         <div className={s.brand}>
-          <img src="/logo.png" alt="sikhoaurbadho" className={s.brandLogoImg} />
+          <img src="/logo.png" alt="SikhoAurBadho" className={s.brandLogoImg} />
         </div>
 
         <Link href="/login" className={s.backLink}>
@@ -222,7 +222,7 @@ export default function OrganizationSignup() {
                   <label className={s.label}>Password <span className={s.required}>*</span></label>
                   <PasswordInput
                     className={s.input}
-                    placeholder="Minimum 6 characters"
+                    placeholder="Minimum 8 characters"
                     value={ownerPassword}
                     onChange={e => setOwnerPassword(e.target.value)}
                     autoComplete="new-password"

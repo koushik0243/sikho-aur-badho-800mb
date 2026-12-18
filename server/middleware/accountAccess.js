@@ -29,6 +29,7 @@ const usersCollection = () => mongoose.connection.db.collection('users');
  * @returns {Promise<{ _id: string, user_type: string|null, orgId: string|null, orgRole: string|null } | null>}
  */
 export async function requester(req) {
+  // Usually already loaded by `protect` (_helpers/session.js requestAccount, same shape).
   if (req.account !== undefined) return req.account;
   const id = req.user?._id;
   if (!id || !mongoose.isValidObjectId(id)) { req.account = null; return null; }

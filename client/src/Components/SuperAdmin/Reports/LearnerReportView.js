@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import apiServiceHandler from '../../../service/apiService';
 import { ReportTable, ShareCell, Badge } from './ReportParts';
 import ExpiredCoursesTable from '../../ExpiredCourses/ExpiredCoursesTable';
@@ -107,7 +108,7 @@ const AssignmentStatus = ({ status }) => {
   return a.tone ? <Badge tone={a.tone} label={a.label} /> : <span className={s.subText}>{a.label}</span>;
 };
 
-export default function LearnerReportBody({ report, learnerId }) {
+export default function LearnerReportBody({ report, learnerId, quizResultPath = '' }) {
   const l = report.learner;
   const t = report.totals;
   const manyCourses = report.courses.length > 1;
@@ -199,7 +200,9 @@ export default function LearnerReportBody({ report, learnerId }) {
       <ReportTable id="qz-h" title="Quiz results" rows={report.tests} rowKey={q => q.topicId} pageSize={25}
         empty="No quiz attempts yet."
         columns={[
-          { label: 'Quiz', className: s.nameCell, render: q => q.quiz },
+          { label: 'Quiz', className: s.nameCell, render: q => (quizResultPath && learnerId
+            ? <Link className={s.rowLink} href={`${quizResultPath}?learnerId=${encodeURIComponent(learnerId)}&courseId=${encodeURIComponent(q.courseId)}`} title="Open this learner's quiz results for the course">{q.quiz}</Link>
+            : q.quiz) },
           { label: 'Chapter', render: q => <>{q.chapter}{manyCourses && <span className={s.subText}>{q.course}</span>}</> },
           { label: 'Attempts', align: 'right', render: q => q.attempts },
           { label: 'Best', align: 'right', render: q => `${q.bestScore}%` },

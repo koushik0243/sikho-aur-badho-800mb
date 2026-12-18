@@ -3,10 +3,14 @@ import slugify from 'slugify';
 import Course from './course.model.js';
 import Chapter from '../chapters/chapter.model.js';
 import Topic from '../topics/topic.model.js';
-import { CLEARED_INTRO_VIDEO, deleteLessonsWithVideos, deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
+import { deleteVideoFiles } from '../_helpers/deleteVideoFiles.js';
 import { allowedCourseStatus, PUBLISHED, DRAFT } from '../_helpers/coursePublishable.js';
 import { refreshCourseDurationQuietly } from './course_duration.js';
-import { deleteIntroPdfFiles } from './course_intro_pdfs.js';
+import { archiveCourse } from './course_archive.js';
+
+// A course's sub-categories with their parent category's name, so every list can show
+// "Category › Sub-category" (QA A10).
+const SUB_CATEGORIES_WITH_PARENT = { path: 'subCatIds', select: '_id name slug categoryId', populate: { path: 'categoryId', select: '_id title' } };
 
 // Aptitude test settings (course builder → Aptitude Test → Settings). Only
 // these keys are kept; values are normalised to the builder's form types.
@@ -94,8 +98,11 @@ const categoryFields = (data) => {
 };
 
 const buildQuery = (filters = {}) => {
-    const query = { deletedAt: null, status: { $ne: 'deleted' } };
-    if (filters.status) query.status = filters.status;
+    // archived: the deleted (archived) courses, for Course Builder → Archived (QA B4).
+    const query = filters.archived
+        ? { deletedAt: { $ne: null } }
+        : { deletedAt: null, status: { $ne: 'deleted' } };
+    if (filters.status && !filters.archived) query.status = filters.status;
     if (filters.catId && ObjectId.isValid(filters.catId)) {
         query.catId = new ObjectId(filters.catId);
     }
@@ -171,7 +178,7 @@ export const editCourse = async (editId) => {
         return await Course.findOne({ _id: editId, deletedAt: null })
             .populate('catId', '_id title slug')
             .populate('catIds', '_id title slug')
-            .populate('subCatIds', '_id name slug')
+            .populate(SUB_CATEGORIES_WITH_PARENT)
             .populate('createdBy', '_id name email')
             .populate('certificate_template_id', '_id title slug desc status')
             .lean();
@@ -239,7 +246,7 @@ export const listCourse = async (filters = {}) => {
         return await Course.find(query)
             .populate('catId', '_id title slug')
             .populate('catIds', '_id title slug')
-            .populate('subCatIds', '_id name slug')
+            .populate(SUB_CATEGORIES_WITH_PARENT)
             .populate('createdBy', '_id name email')
             .sort({ createdAt: -1 })
             .lean();
@@ -256,7 +263,7 @@ export const listCoursePagination = async (page, limit, filters = {}) => {
         return await Course.find(query)
             .populate('catId', '_id title slug')
             .populate('catIds', '_id title slug')
-            .populate('subCatIds', '_id name slug')
+            .populate(SUB_CATEGORIES_WITH_PARENT)
             .populate('createdBy', '_id name email')
             .sort({ createdAt: -1, _id: -1 })
             .skip((page - 1) * limit)
@@ -276,30 +283,9 @@ export const getCourseCount = async (filters = {}) => {
     }
 };
 
-// Deleting a course also deletes its chapters and lessons, and removes the intro video and
-// every lesson video from disk (_helpers/deleteVideoFiles.js).
-export const deleteCourse = async (delId) => {
-    try {
-        const deletedAt = new Date();
-        const deleted = await Course.findOneAndUpdate(
-            { _id: delId, deletedAt: null },
-            { $set: { deletedAt, status: 'deleted', ...CLEARED_INTRO_VIDEO, intro_pdfs: [] } },
-            { returnDocument: 'before' }
-        ).lean();
-        if (deleted) {
-            await Chapter.updateMany(
-                { courseId: deleted._id, deletedAt: null },
-                { $set: { deletedAt, status: 'inactive' } }
-            );
-            const lessonVideos = await deleteLessonsWithVideos({ courseId: deleted._id }, deletedAt);
-            await deleteVideoFiles([deleted.intro_video, ...lessonVideos]);
-            await deleteIntroPdfFiles((deleted.intro_pdfs || []).map(p => p.url));
-        }
-        return deleted;
-    } catch (error) {
-        throw error;
-    }
-};
+// Deleting a course archives it with its chapters and lessons and keeps every file, so it
+// can be restored (QA B4 / A8; course_archive.js).
+export const deleteCourse = (delId) => archiveCourse(delId);
 
 export const checkCourseTitle = async (title, catId, excludeId = null) => {
     try {

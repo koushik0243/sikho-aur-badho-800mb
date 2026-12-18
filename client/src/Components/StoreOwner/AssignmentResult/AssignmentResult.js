@@ -6,9 +6,10 @@ import { useSelector } from 'react-redux';
 import { selectUser } from '../../../redux/slices/authSlice';
 import apiServiceHandler from '../../../service/apiService';
 import AssignmentReview from '../../AssignmentSubmissions/AssignmentReview';
+import ReviewQueue from '../../AssignmentSubmissions/ReviewQueue';
 
 /**
- * Store owner · their organization's assignment videos: watch each one, Approve / Reject it,
+ * Store owner · their organization's assignment videos: the queue of what waits for review, then each video,
  * comment, and give the final review — the same review the super admin does (each sees the
  * other's decisions). ?learnerId=&courseId=&chapterId= opens it already on that learner.
  */
@@ -41,6 +42,7 @@ export default function AssignmentResult() {
       initialLearnerId={learnerId}
       initialCourseId={courseId}
       initialChapterId={chapterId}
+      queue={<ReviewQueue />}
     />
   );
 }

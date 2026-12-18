@@ -12,6 +12,7 @@ import { assignmentTiles } from '../../../lib/assignmentStats';
 import useSelfLearner, { isOwnSelfLearner } from '../SelfLearner/useSelfLearner';
 import AddSelfLearnerDialog from '../SelfLearner/AddSelfLearnerDialog';
 import sl from '../SelfLearner/SelfLearner.module.css';
+import { currentAccountId } from '../../../utils/authSession';
 
 const ASSIGNMENT_ICON = { assignments: KitIcon.layers, withCourses: KitIcon.check, withoutCourses: KitIcon.clock, forAll: KitIcon.users };
 
@@ -78,15 +79,6 @@ export default function UserManagementPage() {
 
   useEffect(() => { setPage(1); }, [debouncedSearch]);
 
-  function getTokenUserId() {
-    if (typeof window === 'undefined') return null;
-    try {
-      const token = localStorage.getItem('adminToken');
-      if (!token) return null;
-      const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      return payload._id || null;
-    } catch { return null; }
-  }
 
   // The owner's organization — from Redux, or from their own user record after a refresh.
   useEffect(() => {
@@ -95,7 +87,7 @@ export default function UserManagementPage() {
     const resolve = fromRedux
       ? Promise.resolve(fromRedux)
       : (async () => {
-          const effectiveUserId = user?._id || getTokenUserId();
+          const effectiveUserId = user?._id || currentAccountId();
           if (!effectiveUserId) return null;
           const userRes = await apiServiceHandler('GET', `user/admin/edit/${effectiveUserId}`);
           const userRecord = userRes?.data ?? userRes;
@@ -205,7 +197,7 @@ export default function UserManagementPage() {
     <div className={k.page}>
       <PageHeader
         title="Users"
-        sub="Every learner in your organisation — search, open a learner, edit details or change their access."
+        sub="Every learner in your organization — search, open a learner, edit details or change their access."
         actions={<>
           {selfLearner === null && (
             <button type="button" className={k.btnOutline} onClick={() => setSelfDialogOpen(true)}>Add myself as a learner</button>
@@ -221,7 +213,7 @@ export default function UserManagementPage() {
           hint: loading ? '' : newThisMonth > 0 ? `↑ ${newThisMonth} this month` : 'No new learners this month' },
         { label: 'Active',      value: loading ? '—' : displayStats.active,      icon: KitIcon.check, tone: 'good', hint: loading ? '' : `${activePct}% of total · can log in` },
         { label: 'Inactive',    value: loading ? '—' : displayStats.inactive,    icon: KitIcon.clock, tone: displayStats.inactive ? 'warn' : '', hint: loading ? '' : `${inactivePct}% of total` },
-        { label: 'Deactivated', value: loading ? '—' : displayStats.deactivated, icon: KitIcon.x,     tone: displayStats.deactivated ? 'bad' : '', hint: loading ? '' : `${deactivatedPct}% of total` },
+        { label: 'Suspended', value: loading ? '—' : displayStats.deactivated, icon: KitIcon.x,     tone: displayStats.deactivated ? 'bad' : '', hint: loading ? '' : `${deactivatedPct}% of total` },
       ]} />
 
       <KpiTiles label="Course assignments" items={assignmentTiles(assignStats).map(t => ({

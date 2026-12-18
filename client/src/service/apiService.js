@@ -1,34 +1,11 @@
 import axios from 'axios';
 import { API_URL } from '../lib/constant';
-import { forceLogout, isTokenExpired, isPortalPage, LOGOUT_REASONS } from '../utils/authSession';
+import { forceLogout, currentSession, isSessionOver, isPortalPage, LOGOUT_REASONS, reasonFor401 } from '../utils/authSession';
 import { trackPageRequest } from '../lib/pageLoader';
 
 const GET_CACHE_TTL_MS = 60 * 1000;
 const getResponseCache = new Map();
 const pendingGetRequests = new Map();
-
-const getTokenFromStorage = () => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  const adminToken = localStorage.getItem('adminToken');
-  const userToken = localStorage.getItem('BHARAT_TOKEN');
-  const rawToken = adminToken || userToken;
-
-  if (!rawToken || rawToken === 'undefined' || rawToken === 'null') {
-    return null;
-  }
-
-  const normalizedToken = String(rawToken).trim().replace(/^"|"$/g, '');
-  if (!normalizedToken) {
-    return null;
-  }
-
-  return normalizedToken.startsWith('Bearer ')
-    ? normalizedToken.slice(7).trim()
-    : normalizedToken;
-};
 
 const HTML_RESPONSE_PATTERN = /^\s*<(!doctype|html|head|body)\b/i;
 
@@ -69,26 +46,29 @@ function endSession(reason) {
 }
 
 async function sendRequest(method, endpoint, payload, options = {}) {
-  let token = getTokenFromStorage();
-  // Every request (create, edit, view, delete, …) checks the login first. Expired: end it
+  // The sign-in itself goes in httpOnly cookies (lib/apiCredentials.js); this tab keeps only
+  // a marker of it (utils/authSession.js).
+  let session = currentSession();
+  // Every request (create, edit, view, delete, …) checks the login first. Ended: sign out
   // now (login page) rather than send the request or answer from the GET cache with data
-  // from a dead session. On the login page itself the stale token is just dropped, so
+  // from a dead session. On the login page itself the stale marker is just dropped, so
   // signing in again works on the first try.
-  if (token && isTokenExpired(token)) {
-    if (typeof window !== 'undefined' && window.location.pathname !== '/login') throw endSession('expired');
+  if (session && isSessionOver(session)) {
+    if (typeof window !== 'undefined' && !/^\/(login|forgot-password)\/?$/.test(window.location.pathname)) throw endSession('expired');
     forceLogout('expired');
-    token = null;
+    session = null;
   }
-  // No token at all on a portal page (signed out, storage cleared): sign out there too.
+  // No sign-in at all on a portal page (signed out, storage cleared): sign out there too.
   // Public pages (login, signup, …) still send their requests without one.
-  if (!token && isPortalPage()) throw endSession('missing');
+  if (!session && isPortalPage()) throw endSession('missing');
   const onUploadProgress = typeof options.onUploadProgress === 'function'
     ? (e) => { if (e.total) options.onUploadProgress(Math.round((e.loaded / e.total) * 100)); }
     : undefined;
-  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+  // The sign-in cookies (and a "Log in as" tab's slot) are added by lib/apiCredentials.js.
   const normalizedMethod = String(method || '').toUpperCase();
   const requestUrl = `${API_URL}/${endpoint}`;
-  const cacheKey = `${token || 'anonymous'}::${requestUrl}`;
+  // Cached answers belong to one sign-in of one account (a view switch gets its own).
+  const cacheKey = `${session ? `${session.id}:${session.account}` : 'anonymous'}::${requestUrl}`;
 
   try {
     let response;
@@ -96,7 +76,7 @@ async function sendRequest(method, endpoint, payload, options = {}) {
       // Delete-via-GET endpoints must never be cached; always clear list cache afterward
       if (requestUrl.includes('/delete/')) {
         try {
-          const axiosResponse = await axios({ method: 'get', url: requestUrl, headers });
+          const axiosResponse = await axios({ method: 'get', url: requestUrl });
           return axiosResponse.data;
         } finally {
           getResponseCache.clear();
@@ -117,7 +97,6 @@ async function sendRequest(method, endpoint, payload, options = {}) {
       const requestPromise = axios({
         method: 'get',
         url: requestUrl,
-        headers
       })
         .then((axiosResponse) => {
           const responseData = axiosResponse.data;
@@ -139,7 +118,6 @@ async function sendRequest(method, endpoint, payload, options = {}) {
       response = await axios({
         method: 'post',
         url: requestUrl,
-        headers,
         data: payload,
         onUploadProgress
       });
@@ -150,7 +128,6 @@ async function sendRequest(method, endpoint, payload, options = {}) {
       response = await axios({
         method: 'put',
         url: requestUrl,
-        headers,
         data: payload,
         onUploadProgress
       });
@@ -162,7 +139,6 @@ async function sendRequest(method, endpoint, payload, options = {}) {
       response = await axios({
         method: 'delete',
         url: requestUrl,
-        headers,
         data: payload
       });
       getResponseCache.clear();
@@ -174,12 +150,12 @@ async function sendRequest(method, endpoint, payload, options = {}) {
 
     return response.data;
   } catch (error) {
-    // A 401 only ever comes back from the JWT `protect` middleware (missing/invalid/
-    // expired token) — login failures return 400. If we WERE sending a token and the
-    // server rejected it, the session is dead server-side: force a clean logout
-    // instead of letting the page silently render with no data.
-    if (error?.response?.status === 401 && (token || isPortalPage())) {
-      forceLogout(!token ? 'missing' : (isTokenExpired(token) ? 'expired' : 'invalid'));
+    // A 401 only ever comes back from the `protect` middleware (no sign-in, or one that
+    // ended) — login failures return 400. If this tab had a sign-in and the server refused
+    // it, the session is dead server-side: force a clean logout instead of letting the page
+    // silently render with no data.
+    if (error?.response?.status === 401 && (session || isPortalPage())) {
+      forceLogout(!session ? 'missing' : (isSessionOver(session) ? 'expired' : reasonFor401(error)));
     }
 
     const getErrorMessage = (err) => {
@@ -214,6 +190,10 @@ async function sendRequest(method, endpoint, payload, options = {}) {
     if (error.response) {
       const wrappedError = new Error(getErrorMessage(error));
       wrappedError.statusCode = error.response?.status;
+      // Extra details some errors carry (e.g. sign-in: { restart: true } — start again).
+      wrappedError.data = error.response?.data?.data;
+      // The form field a refusal is about (e.g. 409 { field: 'email' }), to show it there.
+      wrappedError.field = error.response?.data?.field;
       throw wrappedError;
     } else if (error.request) {
       // Request made but no response
@@ -233,6 +213,3 @@ export function clearGetCache() {
 }
 
 export default apiServiceHandler;
-
-/** The signed-in user's bearer token (for requests apiServiceHandler can't make: uploads with progress, file blobs). */
-export const getAuthToken = getTokenFromStorage;

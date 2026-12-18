@@ -83,14 +83,11 @@ function AddressFields({ prefix, value: v, onChange, errors, disabled = false, w
 }
 
 /**
- * @param {{ billing: object, shipping: object, sameAsBilling: boolean,
- *   onBillingChange: (key: string, value: string) => void, onShippingChange: (key: string, value: string) => void,
- *   onSameAsBillingChange: (same: boolean) => void, errors: { billing: object, shipping: object },
- *   disabled?: boolean }} props
- *   shipping — the shipping values to show (the billing values while sameAsBilling)
+ * @param {{ billing: object, onBillingChange: (key: string, value: string) => void,
+ *   errors: { billing: object }, disabled?: boolean }} props
  */
 export default function CheckoutAddresses({
-  billing, shipping, sameAsBilling, onBillingChange, onShippingChange, onSameAsBillingChange, errors, disabled = false,
+  billing, onBillingChange, errors, disabled = false,
 }) {
   return (
     <div className={a.wrap} id="checkout-addresses">
@@ -99,19 +96,6 @@ export default function CheckoutAddresses({
         <AddressFields prefix="bill" value={billing} onChange={onBillingChange} errors={errors.billing} disabled={disabled} withPo />
       </section>
 
-      <section aria-labelledby="co-ship-title" className={a.shipSection}>
-        <div className={a.shipHead}>
-          <h3 id="co-ship-title" className={a.subTitle}>Shipping address</h3>
-          <label className={a.checkRow}>
-            <input type="checkbox" checked={sameAsBilling} disabled={disabled}
-              onChange={e => onSameAsBillingChange(e.target.checked)} />
-            <span>Same as billing address</span>
-          </label>
-        </div>
-        {sameAsBilling && <p className={a.sameNote}>Copied from the billing address. Untick to enter a different shipping address.</p>}
-        <AddressFields prefix="ship" value={shipping} onChange={onShippingChange}
-          errors={sameAsBilling ? {} : errors.shipping} disabled={disabled || sameAsBilling} />
-      </section>
       <datalist id="co-state-list">{INDIAN_STATES.map(st => <option key={st} value={st} />)}</datalist>
     </div>
   );

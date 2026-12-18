@@ -3,6 +3,8 @@ import Organization from '../organizations/organization.model.js';
 import User from '../users/user.model.js';
 import IndustryType from '../industry_type/industry_type.model.js';
 import * as OrganizationHelper from '../organizations/organization.service.js';
+import { PASSWORD_MIN, PASSWORD_RULE } from '../_helpers/passwordPolicy.js';
+import { emailOwner, whatsappOwner } from '../users/identity_uniqueness.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -35,19 +37,23 @@ export const signupOrganization = async (data) => {
   if (!ownerWhatsapp || !WHATSAPP_NO_REGEX.test(ownerWhatsapp)) {
     const err = new Error('A valid 10-digit WhatsApp number is required (optionally with +91).'); err.statusCode = 400; throw err;
   }
-  if (!ownerPassword || ownerPassword.length < 6) {
-    const err = new Error('Password must be at least 6 characters.'); err.statusCode = 400; throw err;
+  if (ownerPassword.length < PASSWORD_MIN) {
+    const err = new Error(PASSWORD_RULE); err.statusCode = 400; throw err;
   }
 
-  const [dupOrg, dupUser] = await Promise.all([
-    Organization.findOne({ org_name: { $regex: new RegExp(`^${orgName}$`, 'i') }, deletedAt: null }).select('_id').lean(),
-    User.findOne({ email: ownerEmail, deletedAt: null }).select('_id').lean(),
+  const [dupOrg, dupUser, dupWhatsapp] = await Promise.all([
+    OrganizationHelper.checkOrganizationName(orgName),
+    emailOwner(ownerEmail), // any case, any account (QA B2)
+    whatsappOwner(ownerWhatsapp),
   ]);
   if (dupOrg) {
     const err = new Error('An organization with this name already exists.'); err.statusCode = 409; throw err;
   }
   if (dupUser) {
     const err = new Error('An account with this email already exists.'); err.statusCode = 409; throw err;
+  }
+  if (dupWhatsapp) {
+    const err = new Error('An account with this WhatsApp number already exists.'); err.statusCode = 409; throw err;
   }
 
   const industryTypeIds = Array.isArray(data.industryTypeIds)

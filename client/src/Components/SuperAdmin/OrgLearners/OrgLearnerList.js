@@ -8,6 +8,7 @@ import SuperAdminShell from '../SuperAdminShell';
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, ResultCount, SkeletonRows, pageItems } from '../AdminKit/ListParts';
 import sPage from './OrgLearnerList.module.css';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -40,14 +41,9 @@ const OrgIcon = () => (
 );
 
 /** dd-mm-yyyy, or — when missing. */
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
-const STATUS_LABELS = { active: 'Active', inactive: 'Inactive', deactivated: 'Deactivated', suspended: 'Suspended' };
+const STATUS_LABELS = { active: 'Active', inactive: 'Inactive', deactivated: 'Suspended', suspended: 'Suspended' };
 const isActive = (u) => !u.status || u.status === 'active';
 
 /** The organization's learner totals (from the server, over all its learners). */

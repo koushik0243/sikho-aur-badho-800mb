@@ -9,6 +9,7 @@ import ConfirmModal from '../ConfirmModal';
 import sPage from "./OrgAdminsList.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -29,12 +30,7 @@ const TrashIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const LIMIT = 50;
 
@@ -117,7 +113,7 @@ export default function OrgAdminsList() {
     const { id } = confirm;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `user/admin/delete/${id}`)
-      .then(() => { toast.error('Admin deleted.'); fetchAdmins(); })
+      .then(() => { toast.success('Admin deleted.'); fetchAdmins(); })
       .catch(() => toast.warning('Delete failed.'));
   }
 
@@ -135,7 +131,7 @@ export default function OrgAdminsList() {
     const ids = [...selected];
     setSelected([]);
     Promise.all(ids.map(id => apiServiceHandler('GET', `user/admin/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} admin${ids.length !== 1 ? 's' : ''} deleted.`); fetchAdmins(); })
+      .then(() => { toast.success(`${ids.length} admin${ids.length !== 1 ? 's' : ''} deleted.`); fetchAdmins(); })
       .catch(() => toast.warning('Some deletes failed'));
   }
 

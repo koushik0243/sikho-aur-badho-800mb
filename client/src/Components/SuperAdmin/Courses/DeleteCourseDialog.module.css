@@ -1,0 +1,17 @@
+/* Delete course dialog (DeleteCourseDialog.js). */
+.title { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.body { font-size: 14px; color: #243535; }
+.body p { margin: 0 0 10px; }
+.muted { color: #6b7c7c; font-size: 13px; }
+.error { color: #b42318; }
+.warn {
+  margin-bottom: 10px; padding: 10px 12px; border-radius: 8px;
+  background: #fff4f2; border: 1px solid #f5c2bc; color: #7a1d14;
+}
+.warn ul { margin: 6px 0; padding-left: 20px; }
+.label { display: block; font-weight: 600; font-size: 13px; margin: 4px 0 6px; }
+.input {
+  width: 100%; height: 36px; padding: 0 10px; font-size: 14px;
+  border: 1px solid #cfdcdc; border-radius: 8px;
+}
+.input:focus-visible { outline: 2px solid #b42318; outline-offset: 1px; }

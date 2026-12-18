@@ -6,7 +6,7 @@ import axios from 'axios';
 import { API_URL } from '../lib/constant';
 import {
   ensureActiveSession, forceLogout, goToLogin, sessionProblem,
-  getStoredToken, tokenExpiresAt, TOKEN_RENEWED_EVENT, isViewSwitch, tokenClaims,
+  currentSession, SESSION_RENEWED_EVENT, isViewSwitch, reasonFor401,
 } from '../utils/authSession';
 import { USER_TYPE_ROUTES } from '../redux/slices/authSlice';
 
@@ -16,38 +16,46 @@ import { USER_TYPE_ROUTES } from '../redux/slices/authSlice';
 // any of the app's own handlers — and a refused action never reaches them.
 const ACTION_EVENTS = ['click', 'auxclick', 'submit', 'keydown', 'change'];
 
-// The token is also checked every 30 s and at the exact moment it expires, so an open
+// The sign-in is also checked every 30 s and at the exact moment it ends, so an open
 // page doesn't keep showing data on a dead login while nobody touches it. An interval
 // (not only one long setTimeout) because timers don't fire reliably across sleep.
 const CHECK_INTERVAL_MS = 30 * 1000;
 
 // Ask the server whether the login is still good this often (and when the tab comes back
-// into view, at most every SERVER_CHECK_MIN_GAP_MS). Catches what the token alone can't
-// show: a deleted or deactivated account, or a token the server no longer accepts.
+// into view, at most every SERVER_CHECK_MIN_GAP_MS). Catches what this tab alone can't
+// show: a deleted or deactivated account, or a sign-in the server has ended.
 const SERVER_CHECK_INTERVAL_MS = 2 * 60 * 1000;
 const SERVER_CHECK_MIN_GAP_MS = 30 * 1000;
 
 // setTimeout can't wait longer than ~24.8 days.
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
-/** GET /user/session with this tab's token; a 401 means the login is over. */
-async function sessionIsValid(token) {
+/**
+ * GET /user/session with this tab's sign-in (its cookies, lib/apiCredentials.js). Returns
+ * null while the login is good, or the reason to show on the login page once the server
+ * says it is over (a 401): 'inactive' when the account was suspended or deactivated,
+ * otherwise 'invalid'.
+ */
+async function sessionEndReason() {
   try {
-    await axios.get(`${API_URL}/user/session?t=${Date.now()}`, { headers: { Authorization: `Bearer ${token}` } });
-    return true;
+    await axios.get(`${API_URL}/user/session?t=${Date.now()}`);
+    return null;
   } catch (err) {
     // Only a definite "no" ends the session — a network blip or server error must not.
-    return err?.response?.status !== 401;
+    return err?.response?.status === 401 ? reasonFor401(err) : null;
   }
 }
+
+/** True when two markers are the same sign-in of the same account. */
+const sameLogin = (a, b) => Boolean(a && b && a.id === b.id && a.account === b.account);
 
 /**
  * Keeps each portal (SuperAdmin / StoreOwner / Learner) usable only with a live login.
  * The user is signed out and sent to the login page when, at any action or page change:
- *   • no login token is stored (signed out, or storage cleared), or
- *   • the token has expired,
+ *   • no sign-in is stored (signed out, or storage cleared), or
+ *   • the sign-in has reached its end,
  * and also when the server says the login is no longer valid (account deleted or
- * deactivated, token rejected), or another tab signed out / in as someone else.
+ * deactivated, sign-in ended), or another tab signed out / in as someone else.
  * There is no inactivity timeout, and closing the browser does not sign out.
  * Mount once per portal shell.
  */
@@ -58,10 +66,10 @@ export default function useAuthGuard() {
   useEffect(() => { ensureActiveSession(); }, [pathname]);
 
   useEffect(() => {
-    // The login this page was opened with (or its renewal for the same account,
-    // see renewStoredToken).
-    let startToken = getStoredToken();
-    if (!ensureActiveSession() || !startToken) return undefined;
+    // The sign-in this page was opened with (or its renewal for the same account,
+    // see renewSession).
+    let start = currentSession();
+    if (!ensureActiveSession() || !start) return undefined;
 
     let ended = false;
     const end = (reason, clear = true) => {
@@ -75,12 +83,12 @@ export default function useAuthGuard() {
       if (ended) return false;
       const problem = sessionProblem();
       if (problem) { end(problem); return false; }
-      const current = getStoredToken();
-      if (current !== startToken) {
+      const current = currentSession();
+      if (!sameLogin(current, start)) {
         // The same person switched between store and learner view in another tab: follow it.
-        if (isViewSwitch(startToken, current)) {
+        if (isViewSwitch(start, current)) {
           ended = true;
-          window.location.replace(USER_TYPE_ROUTES[tokenClaims(current)?.user_type] || '/login');
+          window.location.replace(USER_TYPE_ROUTES[current.userType] || '/login');
           return false;
         }
         end('changed', false); // another login now
@@ -101,31 +109,32 @@ export default function useAuthGuard() {
       if (!checkLocally() || Date.now() - lastServerCheck < SERVER_CHECK_MIN_GAP_MS) return;
       lastServerCheck = Date.now();
       // Re-check after the request: a newer login in another tab must not be cleared.
-      if (!(await sessionIsValid(startToken)) && getStoredToken() === startToken) end('invalid');
+      const reason = await sessionEndReason();
+      if (reason && sameLogin(currentSession(), start)) end(reason);
     };
 
     const handleReturn = () => { if (document.visibilityState !== 'hidden') checkWithServer(); };
     // Another tab changed the stored login (sign-out, or sign-in as another account).
     const handleStorage = (e) => {
-      if (e.key === null || ['adminToken', 'BHARAT_TOKEN'].includes(e.key)) checkLocally();
+      if (e.key === null || e.key === 'authSession') checkLocally();
     };
 
-    // Exactly when the token runs out (the interval below covers sleep/hibernate).
+    // Exactly when the sign-in ends (the interval below covers sleep/hibernate).
     let expiryTimer = null;
     const watchExpiry = () => {
       if (expiryTimer) clearTimeout(expiryTimer);
-      const expiresAt = tokenExpiresAt(startToken);
+      const expiresAt = start.expiresAt;
       expiryTimer = expiresAt
         ? setTimeout(checkLocally, Math.min(MAX_TIMEOUT_MS, Math.max(0, expiresAt - Date.now())))
         : null;
     };
     watchExpiry();
 
-    // This tab renewed its own token for the same account (renewStoredToken checked that):
-    // carry on with the new one instead of reading it as another login.
+    // This tab renewed its own sign-in for the same account (renewSession checked that):
+    // carry on with the new marker instead of reading it as another login.
     const handleRenewed = (e) => {
-      if (ended || e.detail?.from !== startToken || getStoredToken() !== e.detail?.to) return;
-      startToken = e.detail.to;
+      if (ended || !sameLogin(e.detail?.from, start) || !sameLogin(currentSession(), e.detail?.to)) return;
+      start = e.detail.to;
       watchExpiry();
     };
 
@@ -134,7 +143,7 @@ export default function useAuthGuard() {
     document.addEventListener('visibilitychange', handleReturn);
     window.addEventListener('focus', handleReturn);
     window.addEventListener('storage', handleStorage);
-    window.addEventListener(TOKEN_RENEWED_EVENT, handleRenewed);
+    window.addEventListener(SESSION_RENEWED_EVENT, handleRenewed);
     const localTimer = setInterval(checkLocally, CHECK_INTERVAL_MS);
     const serverTimer = setInterval(checkWithServer, SERVER_CHECK_INTERVAL_MS);
     checkWithServer(); // once on open: a page restored from cache may hold a dead login
@@ -146,7 +155,7 @@ export default function useAuthGuard() {
       document.removeEventListener('visibilitychange', handleReturn);
       window.removeEventListener('focus', handleReturn);
       window.removeEventListener('storage', handleStorage);
-      window.removeEventListener(TOKEN_RENEWED_EVENT, handleRenewed);
+      window.removeEventListener(SESSION_RENEWED_EVENT, handleRenewed);
       clearInterval(localTimer);
       clearInterval(serverTimer);
       if (expiryTimer) clearTimeout(expiryTimer);

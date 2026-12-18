@@ -10,6 +10,7 @@ import AssignmentSubmissions from '../../AssignmentSubmissions/AssignmentSubmiss
 import ExpiredCoursesTable from '../../ExpiredCourses/ExpiredCoursesTable';
 import pageStyles from "./LearnerDetail.module.css";
 import { withDetailKit } from '../PageKit/PageKit';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared store owner detail-page look.
 const vp = withDetailKit(pageStyles);
@@ -69,7 +70,7 @@ export default function LearnerDetailPage() {
 
   function formatDate(dateStr) {
     if (!dateStr) return null;
-    return new Date(dateStr).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return formatDate(dateStr);
   }
 
   function fmtDuration(hr, min) {

@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { loadEnrollments } from './trainee_report.service.js';
+import { certificateScoreOf } from '../course_completions/certificate_score.js';
 
 // Data behind the store owner's Reports page (CSV / PDF downloads).
 //
@@ -53,32 +55,41 @@ async function byId(db, collection, ids, projection) {
   return new Map(docs.map(d => [oid(d._id), d]));
 }
 
-/** Course assignments with the latest quiz attempt per learner + course (completion / certificate logs). */
-async function completionRows(db, org, scope) {
-  const [assignments, latest] = await Promise.all([
-    db.collection('course_assignments').find({ organizationId: org })
-      .project({ userId: 1, courseId: 1, attemptedAt: 1 }).sort({ attemptedAt: -1 }).toArray(),
-    scope.courseIds.length
-      ? db.collection('quiz_attempts').aggregate([
-        { $match: attemptsMatch(scope) },
-        { $group: { _id: { u: '$userId', c: '$courseId' }, at: { $max: '$createdAt' } } },
-      ]).toArray()
-      : [],
-  ]);
-  const [users, courses] = await Promise.all([
-    byId(db, 'users', assignments.map(a => a.userId), NAME_FIELDS),
-    byId(db, 'courses', assignments.map(a => a.courseId), { title: 1 }),
-  ]);
-  const lastAttempt = new Map(latest.map(l => [`${l._id.u}|${l._id.c}`, l.at]));
-  return assignments.map(a => {
-    const u = users.get(oid(a.userId));
+/**
+ * Every course enrollment of the organization with its progress %, status and completion
+ * date — the one completion rule (progress/course_progress.js, via loadEnrollments), the
+ * same figures as the Progress / Employees / Summary reports. The completion date is the
+ * certificate's date (or when the course was finished), never just the last quiz attempt.
+ */
+async function completionRows(orgId) {
+  const { rows } = await loadEnrollments({ orgId });
+  return rows
+    .sort((a, b) => new Date(b.enrolledAt) - new Date(a.enrolledAt))
+    .map(r => ({
+      name: r.name, email: r.email || '', course: r.course,
+      assignedAt: r.enrolledAt || null,
+      progress: r.progress, status: r.status,
+      completedAt: r.status === 'completed' ? r.completedAt || null : null,
+    }));
+}
+
+/** Every certificate earned in the organization's enrollments, with the score printed on it. */
+async function certificateRows(db, orgId) {
+  const { rows } = await loadEnrollments({ orgId });
+  const enrolled = new Map(rows.map(r => [`${r.learnerId}|${r.courseId}`, r]));
+  const userIds = [...new Set(rows.map(r => r.learnerId))].map(id => new ObjectId(id));
+  const records = userIds.length
+    ? await db.collection('course_completions').find({ userId: { $in: userIds } }).sort({ completedAt: -1 }).toArray()
+    : [];
+  const issued = records.filter(c => enrolled.has(`${c.userId}|${c.courseId}`));
+  return Promise.all(issued.map(async c => {
+    const r = enrolled.get(`${c.userId}|${c.courseId}`);
     return {
-      name: learnerName(u), email: u?.email || '',
-      course: courses.get(oid(a.courseId))?.title || '',
-      assignedAt: a.attemptedAt || null,
-      lastAttemptAt: lastAttempt.get(`${a.userId}|${a.courseId}`) || null,
+      name: r.name, email: r.email || '', course: r.course,
+      assignedAt: r.enrolledAt || null, issuedAt: c.completedAt || null,
+      score: await certificateScoreOf(c), // the score printed on the certificate
     };
-  });
+  }));
 }
 
 /** Every quiz attempt, best score first. */
@@ -147,9 +158,10 @@ async function learnerRows(db, org) {
 export async function getOrgExportRows({ orgId, key }) {
   const db = mongoose.connection.db;
   const org = new ObjectId(orgId);
-  const scope = key === 'zoom' ? null : await orgScope(db, org);
+  const scope = key === 'performers' || key === 'failure' ? await orgScope(db, org) : null;
   let rows;
-  if (key === 'completion' || key === 'certificates') rows = await completionRows(db, org, scope);
+  if (key === 'completion') rows = await completionRows(orgId);
+  else if (key === 'certificates') rows = await certificateRows(db, orgId);
   else if (key === 'performers') rows = await performerRows(db, scope);
   else if (key === 'failure') rows = await failureRows(db, scope);
   else if (key === 'zoom') rows = await learnerRows(db, org);

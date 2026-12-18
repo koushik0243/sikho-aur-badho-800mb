@@ -43,6 +43,78 @@ const SearchIcon = (
   </svg>
 );
 
+const MAX_CHANGE_LINES = 5;
+const MODEL_LABEL = {
+  User: 'User', Organization: 'Organization', Course: 'Course', Topic: 'Lesson', Chapter: 'Chapter',
+  Invoice: 'Invoice', Order: 'Order', TopicActivity: 'Assignment',
+};
+const OP_LABEL = { created: 'Created', deleted: 'Deleted' };
+
+/** "orgRole" / "access_start" / "address.city" → "Org role" / "Access start" / "Address city" */
+function fieldLabel(field) {
+  const words = String(field).replace(/[._]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A stored value as people read it: dates as dates, nothing as "—". */
+function shownValue(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value)) {
+    const d = new Date(value);
+    if (!Number.isNaN(d.getTime())) return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  return String(value);
+}
+
+/** The record acted on: its name and kind (QA S5), else its id. */
+function RecordCell({ row }) {
+  const target = row.target;
+  if (target?.name) {
+    return (
+      <>
+        <span className={s.primary}>{target.name}</span>
+        {target.model && <span className={s.secondary}>{MODEL_LABEL[target.model] || target.model}</span>}
+      </>
+    );
+  }
+  const id = target?.id || row.recordId;
+  return id ? <code className={s.code} title={id}>…{id.slice(-8)}</code> : '—';
+}
+
+/** What changed: "Status: active → suspended", records created or deleted alongside. */
+function ChangeList({ row }) {
+  const records = Array.isArray(row.records) ? row.records : [];
+  const lines = [];
+  const several = records.length > 1;
+  for (const [i, rec] of records.entries()) {
+    const label = rec.name || MODEL_LABEL[rec.model] || rec.model || 'Record';
+    if (rec.op !== 'updated') {
+      lines.push(<li key={`${i}-op`} className={s.change}><span className={s.changeField}>{OP_LABEL[rec.op] || rec.op}:</span> {label}{rec.more ? ` and ${rec.more} more` : ''}</li>);
+      continue;
+    }
+    for (const [j, c] of (rec.changes || []).entries()) {
+      lines.push(
+        <li key={`${i}-${j}`} className={s.change}>
+          <span className={s.changeField}>{several ? `${label} · ` : ''}{fieldLabel(c.field)}:</span>{' '}
+          <span className={s.changeFrom}>{shownValue(c.from)}</span>
+          <span className={s.changeArrow} aria-label="changed to">→</span>
+          <span className={s.changeTo}>{shownValue(c.to)}</span>
+        </li>,
+      );
+    }
+    if (rec.more) lines.push(<li key={`${i}-more`} className={s.changeMore}>…and {rec.more} more {rec.more === 1 ? 'record' : 'records'}</li>);
+  }
+  if (!lines.length) return null;
+  const hidden = lines.length - MAX_CHANGE_LINES;
+  return (
+    <ul className={s.changes} aria-label="What changed">
+      {lines.slice(0, MAX_CHANGE_LINES)}
+      {hidden > 0 && <li className={s.changeMore}>+{hidden} more {hidden === 1 ? 'change' : 'changes'}</li>}
+      {row.moreWrites && hidden <= 0 && <li className={s.changeMore}>More changes were made than are listed</li>}
+    </ul>
+  );
+}
+
 const EMPTY_PAGE = { rows: [], total: 0, page: 1 };
 
 export default function AuditLogList() {
@@ -121,7 +193,7 @@ export default function AuditLogList() {
         <div className={s.toolbar}>
           <label className={s.search}>
             {SearchIcon}
-            <input type="search" className={s.searchBox} placeholder="Search person, email, action or record"
+            <input type="search" className={s.searchBox} placeholder="Search person, email, action or record name"
               aria-label="Search the audit log" value={search} onChange={e => setSearch(e.target.value)} />
           </label>
           <select className={s.filter} aria-label="Account" value={filters.userType} onChange={e => setFilter('userType', e.target.value)}>
@@ -177,15 +249,16 @@ export default function AuditLogList() {
                       <span className={s.secondary}>{when.time}</span>
                     </td>
                     <td className={s.whoCell}>
-                      <span className={s.primary}>{row.userName || row.userEmail || 'Unknown'}</span>
+                      <span className={s.primary}>{row.userName || row.userEmail || 'Not signed in'}</span>
                       {row.userName && row.userEmail && <span className={s.secondary}>{row.userEmail}</span>}
                     </td>
-                    <td className={s.nowrap}>{ACCOUNT_LABEL[row.userType] || 'Signed out'}</td>
+                    <td className={s.nowrap}>{ACCOUNT_LABEL[row.userType] || 'Not signed in'}</td>
                     <td>
                       <span className={s.primary}>{row.action}</span>
                       <span className={s.route}>{row.method} {row.path}</span>
+                      <ChangeList row={row} />
                     </td>
-                    <td>{row.recordId ? <code className={s.code}>…{row.recordId.slice(-8)}</code> : '—'}</td>
+                    <td className={s.recordCell}><RecordCell row={row} /></td>
                     <td>
                       <span className={`${s.result} ${row.ok ? s.resultOk : s.resultBad}`}>
                         {row.ok ? 'Done' : `Failed (${row.status})`}

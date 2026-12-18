@@ -3,8 +3,12 @@ import User from '../users/user.model.js';
 import OrganizationCourse from '../organization_course/organization_course.model.js';
 import OrgCreditAssignment from '../organization_credit_assignment/organization_credit_assignment.model.js';
 import CourseAssignment from '../course_assignments/course_assignment.model.js';
-import Progress from '../progress/progress.model.js';
 import QuizAttempt from '../quiz_attempts/quiz_attempt.model.js';
+import { loadEnrollments } from '../reports/trainee_report.service.js';
+import { pct, avg } from '../reports/report_stats.js';
+import CourseSeat from '../course_seats/course_seat.model.js';
+import { summarizeSeat } from '../course_seats/course_seat.service.js';
+import { bestQuizScores } from '../course_completions/certificate_score.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -42,8 +46,9 @@ export const getDashboardSummary = async (orgId) => {
       .populate('courseId', 'title').lean(),
     OrgCreditAssignment.find({ orgId: orgObjId, deletedAt: null })
       .populate('creditId', 'limit_to price').lean(),
-    CourseAssignment.find({ organizationId: orgObjId }).select('userId courseId').lean(),
+    CourseAssignment.find({ organizationId: orgObjId }).select('userId courseId attemptedAt').lean(),
   ]);
+  const seats = await CourseSeat.find({ orgId: orgObjId }).lean();
 
   const learnerIds = learners.map(l => l._id);
   const learnerById = new Map(learners.map(l => [String(l._id), l]));
@@ -58,51 +63,63 @@ export const getDashboardSummary = async (orgId) => {
   const assignedLearnerCount = new Set(courseAssignments.map(ca => String(ca.userId))).size;
   const creditsLeft = Math.max(0, totalCredits - assignedLearnerCount);
 
-  const [progressDocs, quizAttempts] = await (learnerIds.length && courseIds.length
-    ? Promise.all([
-        Progress.find({ userId: { $in: learnerIds }, courseId: { $in: courseIds } })
-          .select('courseId percentage').lean(),
-        // Only the fields used below — a full attempt carries every answer and AI feedback.
-        QuizAttempt.find({ userId: { $in: learnerIds }, courseId: { $in: courseIds } })
-          .select('userId courseId passed totalScore createdAt')
-          .sort({ createdAt: -1 }).lean(),
-      ])
-    : Promise.resolve([[], []]));
+  // Learner seats bought with course purchases (they replace credits for course orders):
+  // seats left = unused learners in purchases that haven't expired for the store owner.
+  const seatTotals = seats.map(seat => summarizeSeat(seat, now)).reduce((t, s) => ({
+    bought: t.bought + (s.purchased || 0),
+    left: t.left + (s.available || 0),
+    expired: t.expired + (s.expired || 0),
+  }), { bought: 0, left: 0, expired: 0 });
 
-  // Per-course completion % — average of this org's learners' Progress.percentage
-  // for that course (Progress already tracks per-topic watch%, rolled up per course).
+  const [quizAttempts, enrollment, employeeIds] = await Promise.all([
+    learnerIds.length && courseIds.length
+      // Only the fields used below — a full attempt carries every answer and AI feedback.
+      ? QuizAttempt.find({ userId: { $in: learnerIds }, courseId: { $in: courseIds } })
+        .select('userId courseId topicId passed totalScore answers.maxScore createdAt')
+        .sort({ createdAt: -1 }).lean()
+      : [],
+    // Each enrollment's progress % and completed status, by the one completion rule
+    // (progress/course_progress.js) — the figures the reports and the learner's own pages show.
+    loadEnrollments({ orgId }),
+    // The same people as Reports → Summary / Progress: this organization's employees.
+    User.distinct('_id', { orgId: orgObjId, user_type: 'employee', deletedAt: null }),
+  ]);
+  const staff = new Set(employeeIds.map(String));
+  const enrollments = enrollment.rows.filter(r => staff.has(r.learnerId));
+
   // Records are grouped once (by course / by learner) so the rollups below stay linear
   // in the number of records instead of learners × records.
-  const progressByCourse = groupBy(progressDocs, p => String(p.courseId));
+  const enrollmentsByCourse = groupBy(enrollments, r => r.courseId);
+  const enrollmentsByLearner = groupBy(enrollments, r => r.learnerId);
   const attemptsByLearner = groupBy(quizAttempts, a => String(a.userId));
   const assignmentsByLearner = groupBy(courseAssignments, ca => String(ca.userId));
 
+  // Per course: the average course progress % of the learners enrolled in it (whole %,
+  // rounded like Reports → Summary's "Average progress").
   const courseCompletion = orgCourses.map(oc => {
     const cid = String(oc.courseId?._id ?? oc.courseId ?? '');
-    const docs = progressByCourse.get(cid) || [];
-    const pct = docs.length
-      ? Math.round(docs.reduce((sum, d) => sum + (d.percentage || 0), 0) / docs.length)
-      : 0;
-    return { label: oc.courseId?.title || 'Untitled Course', pct };
+    const rows = enrollmentsByCourse.get(cid) || [];
+    const avgProgress = rows.length ? Math.round(rows.reduce((sum, r) => sum + r.progress, 0) / rows.length) : 0;
+    return { label: oc.courseId?.title || 'Untitled Course', pct: avgProgress };
   });
 
-  const completionRate = courseCompletion.length
-    ? Math.round(courseCompletion.reduce((sum, c) => sum + c.pct, 0) / courseCompletion.length)
-    : 0;
+  // Completion rate: the share of enrollments completed — the same figure as
+  // Reports → Summary's "Store completion".
+  const completionRate = pct(enrollments.filter(r => r.status === 'completed').length, enrollments.length) ?? 0;
 
-  // Per-learner rollup: average quiz score + distinct courses passed, for ranking.
+  // Per-learner rollup: average quiz score + courses completed, for ranking.
   const performerRows = learners.map(l => {
     const lid = String(l._id);
     const attempts = attemptsByLearner.get(lid) || [];
     const coursesAssignedToLearner = new Set(
       (assignmentsByLearner.get(lid) || []).map(ca => String(ca.courseId))
     ).size;
-    const coursesPassed = new Set(
-      attempts.filter(a => a.passed).map(a => String(a.courseId))
-    ).size;
-    const avgScore = attempts.length
-      ? Math.round(attempts.reduce((sum, a) => sum + (a.totalScore || 0), 0) / attempts.length)
-      : null;
+    // Courses completed (one completion rule), not courses with a passed quiz.
+    const coursesPassed = (enrollmentsByLearner.get(lid) || []).filter(r => r.status === 'completed').length;
+    // The learner's own "My score": the average of their BEST score on each quiz
+    // (certificate_score.js, rounded like reports/my_progress_report.service.js) — not every attempt.
+    const best = [...bestQuizScores(attempts).values()];
+    const avgScore = best.length ? Math.round(avg(best)) : null;
     return {
       name: l.name,
       avgScore,
@@ -133,20 +150,37 @@ export const getDashboardSummary = async (orgId) => {
   learners
     .filter(l => l.createdAt && new Date(l.createdAt) >= monthAgo)
     .forEach(l => activity.push({ text: `${l.name} added as a new learner`, date: l.createdAt }));
-  if (totalCredits > 0 && creditsLeft <= totalCredits * LOW_CREDIT_RATIO) {
+  if (seatTotals.bought === 0 && totalCredits > 0 && creditsLeft <= totalCredits * LOW_CREDIT_RATIO) {
     activity.push({ text: `Credits low — ${creditsLeft} remaining of ${totalCredits}`, date: now });
   }
   activity.sort((a, b) => new Date(b.date) - new Date(a.date));
 
+  // "Courses assigned" (QA C8): courses of the organization actually given to learners —
+  // not courses only bought, whose learners still wait in the seats. "New this month" is by
+  // the first time each course was given.
+  const ownCourses = new Set(courseIds.map(String));
+  const firstGiven = new Map();
+  for (const ca of courseAssignments) {
+    const cid = String(ca.courseId ?? '');
+    if (!ownCourses.has(cid)) continue;
+    const at = ca.attemptedAt ? new Date(ca.attemptedAt) : null;
+    const prev = firstGiven.get(cid);
+    if (!firstGiven.has(cid) || (at && (!prev || at < prev))) firstGiven.set(cid, at);
+  }
+
   return {
     learnerCount: learners.length,
     newLearnersThisMonth: learners.filter(l => l.createdAt && new Date(l.createdAt) >= monthAgo).length,
-    coursesAssignedCount: orgCourses.length,
-    newCoursesThisMonth: orgCourses.filter(oc => oc.createdAt && new Date(oc.createdAt) >= monthAgo).length,
+    coursesAssignedCount: firstGiven.size,
+    newCoursesThisMonth: [...firstGiven.values()].filter(d => d && d >= monthAgo).length,
+    coursesBoughtCount: orgCourses.length,
     completionRate,
     totalCredits,
     creditsLeft,
     isLowOnCredits: totalCredits > 0 && creditsLeft <= totalCredits * LOW_CREDIT_RATIO,
+    seatsBought: seatTotals.bought,
+    seatsLeft: seatTotals.left,
+    seatsExpired: seatTotals.expired,
     courseCompletion,
     topPerformers,
     bottomPerformers,

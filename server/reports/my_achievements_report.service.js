@@ -4,10 +4,10 @@ import { getMyTestResultsReport } from './my_test_results_report.service.js';
 import { getOrgSummaryReport } from './org_summary_report.service.js';
 import { GRADES, gradeOf } from './org_test_results_report.service.js';
 import { avg, pct } from './report_stats.js';
+import { certificateScoreOf } from '../course_completions/certificate_score.js';
 
 const { ObjectId } = mongoose.Types;
 const oid = (v) => String(v || '');
-const round = (n) => Math.round(n);
 const LEADERBOARD_SIZE = 10;
 const STRONG = 75; // best score at or above = strong area
 const WEAK = 50;   // best score below (or quiz not passed) = weak area
@@ -37,24 +37,24 @@ export async function getMyAchievementsReport({ userId, courseId }) {
   const certCourses = await db.collection('courses').find({ _id: { $in: completions.map(c => c.courseId) } }).project({ title: 1, deletedAt: 1, status: 1 }).toArray();
   const certCourse = new Map(certCourses.map(c => [oid(c._id), c]));
   const enrolledAt = new Map(progress.courses.map(c => [c.courseId, c.enrolledAt]));
-  const certificates = completions.map(c => {
+  const certificates = await Promise.all(completions.map(async c => {
     const course = certCourse.get(oid(c.courseId));
     const removed = !course || course.deletedAt || course.status === 'deleted';
     const started = enrolledAt.get(oid(c.courseId));
     return {
       courseId: oid(c.courseId), course: `${course?.title || 'Course'}${removed ? ' (deleted)' : ''}`, issuedAt: c.completedAt,
       daysTaken: started ? Math.max(0, Math.round((new Date(c.completedAt) - new Date(started)) / 86400000)) : null,
+      score: await certificateScoreOf(c), // the score printed on the certificate
       viewable: !removed, // the certificate page needs the course
     };
-  });
+  }));
 
   // ── Grade: overall and per course ─────────────────────
   const tests = progress.tests;
-  const byCourse = new Map();
-  tests.forEach(t => byCourse.set(t.courseId, [...(byCourse.get(t.courseId) || []), t.bestScore]));
+  // Course score = the progress report's course score: the certificate's score once earned,
+  // else the average best score of the quizzes taken (certificate_score.js) — one figure.
   const courseGrades = progress.courses.map(c => {
-    const scores = byCourse.get(c.courseId) || [];
-    const score = scores.length ? round(avg(scores)) : null;
+    const score = c.avgBestScore ?? null;
     return { courseId: c.courseId, course: c.course, score, grade: gradeOf(score), progress: c.progress, status: c.status, certificate: c.phases.completion.certificate };
   });
   const myScore = progress.totals.myScore;

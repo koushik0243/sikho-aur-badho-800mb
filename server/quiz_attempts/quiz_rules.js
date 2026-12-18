@@ -8,6 +8,9 @@ import CourseCompletion from '../course_completions/course_completion.model.js';
 //
 //  1. Every lesson video of the quiz's chapter must be watched to 100% first.
 //     (A learner who already holds the course certificate is never blocked.)
+//     A FAILED attempt (before the quiz is first passed) starts that over: the chapter's lesson
+//     videos count as unwatched again (requireLessonRewatch below), so the learner must watch
+//     the complete lesson video once more before trying the quiz again.
 //  2. Until the quiz is passed, its own "Attempts allowed" setting applies.
 //  3. Once it is passed (which opens the next chapter), the learner may take it exactly
 //     ONE more time to improve the score. The better of the passing attempt and that one
@@ -68,6 +71,26 @@ export async function quizStanding({ userId, topicId }) {
         attemptsAfterPass: firstPass === -1 ? 0 : attempts.length - firstPass - 1,
         bestScore: attempts.length ? Math.max(...attempts.map(a => Number(a.totalScore) || 0)) : null,
     };
+}
+
+/**
+ * After a failed attempt at a quiz the learner has not passed yet: the chapter's lesson videos
+ * are unwatched again (watch record back to 0, not completed), so the usual rule 1 above makes
+ * them watch the whole lesson video once more before the next attempt. Not applied to a learner
+ * who already holds the course certificate (never blocked), nor after the quiz was passed
+ * (the extra attempt may fail without it).
+ * @returns {Promise<boolean>} whether the lessons were reset
+ */
+export async function requireLessonRewatch({ userId, topic }) {
+    if (!topic?.chapterId) return false;
+    if (topic.courseId && await CourseCompletion.exists({ userId: oid(userId), courseId: oid(topic.courseId) })) return false;
+    const lessonIds = await chapterLessonIds(topic.chapterId);
+    if (lessonIds.length === 0) return false;
+    await Progress.updateMany(
+        { userId: oid(userId), topicId: { $in: lessonIds } },
+        { $set: { completed: false, percentage: 0, watchedSeconds: 0, lastPosition: 0, reportedAt: null } },
+    );
+    return true;
 }
 
 /** Throws 403 when the learner may not submit another attempt at this quiz. */

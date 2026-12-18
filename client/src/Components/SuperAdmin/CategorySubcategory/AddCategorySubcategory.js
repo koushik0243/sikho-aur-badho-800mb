@@ -7,6 +7,7 @@ import apiServiceHandler from '../../../service/apiService';
 import SuperAdminShell from '../SuperAdminShell';
 import sPage from "./AddCategorySubcategory.module.css";
 import { withAdminKit } from '../AdminKit/AdminKit';
+import useUnsavedChangesWarning from '../../../hooks/useUnsavedChangesWarning';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -122,12 +123,17 @@ export default function AddCategorySubcategory() {
       await apiServiceHandler('POST', 'course-category/create', fd);
       toast.success('Created successfully.');
       router.push('/superadmin/category-subcategory');
-    } catch {
-      toast.warning('Failed to create. Please try again.');
+    } catch (err) {
+      // A name already used under the same parent (QA B3) shows under the Name field.
+      if (err?.field === 'title') setErrors({ name: err.message });
+      toast.warning(err?.message || 'Failed to create. Please try again.');
     } finally {
       setSubmitting(false);
     }
   }
+
+  // Leaving a half-filled form asks first (QA B24).
+  useUnsavedChangesWarning(Boolean(name.trim()));
 
   return (
     <SuperAdminShell activeSection="category-subcategory">

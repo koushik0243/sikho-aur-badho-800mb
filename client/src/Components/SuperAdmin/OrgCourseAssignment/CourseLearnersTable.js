@@ -117,6 +117,9 @@ export default function CourseLearnersTable({
                     onChange={e => { if (LEARNERS_TYPING.test(e.target.value)) onLearnersChange(cid, e.target.value); }}
                     onBlur={() => onLearnersBlur(cid)}
                   />
+                  {buyable && parseInt(learners[cid], 10) > MAX_LEARNERS_PER_ITEM && (
+                    <span className={s.courseNote} role="alert">Up to {MAX_LEARNERS_PER_ITEM.toLocaleString('en-IN')} learners per course. It will be set to {MAX_LEARNERS_PER_ITEM.toLocaleString('en-IN')}.</span>
+                  )}
                 </td>
                 <td className={`${s.num} ${count ? s.cost : s.costMuted}`}>
                   {count ? formatPrice(lineTotal(unit, count)) : '—'}

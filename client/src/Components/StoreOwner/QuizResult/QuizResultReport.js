@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import s from './QuizResultReport.module.css';
+import { formatDate } from '../../../lib/dateFormat';
 
 // One quiz attempt, reviewed: score summary + question map, then each question
 // with the learner's answer next to the reference answer.
@@ -9,10 +10,7 @@ import s from './QuizResultReport.module.css';
 const DIFF_LABEL = { beginner: 'Basic', intermediate: 'Intermediate', advanced: 'Advanced' };
 const WEAK_BELOW = 60;   // % of a question's marks — below this it needs review
 
-function fmtDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
+function fmtDate(d) { return formatDate(d, '—'); }
 function fmtTime(d) {
   if (!d) return '';
   return new Date(d).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });

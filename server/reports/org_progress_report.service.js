@@ -1,7 +1,9 @@
 import { ACTIVITY_COUNTS_FILTER } from '../topic_activity/topic_activity.model.js';
 import mongoose from 'mongoose';
 import { loadEnrollments, topicKind, attemptPct } from './trainee_report.service.js';
-import { pct, avg } from './report_stats.js';
+import { courseProgress, completionPercent, chapterCertified } from '../progress/course_progress.js';
+import { averageScore, certificateScoreOf } from '../course_completions/certificate_score.js';
+import { pct } from './report_stats.js';
 
 const { ObjectId } = mongoose.Types;
 const oid = (v) => String(v || '');
@@ -12,8 +14,10 @@ export const PHASES = [
   { key: 'aptitude', label: 'Aptitude test' },
   { key: 'lessons', label: 'Lessons' },
   { key: 'quizzes', label: 'Chapter quizzes' },
-  { key: 'activities', label: 'Homework & Zoom' },
-  { key: 'completion', label: 'Completion & certificate' },
+  { key: 'homework', label: 'Homework' },
+  { key: 'zoom', label: 'Zoom' },
+  { key: 'completion', label: 'Completion' },
+  { key: 'certificate', label: 'Certificate' },
 ];
 
 /** done / total → 'done' | 'in_progress' | 'not_started' | 'none' (nothing to do). */
@@ -63,7 +67,7 @@ export async function getOrgProgressReport({ orgId, learnerId, courseId }) {
     db.collection('topic_activities').find({ userId: { $in: userIds }, courseId: { $in: courseIds }, ...ACTIVITY_COUNTS_FILTER }).project({ userId: 1, topicId: 1 }).toArray(),
     db.collection('aptitude_attempts').find({ userId: { $in: userIds }, courseId: { $in: courseIds }, status: { $ne: 'pending' } })
       .project({ userId: 1, courseId: 1, level: 1, totalScore: 1, createdAt: 1, 'answers.maxScore': 1 }).sort({ createdAt: -1 }).toArray(),
-    db.collection('course_completions').find({ userId: { $in: userIds }, courseId: { $in: courseIds } }).project({ userId: 1, courseId: 1 }).toArray(),
+    db.collection('course_completions').find({ userId: { $in: userIds }, courseId: { $in: courseIds } }).project({ userId: 1, courseId: 1, chapterIds: 1, topicIds: 1, score: 1 }).toArray(),
   ]);
 
   const courseInfo = new Map(courses.map(c => [oid(c._id), c]));
@@ -95,7 +99,10 @@ export async function getOrgProgressReport({ orgId, learnerId, courseId }) {
   }
   const latestAptitude = new Map();
   aptitude.forEach(a => { const k = `${a.userId}|${a.courseId}`; if (!latestAptitude.has(k)) latestAptitude.set(k, a); });
-  const certified = new Set(certificates.map(c => `${c.userId}|${c.courseId}`));
+  const certificateOf = new Map(certificates.map(c => [`${c.userId}|${c.courseId}`, c]));
+  const certified = new Set(certificateOf.keys());
+  // A certified enrollment's score is its certificate's score — the same figure printed on it.
+  const certScores = new Map(await Promise.all(certificates.map(async c => [`${c.userId}|${c.courseId}`, await certificateScoreOf(c)])));
 
   // ── Per enrollment ────────────────────────────────────
   const chapterRows = [];
@@ -103,7 +110,7 @@ export async function getOrgProgressReport({ orgId, learnerId, courseId }) {
     const u = r.learnerId;
     const info = courseInfo.get(r.courseId);
     const has = (id) => watched.has(`${u}|${id}`);
-    const totals = { lessons: 0, watched: 0, quizzes: 0, passed: 0, failed: 0, activities: 0, activitiesDone: 0, chapters: 0, chaptersDone: 0, bestScores: [] };
+    const totals = { lessons: 0, watched: 0, quizzes: 0, passed: 0, failed: 0, homework: 0, homeworkDone: 0, zoom: 0, zoomDone: 0, chapters: 0, chaptersDone: 0, bestScores: [] };
     for (const ch of chaptersOf.get(r.courseId) || []) {
       const g = topicsOf.get(oid(ch._id)) || { lessons: [], quizzes: [], homework: [], zoom: [] };
       const lessonsDone = g.lessons.filter(has).length;
@@ -113,14 +120,24 @@ export async function getOrgProgressReport({ orgId, learnerId, courseId }) {
       const best = qs.filter(Boolean).map(q => q.best);
       const homeworkDone = g.homework.filter(id => acted.has(`${u}|${id}`)).length;
       const zoomDone = g.zoom.filter(id => acted.has(`${u}|${id}`)).length;
-      const required = g.lessons.length + g.quizzes.length;
       const started = lessonsDone > 0 || qs.some(Boolean) || homeworkDone + zoomDone > 0 || g.lessons.some(id => touched.has(`${u}|${id}`));
-      const extras = g.homework.length + g.zoom.length;
-      // Done = every lesson watched and every quiz passed. A chapter with only homework / Zoom
-      // is done when those are, or when the whole course has been completed.
-      const finished = required > 0
-        ? lessonsDone === g.lessons.length && quizPassed === g.quizzes.length
-        : (extras > 0 && homeworkDone + zoomDone === extras) || r.status === 'completed';
+      // Done and progress % by the one completion rule (progress/course_progress.js): lessons
+      // watched, quizzes passed and assignments approved. A chapter the certificate covers stays
+      // done. A chapter with only Zoom sessions has nothing to count: it is done when they were
+      // all joined, or when the whole course has been completed.
+      const chapter = courseProgress(
+        { lessons: g.lessons, quizzes: g.quizzes, assignments: g.homework },
+        {
+          watched: new Set(g.lessons.filter(has)),
+          passed: new Set(g.quizzes.filter(id => quiz.get(`${u}|${id}`)?.passed)),
+          approved: new Set(g.homework.filter(id => acted.has(`${u}|${id}`))),
+        },
+        chapterCertified(certificateOf.get(`${u}|${r.courseId}`), ch._id),
+      );
+      const counted = chapter.itemsTotal > 0 || chapter.completed;
+      const finished = counted
+        ? chapter.completed
+        : (g.zoom.length > 0 && zoomDone === g.zoom.length) || r.status === 'completed';
       const status = finished ? 'completed' : started ? 'in_progress' : 'not_started';
       const result = g.quizzes.length === 0 ? 'no_quiz' : quizPassed === g.quizzes.length ? 'passed' : quizFailed > 0 ? 'failed' : 'not_taken';
       chapterRows.push({
@@ -131,25 +148,30 @@ export async function getOrgProgressReport({ orgId, learnerId, courseId }) {
         attempts: qs.reduce((s, q) => s + (q?.attempts || 0), 0),
         bestScore: best.length ? round(Math.max(...best)) : null,
         homework: g.homework.length, homeworkDone, zoom: g.zoom.length, zoomDone,
-        progress: required ? round(((lessonsDone + quizPassed) / required) * 100) : (finished ? 100 : extras ? round(((homeworkDone + zoomDone) / extras) * 100) : 0),
+        progress: counted ? chapter.percent : (finished ? 100 : completionPercent(zoomDone, g.zoom.length)),
         status, result,
       });
       totals.chapters += 1;
       totals.chaptersDone += status === 'completed' ? 1 : 0;
       totals.lessons += g.lessons.length; totals.watched += lessonsDone;
       totals.quizzes += g.quizzes.length; totals.passed += quizPassed; totals.failed += quizFailed;
-      totals.activities += g.homework.length + g.zoom.length; totals.activitiesDone += homeworkDone + zoomDone;
+      totals.homework += g.homework.length; totals.homeworkDone += homeworkDone;
+      totals.zoom += g.zoom.length; totals.zoomDone += zoomDone;
       totals.bestScores.push(...best);
     }
     const apt = latestAptitude.get(`${u}|${r.courseId}`);
     const aptitudeRequired = Boolean(info?.aptitudeEnabled);
     const completed = r.status === 'completed';
+    const hasCertificate = certified.has(`${u}|${r.courseId}`);
     const phases = {
       aptitude: { done: apt ? 1 : 0, total: aptitudeRequired || apt ? 1 : 0, status: phaseStatus(apt ? 1 : 0, aptitudeRequired || apt ? 1 : 0), level: apt?.level || null, score: apt ? round(attemptPct(apt)) : null },
       lessons: { done: totals.watched, total: totals.lessons, status: phaseStatus(totals.watched, totals.lessons) },
       quizzes: { done: totals.passed, total: totals.quizzes, failed: totals.failed, status: phaseStatus(totals.passed, totals.quizzes, totals.passed + totals.failed > 0) },
-      activities: { done: totals.activitiesDone, total: totals.activities, status: phaseStatus(totals.activitiesDone, totals.activities) },
-      completion: { done: completed ? 1 : 0, total: 1, status: completed ? 'done' : (totals.watched + totals.passed > 0 ? 'in_progress' : 'not_started'), certificate: certified.has(`${u}|${r.courseId}`) },
+      homework: { done: totals.homeworkDone, total: totals.homework, status: phaseStatus(totals.homeworkDone, totals.homework) },
+      zoom: { done: totals.zoomDone, total: totals.zoom, status: phaseStatus(totals.zoomDone, totals.zoom) },
+      // `certificate` stays on `completion` too: other reports read it from there.
+      completion: { done: completed ? 1 : 0, total: 1, status: completed ? 'done' : (totals.watched + totals.passed > 0 ? 'in_progress' : 'not_started'), certificate: hasCertificate },
+      certificate: { done: hasCertificate ? 1 : 0, total: 1, status: hasCertificate ? 'done' : (completed ? 'in_progress' : 'not_started') },
     };
     return {
       learnerId: u, name: r.name, email: r.email, empId: staff.get(u)?.emp_id || null,
@@ -157,7 +179,9 @@ export async function getOrgProgressReport({ orgId, learnerId, courseId }) {
       enrolledAt: r.enrolledAt, progress: r.progress, status: r.status, completedAt: r.completedAt,
       chapters: totals.chapters, chaptersDone: totals.chaptersDone,
       quizPassed: totals.passed, quizFailed: totals.failed, quizzes: totals.quizzes,
-      avgBestScore: avg(totals.bestScores.map(round)),
+      // Course score: the certificate's score once earned; before that the same average
+      // (best score per quiz taken, whole %) over the quizzes taken so far.
+      avgBestScore: certScores.has(`${u}|${r.courseId}`) ? certScores.get(`${u}|${r.courseId}`) : averageScore(totals.bestScores.map(round)),
       phases,
     };
   }).sort((a, b) => a.name.localeCompare(b.name) || a.course.localeCompare(b.course));

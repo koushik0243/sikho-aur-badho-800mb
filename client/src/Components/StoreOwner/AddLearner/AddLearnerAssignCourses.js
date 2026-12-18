@@ -46,17 +46,11 @@ export default function AssignCoursesStep() {
         <div className={s.pageHeadRow}>
           <div className={s.pageHeadLeft}>
             <h1 className={s.pageTitle}>Add New Learner</h1>
-            <span className={s.planBadge}>Pro plan</span>
           </div>
           <div className={s.pageHeadMeta}>
             <span className={s.metaItem}>
               <span className={s.metaIcon}>{Icon.users}</span>
               Learners <strong>91</strong>
-            </span>
-            <span className={s.metaDivider} />
-            <span className={s.metaItem}>
-              <span className={s.metaIcon}>{Icon.credit}</span>
-              Credits Remaining <strong>50</strong>
             </span>
           </div>
         </div>

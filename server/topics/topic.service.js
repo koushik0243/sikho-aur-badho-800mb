@@ -61,7 +61,7 @@ async function assertChapterHasNoQuiz(chapterId) {
     throw err;
 }
 
-export const ONE_LESSON_MESSAGE = 'This chapter already has a lesson video. Each chapter can have only one lesson — edit the existing lesson instead.';
+export const ONE_LESSON_MESSAGE = 'This chapter already has a lesson. Each chapter can have only one lesson — edit the existing lesson (and add its video if it has none).';
 
 // A chapter has at most one lesson (one lesson video); its quiz is generated from it.
 // `exceptId` is the lesson being edited (it may stay in its own chapter).

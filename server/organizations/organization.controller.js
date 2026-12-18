@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 import multer from 'multer';
 import * as OrganizationHelper from './organization.service.js';
+import * as DeletedOrgs from './deleted_organizations.js';
 import { requester, STORE_OWNER } from '../middleware/accountAccess.js';
 import { GSTIN_RE } from '../orders/order.billing.js';
 
@@ -95,6 +96,17 @@ const addressProblem = (body) => {
 };
 const badRequest = (res, message) => res.status(400).json({ status: 400, message });
 
+// One organization per name, ignoring case and spacing (QA B2).
+const nameTaken = (name, excludeId = null) => OrganizationHelper.checkOrganizationName(name, excludeId);
+const sameName = (a, b) => String(a ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+/** A rename to another organization's name (an unchanged name is never refused). */
+const renamedToTakenName = async (id, name) => {
+    const current = await OrganizationHelper.editOrganization(id).catch(() => null);
+    if (current && sameName(current.org_name, name)) return false;
+    return Boolean(await nameTaken(name, id));
+};
+const nameTakenReply = (res) => res.status(409).json({ status: 409, field: 'org_name', message: 'An organization with this name already exists.' });
+
 // Fields only a super admin may change.
 const ADMIN_ONLY_FIELDS = ['ownerId', 'status'];
 
@@ -115,6 +127,7 @@ const createOrganization = async (req, res, next) => {
             const body = parseBodyWithFiles(req);
             const problem = addressProblem(body);
             if (problem) return badRequest(res, problem);
+            if (await nameTaken(body.org_name)) return nameTakenReply(res);
             const data = await OrganizationHelper.createOrganization(body);
             res.status(200).json({ status: 200, message: "Successfully added.", data });
         } catch (error) {
@@ -144,6 +157,7 @@ const updateOrganization = async (req, res, next) => {
             if (ownOrgId) ADMIN_ONLY_FIELDS.forEach(field => delete body[field]);
             const problem = addressProblem(body);
             if (problem) return badRequest(res, problem);
+            if (body.org_name !== undefined && await renamedToTakenName(req.params.id, body.org_name)) return nameTakenReply(res);
             const data = await OrganizationHelper.updateOrganization(req.params.id, body);
             res.status(200).json({ status: 200, message: "Successfully updated.", data });
         } catch (error) {
@@ -201,14 +215,74 @@ const listOrganizationOptions = async (req, res, next) => {
 
 const deleteOrganization = async (req, res, next) => {
     try {
-        const data = await OrganizationHelper.deleteOrganization(req.params.id);
-        res.status(200).json({ status: 200, message: "Successfully deleted.", data });
+        const { organization: data, disabledAccounts } = await OrganizationHelper.deleteOrganization(req.params.id);
+        const accounts = disabledAccounts === 1 ? '1 account' : `${disabledAccounts} accounts`;
+        const message = disabledAccounts
+            ? `Successfully deleted. Its store owner and learners (${accounts}) can no longer sign in.`
+            : "Successfully deleted.";
+        res.status(200).json({ status: 200, message, data, disabledAccounts });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// POST /organization/discard/:id — Add Organization undoing an organization whose owner
+// account could not be saved (super admin only: a write route; organization.service.js).
+const discardOrganization = async (req, res, next) => {
+    try {
+        const removed = await OrganizationHelper.discardNewOrganization(req.params.id);
+        if (!removed) return res.status(409).json({ status: 409, message: 'This organization can no longer be discarded.' });
+        res.status(200).json({ status: 200, message: 'Organization discarded.' });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Deleted organizations and the accounts switched off with them (deleted_organizations.js).
+// Super admin only: the list is a read route, which store owners may otherwise use.
+const superAdminOnly = async (req, res, next) => {
+    try {
+        const me = await requester(req);
+        if (me?.user_type !== 'superadmin') return res.status(403).json({ status: 403, message: 'Your account does not have access to this.' });
+        next();
+    } catch (error) {
+        next(error);
+    }
+};
+
+const listDeleted = async (req, res, next) => {
+    try {
+        const result = await DeletedOrgs.listDeletedOrganizations(req.query);
+        res.status(200).json({ status: 200, message: 'Successfully fetched.', ...result });
+    } catch (error) {
+        next(error);
+    }
+};
+
+const restoreDeleted = async (req, res, next) => {
+    try {
+        const { organization, restoredAccounts } = await DeletedOrgs.restoreOrganization(req.params.id);
+        const accounts = restoredAccounts === 1 ? '1 account' : `${restoredAccounts} accounts`;
+        res.status(200).json({ status: 200, message: `${organization.org_name} is back, with ${accounts} that can sign in again.`, data: organization, restoredAccounts });
+    } catch (error) {
+        next(error);
+    }
+};
+
+const deleteDeletedAccounts = async (req, res, next) => {
+    try {
+        const deleted = await DeletedOrgs.deleteOrganizationAccounts(req.params.id);
+        res.status(200).json({ status: 200, message: deleted === 1 ? '1 account deleted.' : `${deleted} accounts deleted.`, deleted });
     } catch (error) {
         next(error);
     }
 };
 
 Router.get('/check', checkOrganizationName);
+Router.post('/discard/:id', discardOrganization);
+Router.get('/deleted', superAdminOnly, listDeleted);
+Router.post('/deleted/:id/restore', superAdminOnly, restoreDeleted);
+Router.post('/deleted/:id/delete-accounts', superAdminOnly, deleteDeletedAccounts);
 Router.post('/create', createOrganization);
 Router.get('/list', listOrganization);
 Router.get('/list-pagination', listOrganizationPagination);

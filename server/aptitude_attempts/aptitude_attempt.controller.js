@@ -32,6 +32,33 @@ const submit = async (req, res, next) => {
   }
 };
 
+// GET  /start?courseId=  → { startedAt, elapsedSec } when the learner already started the test
+//                          (a reload resumes it), else null.
+// POST /start { courseId } → starts it (or returns the start already recorded). 409 once taken.
+const getStart = async (req, res, next) => {
+  try {
+    const { courseId } = req.query;
+    if (!mongoose.isValidObjectId(courseId)) return res.status(400).json({ status: 400, message: 'courseId is required.' });
+    await assertLearnerCanAccessCourse(req, courseId);
+    const data = await Service.getTestStart({ userId: req.user._id, courseId });
+    res.status(200).json({ status: 200, message: 'Success.', data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const start = async (req, res, next) => {
+  try {
+    const { courseId } = req.body || {};
+    if (!mongoose.isValidObjectId(courseId)) return res.status(400).json({ status: 400, message: 'courseId is required.' });
+    await assertLearnerCanAccessCourse(req, courseId);
+    const data = await Service.startTest({ userId: req.user._id, courseId });
+    res.status(200).json({ status: 200, message: 'Aptitude test started.', data });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const list = async (req, res, next) => {
   try {
     const { courseId } = req.query;
@@ -64,6 +91,8 @@ const learnerAttempts = async (req, res, next) => {
   }
 };
 
+Router.get('/start',   getStart);
+Router.post('/start',  start);
 Router.post('/submit', submit);
 Router.get('/list',     list);
 Router.get('/learner',  learnerAttempts);

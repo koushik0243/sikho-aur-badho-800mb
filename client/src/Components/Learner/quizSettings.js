@@ -24,7 +24,7 @@ export function normalizeQuizSettings(raw) {
       ? DEFAULT_TIME_LIMIT_MINUTES * 60
       : toInt(s.timeLimit, 0) * unit, // 0 = no time limit
     hideQuizTime:       s.hideQuizTime === true,
-    attemptsAllowed:    toInt(s.attemptsAllowed, DEFAULT_ATTEMPTS_ALLOWED),  // 0 = unlimited
+    attemptsAllowed:    0, // the "Attempts Allowed" setting was removed — attempts are unlimited
     passingGrade:       Math.min(100, toInt(s.passingGrade, DEFAULT_PASSING_GRADE)),
     maxQuestions:       toInt(s.maxQuestions, DEFAULT_MAX_QUESTIONS),     // 0 = every selected question
     quizAutoStart:      s.quizAutoStart === true,

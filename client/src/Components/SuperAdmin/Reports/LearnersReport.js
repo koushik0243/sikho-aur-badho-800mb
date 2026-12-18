@@ -6,7 +6,7 @@ import apiServiceHandler from '../../../service/apiService';
 import { PdfActions } from './ReportPdf';
 import LearnerReportBody, { useLearnerReport, buildLearnerPdf } from './LearnerReportView';
 import s from './Report.module.css';
-import { tokenClaims } from '../../../utils/authSession';
+import { currentAccountId } from '../../../utils/authSession';
 
 const nameOf = (l) => l?.name || `${l?.firstName || ''} ${l?.lastName || ''}`.trim() || l?.email || 'Learner';
 
@@ -27,7 +27,7 @@ function useOrgLearners(orgId) {
       .then(res => (Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []))
       .catch(() => [])
       .then(rows => {
-        const viewerId = tokenClaims()?._id;
+        const viewerId = currentAccountId();
         const list = rows.map(r => ({ id: String(r._id), name: nameOf(r) + selfTag(r, viewerId) })).sort((a, b) => a.name.localeCompare(b.name));
         if (!cancelled) setData({ orgId, list });
       });
@@ -76,9 +76,10 @@ function useLearnerCourses(learnerId) {
  *   orgLoading?: boolean,                the organization itself is still being worked out
  *   orgSelect?: { options: { _id: string, org_name: string }[], value: string, loading: boolean, onChange: (id: string) => void } | null,
  *   reportUrl: (learnerId: string) => string,   API path of one learner's report
+ *   quizResultPath?: string,             the Quiz Result page; each quiz row links to it for that learner and course
  * }} props
  */
-export default function LearnersReport({ orgId, orgName = '', orgLoading = false, orgSelect = null, reportUrl }) {
+export default function LearnersReport({ orgId, orgName = '', orgLoading = false, orgSelect = null, reportUrl, quizResultPath = '' }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -162,7 +163,7 @@ export default function LearnersReport({ orgId, orgName = '', orgLoading = false
         <p className={s.empty}>{needsOrg ? 'Select an organization, then a learner, to see their report.' : 'Select a learner to see their report.'}</p>
       )}
       {learnerId && loading && <p className={s.empty}>{courseId ? 'Loading course report…' : 'Loading learner…'}</p>}
-      {learnerId && !loading && report && <LearnerReportBody report={report} learnerId={learnerId} />}
+      {learnerId && !loading && report && <LearnerReportBody report={report} learnerId={learnerId} quizResultPath={quizResultPath} />}
     </div>
   );
 }

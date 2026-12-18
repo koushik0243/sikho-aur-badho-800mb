@@ -2338,13 +2338,19 @@
 
 
 
+/* Left edge = the colour of the button that adds that kind of card: a chapter the "+ Add Chapter"
+   teal gradient, the Final Course Assignment its red, Bonus Content its purple. The edge is a
+   background strip under a transparent left border, so a gradient keeps the rounded corners. */
 .chCard {
-  background: #fff;
+  --ch-edge: linear-gradient(180deg, #047279 0%, #299c8f 100%);
   border: 1px solid #dde3f0;
-  border-left: 3px solid var(--ch-color, #3b82f6);
+  border-left: 3px solid transparent;
   border-radius: 8px;
   overflow: hidden;
+  background: var(--ch-edge) left top / 3px 100% no-repeat border-box, #fff;
 }
+
+.chCard.bonusCard { --ch-edge: linear-gradient(#6d28d9, #6d28d9); }
 
 
 .chCardDragOver {
@@ -3440,7 +3446,11 @@ select.select.select { padding-top: 0; padding-bottom: 0; }
 @media (max-width: 600px) { .addChapterRow { grid-template-columns: minmax(0, 1fr); } }
 
 /* The Final Course Assignment block */
-.finalCard { border-left-width: 4px; }
+.chCard.finalCard {
+  --ch-edge: linear-gradient(#b91c1c, #b91c1c);
+  border-left-width: 4px;
+  background-size: 4px 100%, auto;
+}
 .finalQALink {
   border: none; background: none; padding: 0; cursor: pointer; text-align: left;
   color: #0b5ed7; font-weight: 600; font-size: 13.5px; text-decoration: underline; text-underline-offset: 2px;
@@ -3649,3 +3659,10 @@ button.introPdfName.introPdfName:hover { text-decoration: underline; }
 .qaCountPool.qaCountPool { background: #f3f4f6; color: #4b5563; }
 .qaCounts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .qaCounts > .qaCount.qaCount { margin-left: 0; }
+
+/* An invalid field is highlighted (QA B23). */
+.input[aria-invalid="true"], .textarea[aria-invalid="true"] {
+  border-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12);
+}
+
+.qsError { display: block; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b42318; font-size: 12.5px; line-height: 1.4; }

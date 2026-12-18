@@ -24,7 +24,7 @@ async function canSeeOrder(req, order) {
     return Boolean(me.orgId) && orderOrg === String(me.orgId);
 }
 
-// POST /purchase-courses { orgId, items: [{ courseId, learners }], paymentMode, paymentDetails,
+// POST /purchase-courses { orgId, items: [{ courseId, learners }], paymentMethod (master list slug), paymentDetails,
 //   billing: { name, gst_no, email, phone, address1, address2, city, state, country, pincode, po_number },
 //   discount?: { type: 'none'|'amount'|'percent', value, promoCode }, saveToOrganization? }
 // Super admin only (Add Organization Course → Payment): buys for that organization with the
@@ -39,6 +39,7 @@ const purchaseCoursesForOrg = async (req, res, next) => {
         const data = await purchaseCoursesForOrganization({
             orgId: req.body?.orgId,
             items: req.body?.items,
+            paymentMethod: req.body?.paymentMethod,
             paymentMode: req.body?.paymentMode,
             paymentDetails: req.body?.paymentDetails,
             billing: req.body?.billing,
@@ -59,7 +60,8 @@ const purchaseCoursesForOrg = async (req, res, next) => {
 //                          to open Checkout (billing / shipping: order.billing.js; GST by the
 //                          billing state; no shipping = ship to the billing address)
 // POST /razorpay/verify    { orderId, razorpayOrderId, razorpayPaymentId, signature }
-// POST /razorpay/cancel    { orderId }  Checkout closed without paying
+// POST /razorpay/cancel    { orderId, failure? }  Checkout closed without a success; Razorpay
+//                          decides failed / canceled (failure: Checkout's error, a fallback)
 async function ownOrgId(req) {
     const me = await requester(req);
     if (me?.user_type !== STORE_OWNER || !me.orgId) {
@@ -107,19 +109,25 @@ const razorpayVerify = async (req, res, next) => {
 
 const razorpayCancel = async (req, res, next) => {
     try {
-        const data = await cancelRazorpayCheckout({ orgId: await ownOrgId(req), orderId: req.body?.orderId });
-        res.status(200).json({ status: 200, message: "Payment canceled.", data });
+        const data = await cancelRazorpayCheckout({
+            orgId: await ownOrgId(req),
+            orderId: req.body?.orderId,
+            failure: req.body?.failure ?? null,
+        });
+        const message = { failed: 'Payment failed.', success: 'Payment successful. Order placed.', pending: 'Payment is being confirmed.' }[data.status] || 'Payment canceled.';
+        res.status(200).json({ status: 200, message, data });
     } catch (error) {
         next(error);
     }
 };
 
-// PUT /payment/:id { paymentMode, paymentDetails } — super admin only (the router's write
+// PUT /payment/:id { paymentMethod, paymentDetails } — super admin only (the router's write
 // policy): updates how a course order was paid, and its invoice.
 const updateOrderPayment = async (req, res, next) => {
     try {
         const data = await updateCourseOrderPayment({
             orderId: req.params.id,
+            paymentMethod: req.body?.paymentMethod,
             paymentMode: req.body?.paymentMode,
             paymentDetails: req.body?.paymentDetails,
         });
@@ -208,9 +216,11 @@ const orderStatusSummary = async (req, res, next) => {
     }
 };
 
+// An order with an issued invoice is refused with a 409 by the service (GST record keeping).
 const deleteOrder = async (req, res, next) => {
     try {
         const data = await OrderHelper.deleteOrder(req.params.id);
+        if (!data) return res.status(404).json({ status: 404, message: "Order not found." });
         res.status(200).json({ status: 200, message: "Successfully deleted.", data });
     } catch (error) {
         next(error);

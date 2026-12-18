@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import AuthPage from '../../Components/Auth/AuthPage';
 
 export const metadata = {
-  title: 'Sign In — SikhoAurBadho',
+  title: 'Sign in',
   description: 'Sign in to your SikhoAurBadho account.',
 };
 

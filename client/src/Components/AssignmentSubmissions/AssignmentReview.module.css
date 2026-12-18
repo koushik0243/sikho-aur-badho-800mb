@@ -179,3 +179,67 @@
 .vDecisionBtn.vDecisionBtn:disabled { cursor: default; }
 .vDecisionBtn.vDecisionBtn:disabled:not(.vApproveOn):not(.vRejectOn) { opacity: 0.5; cursor: not-allowed; }
 .vDecisionBtn.vDecisionBtn:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; }
+
+/* ── Earlier attempts (rejected / replaced): read-only history under the card ── */
+.history { display: flex; flex-direction: column; gap: 10px; padding-top: 18px; border-top: 1px solid #e3ecec; }
+.history .finalTitle { display: flex; align-items: center; gap: 8px; }
+.histItem { border: 1px solid #e3ecec; border-radius: 12px; background: #fbfdfd; }
+.histItem[open] { background: #fff; }
+.histSummary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; color: #12302f; font-weight: 700; font-size: 14px !important; }
+.histSummary:focus-visible { outline: 2px solid #0b7b7b; outline-offset: 2px; border-radius: 12px; }
+.histMeta { margin-left: auto; color: #6b7d7d; font-weight: 500; font-size: 12.5px !important; }
+.histDecisions { list-style: none; margin: 0; padding: 0 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.histDecision { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: #fff7ed; border-left: 3px solid #f59e0b; color: #4d3a26; font-size: 13px !important; }
+.histDecisionOk { background: #f0fdf4; border-left-color: #16a34a; color: #1f4d33; }
+.histNote { color: #1a2b2b; overflow-wrap: anywhere; font-size: 13.5px !important; }
+.histItem .vGrid { padding: 0 14px 14px; }
+
+/* ── Review polish: clearer per-video status and decision buttons ─────────────────────── */
+.vDecision { align-items: center; justify-content: flex-start; gap: 10px; }
+.vDecisionIcon { flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.vDecisionIcon svg { width: 15px; height: 15px; }
+.vIconOk { background: #d7f2e1; color: #15803d; }
+.vIconNo { background: #fde0e0; color: #b91c1c; }
+.vIconWait { background: #e8f0fb; color: #1d4ed8; }
+
+.finalHint { margin-left: 8px; color: #6b7d7d; font-weight: 500; font-size: 12.5px !important; }
+.finalReview { background: #f9fbfb; border: 1px solid #e3ecec; border-radius: 12px; padding: 16px; margin-top: 4px; }
+.choice { align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice { position: relative; }
+.choiceIcon { flex-shrink: 0; width: 38px; height: 38px; border-radius: 50%; display: inline-flex !important; flex-direction: row !important; align-items: center; justify-content: center; }
+.choiceIcon svg { width: 18px; height: 18px; }
+.choiceIconOk { background: #e2f6ea; color: #15803d; }
+.choiceIconNo { background: #fde8e8; color: #b91c1c; }
+.choice:not(.choiceReject).choiceOn { border-color: #16a34a; background: #f1fbf5; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.12); }
+.choiceReject.choiceOn { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12); }
+.choice:not(.choiceOff):hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(16, 48, 47, 0.08); }
+.saveBtn.saveBtnApprove { background: linear-gradient(180deg, #16a34a 0%, #15803d 100%); }
+.saveBtn.saveBtnReject { background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%); }
+
+.finalBanner { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 12px 16px; border-radius: 12px; border: 1px solid #f1d9a6; background: #fff8e6; color: #7a5200; }
+.finalBanner strong { font-size: 14px !important; color: #7a4a00; }
+.finalBanner span { font-size: 12.5px !important; }
+
+/* ── "Your decision" stands out from the videos above it ─────────────────────────────── */
+.finalReview {
+  position: relative;
+  background: linear-gradient(180deg, #effaf8 0%, #ffffff 70%);
+  border: 2px solid #0b7b7b;
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 8px 24px rgba(11, 123, 123, 0.14);
+}
+.finalReview .finalTitle { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 18px !important; color: #0b5f5f; }
+.finalBadge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; background: #fff4e0; color: #b45309; border: 1px solid #f5d9a6; font-weight: 700; font-size: 11.5px !important; letter-spacing: 0.03em; text-transform: uppercase; }
+.finalReview .choice { background: #fff; }
+
+/* Per-video Approve / Reject marks */
+.vMarkBtns { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.vMarkBtn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; background: #fff; border: 1.5px solid; transition: background 0.15s, color 0.15s; }
+.vMarkBtn svg { width: 15px; height: 15px; }
+.vMarkBtn:disabled { opacity: 0.6; cursor: not-allowed; }
+.vMarkOk { color: #0f7a4f; border-color: #19a974; }
+.vMarkOk:hover:not(:disabled), .vMarkOk.vMarkOn { background: #19a974; color: #fff; }
+.vMarkNo { color: #b42318; border-color: #e5484d; }
+.vMarkNo:hover:not(:disabled), .vMarkNo.vMarkOn { background: #e5484d; color: #fff; }

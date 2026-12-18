@@ -12,6 +12,11 @@ import { withAdminKit } from '../AdminKit/AdminKit';
 import { EmptyState, PageGap, PlusIcon, ResultCount, SkeletonRows, SortArrow, pageItems } from '../AdminKit/ListParts';
 import KpiRow from '../AdminKit/KpiRow';
 import { isCourseOrder, orderItemLabel, orderItemDetail, orderNumber } from '../../../lib/orderDisplay';
+import { ISSUED_DELETE_HINT } from '../../../lib/invoiceStatus';
+import { usePaymentMethods } from '../../../lib/paymentMethods';
+import { paymentMethodLabel } from '../../StoreOwner/Orders/orderViewUtils';
+import { tileHint } from '../AdminKit/orderTiles';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared super admin look.
 const s = withAdminKit(sPage);
@@ -28,12 +33,7 @@ const TrashIcon = () => (
   </svg>
 );
 
-function fmtDate(val) {
-  if (!val) return '—';
-  const d = new Date(val);
-  if (isNaN(d)) return '—';
-  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 function fmtAmount(val) {
   if (val === null || val === undefined) return '—';
@@ -107,6 +107,7 @@ export default function OrdersList() {
   const [bulkConfirm, setBulkConfirm] = useState(false);
   const [sortKey, setSortKey]       = useState('');
   const [sortDir, setSortDir]       = useState('asc');
+  const { methods } = usePaymentMethods();
 
   const dateRangeInvalid = isDateRangeInvalid(filters);
 
@@ -195,11 +196,13 @@ export default function OrdersList() {
     const { id } = confirm;
     setConfirm({ show: false, id: null });
     apiServiceHandler('GET', `order/delete/${id}`)
-      .then(() => { toast.error('Order deleted.'); fetchOrders(); })
-      .catch(() => toast.warning('Delete failed.'));
+      .then(() => { toast.success('Order deleted.'); fetchOrders(); })
+      .catch(err => toast.warning(err?.message || 'Delete failed.'));
   }
 
-  const pageIds = pageRows.map(o => o._id);
+  // An order with an issued invoice (invoice_generated, from the server) can't be deleted,
+  // so it can't be selected either.
+  const pageIds = pageRows.filter(o => !o.invoice_generated).map(o => o._id);
   const allSelected = pageIds.length > 0 && pageIds.every(id => selected.includes(id));
   const toggleAll = () => setSelected(allSelected ? [] : pageIds);
   const toggleOne = id => setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
@@ -208,9 +211,14 @@ export default function OrdersList() {
     setBulkConfirm(false);
     const ids = [...selected];
     setSelected([]);
-    Promise.all(ids.map(id => apiServiceHandler('GET', `order/delete/${id}`)))
-      .then(() => { toast.error(`${ids.length} order${ids.length !== 1 ? 's' : ''} deleted.`); fetchOrders(); })
-      .catch(() => toast.warning('Some deletes failed.'));
+    Promise.allSettled(ids.map(id => apiServiceHandler('GET', `order/delete/${id}`)))
+      .then(results => {
+        const failed = results.filter(r => r.status === 'rejected');
+        const done = ids.length - failed.length;
+        if (done) toast.success(`${done} order${done !== 1 ? 's' : ''} deleted.`);
+        if (failed.length) toast.warning(failed[0].reason?.message || `${failed.length} order${failed.length !== 1 ? 's' : ''} could not be deleted.`);
+        fetchOrders();
+      });
   }
 
   const sortable = { cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' };
@@ -258,7 +266,7 @@ export default function OrdersList() {
             key: t.key,
             label: t.label,
             value: shown ? tile.count.toLocaleString('en-IN') : '—',
-            hint: shown ? fmtAmount(tile.amount) : '',
+            hint: shown ? tileHint(t.key, summary.data, fmtAmount) : '',
             tone: t.tone,
             icon: TileIcon[t.key],
             active,
@@ -290,7 +298,7 @@ export default function OrdersList() {
                 <th style={sortable} onClick={() => toggleSort('credit_title')}>Purchased Item{sortArrow('credit_title')}</th>
                 <th style={sortable} onClick={() => toggleSort('credit_amount')}>Amount{sortArrow('credit_amount')}</th>
                 <th style={sortable} onClick={() => toggleSort('purchase_date')}>Purchase Date{sortArrow('purchase_date')}</th>
-                <th style={sortable} onClick={() => toggleSort('payment_gateway')}>Gateway{sortArrow('payment_gateway')}</th>
+                <th style={sortable} onClick={() => toggleSort('payment_gateway')}>Payment{sortArrow('payment_gateway')}</th>
                 <th>Invoice Generated</th>
                 <th>Status</th>
                 <th>Action</th>
@@ -305,12 +313,16 @@ export default function OrdersList() {
                 <tr key={o._id}>
                   <td className={s.checkTd}>
                     <input type="checkbox" aria-label={`Select order ${orderItemLabel(o)} for ${o.organizer_id?.org_name || ''}`}
+                      disabled={Boolean(o.invoice_generated)} title={o.invoice_generated ? ISSUED_DELETE_HINT : undefined}
                       checked={selected.includes(o._id)} onChange={() => toggleOne(o._id)} />
                   </td>
                   <td className={s.colMuted}>{(shownPage - 1) * LIMIT + idx + 1}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'nowrap' }}>
                     <strong>{orderNumber(o)}</strong>
-                    <div style={{ color: '#6b7280' }}>{o.invoice_no || '—'}</div>
+                    {/* An invoice number only once the order's invoice is issued (paid). */}
+                    <div style={{ color: '#6b7280' }}>{(o.invoice_generated && o.invoice_no) || '—'}</div>
+                    {o.reference_no && <div style={{ color: '#0b7b7b' }} title="Common reference of this order and its invoice">{o.reference_no}</div>}
+                    {o.invoice_credit_note && <div style={{ color: '#b91c1c', fontFamily: 'inherit' }}>Cancelled · {o.invoice_credit_note}</div>}
                   </td>
                   <td>{o.organizer_id?.org_name || '—'}</td>
                   <td>
@@ -320,8 +332,8 @@ export default function OrdersList() {
                   </td>
                   <td className={s.colAmount}>{fmtAmount(o.credit_amount)}</td>
                   <td className={s.colMuted}>{fmtDate(o.purchase_date)}</td>
-                  <td><span className={s.colGateway}>{o.payment_gateway || '—'}</span></td>
-                  {/* Yes once a live invoice exists for the order (invoice_generated, from the server) */}
+                  <td><span className={s.colGateway}>{paymentMethodLabel(o, methods)}</span></td>
+                  {/* Yes once the order's invoice is issued (invoice_generated, from the server) */}
                   <td>{o.invoice_generated ? <span className={s.badgeSuccess}>Yes</span> : <span className={s.badgeCanceled}>No</span>}</td>
                   <td><StatusBadge status={o.status} /></td>
                   <td>
@@ -329,9 +341,11 @@ export default function OrdersList() {
                       <button data-action="view" className={s.btnView} title="View" aria-label="View order" onClick={() => router.push(`/superadmin/payments/orders/view/${o._id}`)}>
                         <EyeIcon />
                       </button>
-                      <button data-action="delete" className={s.btnDelete} title="Delete" aria-label="Delete order" onClick={() => setConfirm({ show: true, id: o._id })}>
-                        <TrashIcon />
-                      </button>
+                      {!o.invoice_generated && (
+                        <button data-action="delete" className={s.btnDelete} title="Delete" aria-label="Delete order" onClick={() => setConfirm({ show: true, id: o._id })}>
+                          <TrashIcon />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

@@ -11,6 +11,8 @@ import { useMediaToken, secureMediaUrl } from '../../../lib/mediaToken';
 import pageStyles from "./CourseDetail.module.css";
 import { withDetailKit } from '../PageKit/PageKit';
 import { seatStatus, batchLines } from '../../../lib/seatExpiry';
+import { currentAccountId } from '../../../utils/authSession';
+import { formatDate } from '../../../lib/dateFormat';
 
 // Page styles + the shared store owner detail-page look.
 const vp = withDetailKit(pageStyles);
@@ -22,15 +24,6 @@ const BackArrow = (
   </svg>
 );
 
-function getTokenUserId() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const token = localStorage.getItem('adminToken');
-    if (!token) return null;
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return payload._id || null;
-  } catch { return null; }
-}
 
 function fmtDuration(hr, min) {
   const h = parseInt(hr, 10) || 0;
@@ -40,12 +33,7 @@ function fmtDuration(hr, min) {
   return h ? `${h}h` : `${m}m`;
 }
 
-function fmtDate(val) {
-  if (!val) return '—';
-  try {
-    return new Date(val).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch { return '—'; }
-}
+function fmtDate(val) { return formatDate(val, '—'); }
 
 const TOPIC_TYPE_LABEL = {
   lesson:     'Lesson',
@@ -154,7 +142,7 @@ export default function CourseDetail() {
         // Resolve orgId for enrollment data
         let orgId = user?.orgId ? String(user.orgId) : null;
         if (!orgId) {
-          const uid = user?._id || getTokenUserId();
+          const uid = user?._id || currentAccountId();
           if (uid) {
             const r   = await apiServiceHandler('GET', `user/admin/edit/${uid}`);
             const rec = r?.data ?? r;

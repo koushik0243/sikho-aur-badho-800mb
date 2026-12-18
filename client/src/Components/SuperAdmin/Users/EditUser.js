@@ -65,7 +65,7 @@ export default function EditUser() {
     if (!form.email.trim()) e.email = 'Email is required.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email = 'Enter a valid email address.';
     if (form.password) {
-      if (form.password.length < 6) e.password = 'Minimum 6 characters.';
+      if (form.password.length < 8) e.password = 'Minimum 8 characters.';
       else if (form.password !== form.confirm_password) e.confirm_password = 'Passwords do not match.';
     }
     return e;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import useUnsavedChangesWarning from '../../../hooks/useUnsavedChangesWarning';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import apiServiceHandler from '../../../service/apiService';
@@ -146,7 +147,6 @@ function PanelToggleIcon({ expanded }) {
 }
 
 /* ── Constants ─────────────────────────────────────────────────── */
-const CHAPTER_COLORS = ['#3b82f6', '#7c3aed', '#059669', '#dc2626', '#d97706', '#0b7b7b', '#db2777', '#6d28d9'];
 const TOPIC_TYPES = [
   { value: 'document',  label: 'Document'  },
   { value: 'quiz',      label: 'Quiz'      },
@@ -177,6 +177,8 @@ const coursePriceError = (val) => {
 // (server/courses/course.service.js toExpirationDays).
 const MAX_EXPIRATION_DAYS = 3650;
 const EXPIRATION_INPUT_PATTERN = /^\d{0,4}$/;
+// A validity shorter than this is almost certainly a test value: the builder warns (QA C6/G8).
+const SHORT_VALIDITY_DAYS = 30;
 const expirationDaysError = (val) => {
   const text = String(val ?? '').trim();
   if (text === '') return null;
@@ -234,9 +236,9 @@ function aiCopyNote(aiCopy) {
 // A chapter has one lesson; "+ Lesson" stays visible but is disabled once it has one.
 const chapterHasLesson = (ch) => (ch?.lessons?.length || 0) > 0;
 
-/** "0 question", "1 question", "36 questions": plural only above 1. */
-const questionsText = (n) => `${n} question${n > 1 ? 's' : ''}`;
-/** "Selected: 12 questions" / "Selected: 1 question" / "Selected: 0 question". */
+/** "0 questions", "1 question", "36 questions": singular only for exactly 1. */
+const questionsText = (n) => `${n} question${n === 1 ? '' : 's'}`;
+/** "Selected: 12 questions" / "Selected: 1 question" / "Selected: 0 questions". */
 const selectedQACountText = (n) => `Selected: ${questionsText(n)}`;
 /** "Pool: 36 questions": generated / written questions not picked yet. */
 const poolQACountText = (n) => `Pool: ${questionsText(n)}`;
@@ -267,7 +269,9 @@ function quizNotAfterLesson(ch) {
   const quizOrder = Math.min(...ch.quizzes.map(q => q.order ?? Infinity));
   return quizOrder <= lessonOrder;
 }
-const LESSON_LIMIT_HINT = 'This chapter already has its lesson video. Only one lesson is allowed per chapter.';
+const LESSON_LIMIT_HINT = 'This chapter already has its lesson. Only one lesson is allowed per chapter.';
+const LESSON_NO_VIDEO_HINT = 'This chapter has a lesson but no video yet. Edit the lesson and add its video.';
+const LESSON_VIDEO_REQUIRED = 'Add the lesson video before saving the lesson.';
 // A saved lesson has its video once one was uploaded (`video`, kept for this session) or
 // the server holds its path (`videoUrl`). One whose conversion failed must be uploaded again.
 const lessonHasVideo = (l) => !!(l?.videoUrl || l?.video);
@@ -417,11 +421,11 @@ const courseSaveOverlayProps = (save) => uploadSaveOverlayProps(save, 'course', 
 // chapter that has both a lesson and a quiz — the server enforces this (coursePublishable.js);
 // until then every save, Publish included, keeps it a draft.
 const NO_CHAPTERS_MESSAGE = 'This course has no chapters. Add at least one chapter before going to the next step.';
-const NOT_PUBLISHABLE_DRAFT_MESSAGE = 'A course needs at least one chapter with a lesson and a quiz to be published, so it was saved as a draft.';
+const NOT_PUBLISHABLE_DRAFT_MESSAGE = 'A course needs at least one chapter with a lesson (with its video) and a quiz to be published, so it was saved as a draft.';
 
 /** True when a saved chapter of the course has a saved lesson and a saved quiz. */
 const hasPublishableChapter = (chapters) => chapters.some(ch =>
-  ch.serverId && ch.lessons?.some(l => l.serverId) && ch.quizzes?.some(q => q.serverId));
+  ch.serverId && ch.lessons?.some(l => l.serverId && lessonHasVideo(l)) && ch.quizzes?.some(q => q.serverId));
 
 /* ── Icons ─────────────────────────────────────────────────────── */
 const TrashIcon = (
@@ -665,6 +669,8 @@ export default function AddCourseBuilder({ editId } = {}) {
   const [existingIntroVideoStatus, setExistingIntroVideoStatus] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [courseId, setCourseId] = useState(editId || null);
+  // A new course that was typed into but never saved asks before the page is left (QA B24).
+  useUnsavedChangesWarning(!courseId && Boolean(form.title.trim() || form.desc.trim()));
   const [savingStep1, setSavingStep1] = useState(false);
   // { hasVideo, hasFile, progress } while Step 1 uploads a new intro video / course image.
   const [step1Upload, setStep1Upload] = useState(null);
@@ -923,7 +929,7 @@ export default function AddCourseBuilder({ editId } = {}) {
       await apiServiceHandler('DELETE', endpoint);
       if (kind === 'aptitude') setAptitudeQAPool(prev => prev.filter(x => String(x._id) !== id));
       else setQuizQAPool(prev => prev.filter(x => String(x._id) !== id));
-      toast.error('Question deleted.');
+      toast.success('Question deleted.');
       setQaToDelete(null);
     } catch (err) {
       toast.warning(err?.response?.data?.message || 'Could not delete the question. Please try again.');
@@ -969,7 +975,7 @@ export default function AddCourseBuilder({ editId } = {}) {
         setFinalSelected(keep);
       }
       setQaCheckedMany(ids, false);
-      toast.error(`${ids.length} question${ids.length === 1 ? '' : 's'} deleted.`);
+      toast.success(`${ids.length} question${ids.length === 1 ? '' : 's'} deleted.`);
       setQaBulkDelete(null);
     } catch (err) {
       toast.warning(err?.response?.data?.message || err?.message || 'Could not delete the questions. Please try again.');
@@ -1344,7 +1350,8 @@ export default function AddCourseBuilder({ editId } = {}) {
         return c;
       });
       closeQuizModal();
-      toast.success(isEdit ? 'Quiz updated.' : 'Quiz saved.');
+      // "created" when this save made the quiz, "updated" when it changed one already saved.
+      toast.success(quizBase.serverId ? 'Quiz updated.' : 'Quiz created.');
       return true;
     } catch (err) {
       toast.warning(err?.message || 'Failed to save quiz.');
@@ -1438,7 +1445,7 @@ export default function AddCourseBuilder({ editId } = {}) {
       await apiServiceHandler('GET', `chapter/delete/${finalAsg.chapterServerId}`);
       setFinalAsg(null);
       setFinalToDelete(false);
-      toast.error('Final Course Assignment deleted.');
+      toast.success('Final Course Assignment deleted.');
     } catch (err) {
       toast.warning(err?.message || 'Could not delete the Final Course Assignment.');
     } finally {
@@ -1760,7 +1767,8 @@ export default function AddCourseBuilder({ editId } = {}) {
 
   function openLessonModal(chIdx) {
     if (chapterHasLesson(chapters[chIdx])) {
-      toast.info('This chapter already has a lesson video. Each chapter can have only one lesson — edit the existing lesson instead.');
+      const noVideo = !chapters[chIdx].lessons.some(lessonHasVideo);
+      toast.info(noVideo ? LESSON_NO_VIDEO_HINT : 'This chapter already has a lesson. Each chapter can have only one lesson — edit the existing lesson instead.');
       return;
     }
     showLessonPopup({
@@ -1808,6 +1816,8 @@ export default function AddCourseBuilder({ editId } = {}) {
   function saveLesson() {
     if (lessonSave) return; // already saving — never send the lesson twice
     if (!lessonForm.name.trim()) { toast.warning('Lesson name is required.'); return; }
+    // A lesson needs its video (QA B6): a new upload, a link, or the one already saved.
+    if (!lessonForm.video && !lessonForm.videoUrl && !lessonForm.localVideo) { toast.warning(LESSON_VIDEO_REQUIRED); return; }
     const chIdx = lessonModal.chIdx;
     const chServerId = chapters[chIdx]?.serverId;
     if (!chServerId) { toast.warning('Please save the chapter first.'); return; }
@@ -2391,8 +2401,9 @@ export default function AddCourseBuilder({ editId } = {}) {
         setShowTagPopup(false);
         toast.success('Tag added.');
       }
-    } catch {
-      toast.warning('Failed to add tag.');
+    } catch (err) {
+      // e.g. "A tag with this name already exists." (QA B3)
+      toast.warning(err?.message || 'Failed to add tag.');
     } finally {
       setAddingTag(false);
     }
@@ -2427,14 +2438,23 @@ export default function AddCourseBuilder({ editId } = {}) {
             return next;
           });
         }
-        setForm(prev => ({ ...prev, selectedCatIds: [...prev.selectedCatIds, String(created._id)] }));
+        // Ticked with the categories above it (QA A10), like toggleCat.
+        const parentOf = new Map([...allCategories, normalized].map(c => [String(c._id), c.parentId ? String(c.parentId) : null]));
+        setForm(prev => {
+          const picked = prev.selectedCatIds.map(String);
+          for (let node = normalized._id, guard = 0; node && guard < 20; node = parentOf.get(node), guard += 1) {
+            if (!picked.includes(node)) picked.push(node);
+          }
+          return { ...prev, selectedCatIds: picked };
+        });
         setNewCatInput('');
         setNewCatParent('');
         setShowCatPopup(false);
         toast.success('Category added.');
       }
-    } catch {
-      toast.warning('Failed to add category.');
+    } catch (err) {
+      // e.g. a name already used under the same parent (QA B3)
+      toast.warning(err?.message || 'Failed to add category.');
     } finally {
       setAddingCat(false);
     }
@@ -2442,13 +2462,28 @@ export default function AddCourseBuilder({ editId } = {}) {
 
   function setField(key, val) { setForm(prev => ({ ...prev, [key]: val })); }
 
+  // A sub-category never goes without the category above it (QA A10): ticking one also ticks
+  // its parents, and unticking a category unticks what is under it. The server adds missing
+  // parents too (server/courses/course_category_parents.js).
   function toggleCat(id) {
-    setForm(prev => ({
-      ...prev,
-      selectedCatIds: prev.selectedCatIds.includes(id)
-        ? prev.selectedCatIds.filter(x => x !== id)
-        : [...prev.selectedCatIds, id],
-    }));
+    const parentOf = new Map(allCategories.map(c => [String(c._id), c.parentId ? String(c.parentId) : null]));
+    setForm(prev => {
+      const picked = prev.selectedCatIds.map(String);
+      if (picked.includes(String(id))) {
+        const isUnder = (node) => {
+          for (let p = parentOf.get(node), guard = 0; p && guard < 20; p = parentOf.get(p), guard += 1) {
+            if (p === String(id)) return true;
+          }
+          return false;
+        };
+        return { ...prev, selectedCatIds: prev.selectedCatIds.filter(x => String(x) !== String(id) && !isUnder(String(x))) };
+      }
+      const withParents = [...picked];
+      for (let node = String(id), guard = 0; node && guard < 20; node = parentOf.get(node), guard += 1) {
+        if (!withParents.includes(node)) withParents.push(node);
+      }
+      return { ...prev, selectedCatIds: withParents };
+    });
   }
 
   function toggleTag(id) {
@@ -2634,6 +2669,14 @@ export default function AddCourseBuilder({ editId } = {}) {
       toast.warning(e.title || e.desc
         ? 'Please fill in the course title, description and Price Per Learner before proceeding.'
         : (priceProblem || expirationProblem));
+      // Take the user to the first field to fix and highlight it (QA B23).
+      const firstId = e.title ? 'course-title' : e.desc ? 'course-desc' : e.coursePrice ? 'course-price-per-learner' : 'course-expiration-days';
+      setTimeout(() => {
+        const el = document.getElementById(firstId);
+        if (!el) return;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus({ preventScroll: true });
+      }, 0);
       return null;
     }
     setErrors({});
@@ -2690,6 +2733,9 @@ export default function AddCourseBuilder({ editId } = {}) {
         const id = res?.data?._id;
         if (id) {
           setCourseId(id);
+          // The address now names the saved course, so a reload or a shared link opens it
+          // (QA B26). Replaced in place: the page stays as it is.
+          if (typeof window !== 'undefined' && !editId) window.history.replaceState(window.history.state, '', `/superadmin/course-builder/${id}/edit`);
           aptitudeSavedKey.current = sentAptitudeKey;
           if (hasFile) await markCourseFilesSaved(id, sentFiles, res.data);
           toast.success('Course basic info saved.');
@@ -2956,7 +3002,7 @@ export default function AddCourseBuilder({ editId } = {}) {
             <div className={s.modalHeaderLeft}>
               <span className={s.modalType}>Lesson</span>
               <span className={s.modalTypeSep}>|</span>
-              <span className={s.modalTopic}>Topic: {lessonModal.topicName}</span>
+              <span className={s.modalTopic}>Chapter: {lessonModal.topicName}</span>
             </div>
             <button type="button" className={s.modalClose} onClick={closeLessonModal}>
               <svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18">
@@ -3139,7 +3185,7 @@ export default function AddCourseBuilder({ editId } = {}) {
   /* ── Quiz Modal ──────────────────────────────────────────────── */
   // Shared by the Quiz and Aptitude Test modals. The aptitude test has no
   // attempts / pass mark / max questions, and says "Test" instead of "Quiz".
-  function SettingsPanel({ settings = quizSettings, set = setQS, showScoring = true, noun = 'Quiz' } = {}) {
+  function SettingsPanel({ settings = quizSettings, set = setQS, showScoring = true, noun = 'Quiz', maxQuestionsError = '' } = {}) {
     const InfoIcon = (
       <svg viewBox="0 0 20 20" fill="currentColor" width="13" height="13" style={{ color: '#9ca3af', flexShrink: 0 }}>
         <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd"/>
@@ -3189,12 +3235,6 @@ export default function AddCourseBuilder({ editId } = {}) {
               </div>
               {showScoring && (<>
               <div className={s.qsRow}>
-                <label className={s.qsLabelRow}>Attempts Allowed {InfoIcon}</label>
-                <input className={s.qsInput} type="number" min="0"
-                  value={settings.attemptsAllowed}
-                  onChange={e => set('attemptsAllowed', e.target.value)} />
-              </div>
-              <div className={s.qsRow}>
                 <label className={s.qsLabelRow}>Passing Grade {InfoIcon}</label>
                 <div className={s.qsInputSuffix}>
                   <input className={s.qsInput} type="number" min="0" max="100"
@@ -3207,7 +3247,9 @@ export default function AddCourseBuilder({ editId } = {}) {
                 <label className={s.qsLabelRow}>Max Question Allowed to Answer {InfoIcon}</label>
                 <input className={s.qsInput} type="number" min="0"
                   value={settings.maxQuestions}
-                  onChange={e => set('maxQuestions', e.target.value)} />
+                  onChange={e => set('maxQuestions', e.target.value)}
+                  aria-invalid={Boolean(maxQuestionsError) || undefined} />
+                {maxQuestionsError && <span className={s.qsError} role="alert">{maxQuestionsError}</span>}
               </div>
               </>)}
             </div>
@@ -3263,6 +3305,11 @@ export default function AddCourseBuilder({ editId } = {}) {
     const lessonNameById = new Map(quizLessons.map(l => [String(l.serverId), l.name || 'Untitled lesson']));
     const hasOtherQA = quizQAPool.some(q => lessonKeyOf(q, lessonIds) === OTHER_LESSON_QA);
     const isLessonPicked = lessonIds.has(quizLessonId);
+    // "Max Question Allowed to Answer" can't be more than the questions selected for the quiz.
+    const maxAllowed = Number.parseInt(quizSettings.maxQuestions, 10) || 0;
+    const maxQuestionsError = quizQASelected.length > 0 && maxAllowed > quizQASelected.length
+      ? `Max Question Allowed to Answer is ${maxAllowed}, but only ${quizQASelected.length} quiz question${quizQASelected.length === 1 ? ' is' : 's are'} selected. Select ${maxAllowed - quizQASelected.length} more or lower the limit.`
+      : '';
     // Generate / Re-Generate need the picked lesson's video; without it they only say so.
     const pickedLessonNoVideo = isLessonPicked && !lessonVideoUsable(pickedQuizLesson);
     const activeLessonKey = isLessonPicked || (quizLessonId === OTHER_LESSON_QA && hasOtherQA)
@@ -3285,7 +3332,7 @@ export default function AddCourseBuilder({ editId } = {}) {
             <div className={s.modalHeaderLeft}>
               <span className={s.modalType}>{quizModal.editIdx != null ? 'Edit Quiz' : 'Quiz'}</span>
               <span className={s.modalTypeSep}>|</span>
-              <span className={s.modalTopic}>Topic: {quizModal.topicName}</span>
+              <span className={s.modalTopic}>Chapter: {quizModal.topicName}</span>
             </div>
             <div className={s.quizModalTabs}>
               <button type="button"
@@ -3601,6 +3648,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                     ) : lessonHasQA ? 'Re-Generate' : 'Generate'}
                   </button>
 
+                  {maxQuestionsError && <p className={s.qsError} role="alert">{maxQuestionsError}</p>}
+
                   {quizQAHasGenerated && (
                     <div className={s.quizRightStats}>
                       <div className={s.quizRightStatRow}>
@@ -3631,7 +3680,7 @@ export default function AddCourseBuilder({ editId } = {}) {
             </div>
           ) : (
             <div className={s.quizSettingsBody}>
-              {SettingsPanel()}
+              {SettingsPanel({ maxQuestionsError })}
               <div className={s.quizSettingsFooter}>
                 <button type="button" className={s.btnSaveQA} disabled={quizSaving} onClick={saveQuiz}>
                   {quizSaving ? 'Saving…' : 'Save Quiz'}
@@ -4364,8 +4413,7 @@ export default function AddCourseBuilder({ editId } = {}) {
               <div
                 key={ch._id}
                 id={`builder-chapter-${ch._id}`}
-                className={`${s.chCard}${videoIssue ? ` ${s.chCardError}` : ''}${dragOverChIdx === chIdx && dragChIdx !== chIdx ? ' ' + s.chCardDragOver : ''}`}
-                style={{ '--ch-color': CHAPTER_COLORS[chIdx % CHAPTER_COLORS.length] }}
+                className={`${s.chCard}${ch.isBonus ? ` ${s.bonusCard}` : ''}${videoIssue ? ` ${s.chCardError}` : ''}${dragOverChIdx === chIdx && dragChIdx !== chIdx ? ' ' + s.chCardDragOver : ''}`}
                 draggable
                 onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; setDragChIdx(chIdx); }}
                 onDragOver={e => { e.preventDefault(); setDragOverChIdx(chIdx); }}
@@ -4522,7 +4570,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                           {/* One lesson (one lesson video) per chapter: shown but disabled once it has one. */}
                           <button type="button" className={s.btnChBarItem}
                             disabled={chapterHasLesson(ch)}
-                            title={chapterHasLesson(ch) ? LESSON_LIMIT_HINT : undefined}
+                            title={chapterHasLesson(ch) ? (ch.lessons.some(lessonHasVideo) ? LESSON_LIMIT_HINT : LESSON_NO_VIDEO_HINT) : undefined}
                             onClick={() => openLessonModal(chIdx)}>+ Lesson</button>
                           {/* The quiz comes after the lesson video: available once the chapter has its lesson. */}
                           {!chapterHasQuiz(ch) && (
@@ -4613,7 +4661,7 @@ export default function AddCourseBuilder({ editId } = {}) {
   function FinalAssignmentBlock() {
     if (!finalAsg) return null;
     return (
-      <div className={`${s.chCard} ${s.finalCard}`} style={{ '--ch-color': '#dc2626' }}>
+      <div className={`${s.chCard} ${s.finalCard}`}>
         <div className={s.chSavedTop}>
           <span className={s.chCardDrag} aria-hidden="true">⠿</span>
           <div className={s.chSavedInfo}>
@@ -4873,7 +4921,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 }
               </div>
             </div>
-            {SelectedChips(selectedTagChips, toggleTag, 'tags')}
+            {/* A picked tag is ticked in the list above; it is not listed a second time (QA A11). */}
             <button type="button" className={s.addCatLink}
               onClick={() => setShowTagPopup(v => !v)}>
               + Add
@@ -4911,13 +4959,13 @@ export default function AddCourseBuilder({ editId } = {}) {
             <div className={s.formCardBody}>
               <div className={s.formGroup}>
                 <label className={s.label}>Course Title <span className={s.required}>*</span></label>
-                <input className={s.input} type="text" placeholder="Enter course title"
+                <input id="course-title" className={s.input} type="text" placeholder="Enter course title" aria-invalid={Boolean(errors.title)}
                   value={form.title} onChange={e => handleTitleChange(e.target.value)} />
                 {errors.title && <span className={s.errorMsg}>{errors.title}</span>}
               </div>
               <div className={s.formGroup}>
                 <label className={s.label}>Description <span className={s.required}>*</span></label>
-                <textarea className={s.textarea} rows={4} placeholder="What will students learn from this course?"
+                <textarea id="course-desc" className={s.textarea} rows={4} placeholder="What will students learn from this course?" aria-invalid={Boolean(errors.desc)}
                   value={form.desc} onChange={e => { setField('desc', e.target.value); if (errors.desc) setErrors(prev => ({ ...prev, desc: undefined })); }} />
                 {errors.desc && <span className={s.errorMsg}>{errors.desc}</span>}
               </div>
@@ -4983,7 +5031,9 @@ export default function AddCourseBuilder({ editId } = {}) {
                   </div>
                   {errors.expirationDays
                     ? <span id="course-expiration-hint" className={s.errorMsg}>{errors.expirationDays}</span>
-                    : <span id="course-expiration-hint" className={s.optionHint}>Store owners only, from purchase. Empty = never expires</span>}
+                    : (Number(form.expirationDays) >= 1 && Number(form.expirationDays) < SHORT_VALIDITY_DAYS
+                      ? <span id="course-expiration-hint" className={s.errorMsg} style={{ color: '#8a5a00' }}>Only {Number(form.expirationDays)} day(s): store owners lose these learners that soon after buying. Short periods are meant for testing.</span>
+                      : <span id="course-expiration-hint" className={s.optionHint}>Store owners only, from purchase. Empty = never expires</span>)}
                 </div>
               </div>
 
@@ -5013,8 +5063,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                 <label className={`${s.optionToggleTile} ${s.optionToggleWide}`} htmlFor="course-autoplay-next">
                   <span className={s.optionToggleText}>
                     <span className={s.optionToggleTitle}>
-                      Autoplay Next Lesson
-                      <span className={s.optionToggleState}>{form.autoplayNext ? 'Autoplay' : 'Normal'}</span>
+                      Autoplay Next Lesson{' '}
+                      <span className={s.optionToggleState} aria-hidden="true">{form.autoplayNext ? 'Autoplay' : 'Normal'}</span>
                     </span>
                     <span className={s.optionHint}>
                       {form.autoplayNext

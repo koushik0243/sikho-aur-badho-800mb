@@ -65,7 +65,7 @@ export default function useBulkDelete({
     setDeleting(false);
     const failed = ids.filter((_, i) => !results[i]);
     const done = ids.length - failed.length;
-    if (done) toast.error(doneMessage ? doneMessage(done) : `${done} ${noun(done)} deleted.`);
+    if (done) toast.success(doneMessage ? doneMessage(done) : `${done} ${noun(done)} deleted.`);
     if (failed.length) {
       toast.warning(failMessage ? failMessage(failed.length) : `${failed.length} ${noun(failed.length)} could not be deleted.`);
     }

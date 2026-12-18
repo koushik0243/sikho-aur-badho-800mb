@@ -85,12 +85,12 @@ export default function CourseSubCategoryList() {
     setConfirm({ show: false, id: null, bulk: false });
     if (bulk) {
       Promise.all(chipSel.map(sid => apiServiceHandler('GET', `course-subcategory/delete/${sid}`)))
-        .then(() => { toast.error('Sub-categories deleted.'); setChipSel([]); setSelected([]); fetchRows(); })
-        .catch(() => toast.warning('One or more deletes failed'));
+        .then(() => { toast.success('Sub-categories deleted.'); setChipSel([]); setSelected([]); fetchRows(); })
+        .catch(err => { toast.warning(err?.message || 'One or more deletes failed'); fetchRows(); });
     } else {
       apiServiceHandler('GET', `course-subcategory/delete/${id}`)
-        .then(() => { toast.error('Sub-category deleted.'); fetchRows(); })
-        .catch(() => toast.warning('Delete failed'));
+        .then(() => { toast.success('Sub-category deleted.'); fetchRows(); })
+        .catch(err => toast.warning(err?.message || 'Delete failed'));
     }
   }
 
