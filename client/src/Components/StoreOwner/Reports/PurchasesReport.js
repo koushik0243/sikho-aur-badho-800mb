@@ -1,15 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useReport, PeriodFields, ReportTable, SplitBar, ShareCell, Badge } from '../../SuperAdmin/Reports/ReportParts';
+import { useReport, PeriodFields, ReportTable, Badge } from '../../SuperAdmin/Reports/ReportParts';
 import { PdfActions } from '../../SuperAdmin/Reports/ReportPdf';
 import { money, monthLabel, dateLabel, periodText } from '../../SuperAdmin/Reports/reportFormat';
-import { ORDER_STATUS, PAYMENT_STATUS, STATUS_TONE, methodLabel, RULES_TEXT } from './purchasesData';
+import { ORDER_STATUS, PAYMENT_STATUS, STATUS_TONE, methodLabel } from './purchasesData';
 import s from '../../SuperAdmin/Reports/Report.module.css';
-import { orDash } from '../../../lib/displayValue';
 
 const PAGE_SIZE = 20;
-const Person = ({ r }) => <><span className={s.nameCell}>{r.name}</span>{r.email && <span className={s.subText}>{r.email}</span>}</>;
 
 export default function PurchasesReport() {
   const state = useReport('purchases', {}, 'all', 'org-report');
@@ -22,8 +20,7 @@ export default function PurchasesReport() {
     return generatePurchasesPDF(report, { periodText: periodDesc, output });
   }
 
-  const b = report?.balance, t = report?.totals;
-  const usedPct = b && b.bought ? Math.round((b.used / b.bought) * 100) : 0;
+  const t = report?.totals;
   const missing = report ? report.orders.filter(o => o.status === 'success' && !o.invoiceNo) : [];
 
   return (
@@ -31,7 +28,7 @@ export default function PurchasesReport() {
       <header className={s.header}>
         <div>
           <h1 className={s.title}>Purchases</h1>
-          <p className={s.subtitle}>{report?.organization || 'My organization'} · credits and invoices · {periodDesc}</p>
+          <p className={s.subtitle}>{report?.organization || 'My organization'} · orders and invoices · {periodDesc}</p>
         </div>
         <PdfActions title="Purchases" build={buildPdf} disabled={!report || loading} />
       </header>
@@ -46,79 +43,38 @@ export default function PurchasesReport() {
         <div className={`${s.sections} ${loading ? s.refreshing : ''}`}>
           <div>
             <section className={s.tiles} aria-label="Summary">
-              <div className={`${s.tile} ${s.tileHero} ${b.remaining <= 0 ? s.tileAlert : ''}`}>
-                <span className={s.tileLabel}>Credits remaining</span>
-                <span className={s.heroValue}>{b.remaining} <small className={s.tileSub}>of {b.bought} bought</small></span>
+              <div className={`${s.tile} ${s.tileHero}`}>
+                <span className={s.tileLabel}>Amount paid</span>
+                <span className={s.heroValue}>{money(t.amountPaid)} <small className={s.tileSub}>{t.paidOrders} paid order{t.paidOrders === 1 ? '' : 's'}</small></span>
               </div>
-              <div className={s.tile}><span className={s.tileLabel}>Credits bought</span><span className={s.tileValue}>{t.creditsBought} <small className={s.tileSub}>{t.packsBought} pack{t.packsBought === 1 ? '' : 's'}</small></span></div>
-              <div className={s.tile}><span className={s.tileLabel}>Credits used</span><span className={s.tileValue}>{t.creditsUsed} <small className={s.tileSub}>{t.employeesUsing} employee{t.employeesUsing === 1 ? '' : 's'}</small></span></div>
-              <div className={s.tile}><span className={s.tileLabel}>Amount paid</span><span className={s.tileValue}>{money(t.amountPaid)} <small className={s.tileSub}>{t.invoices} invoice{t.invoices === 1 ? '' : 's'}</small></span></div>
+              <div className={s.tile}><span className={s.tileLabel}>Orders</span><span className={s.tileValue}>{t.orders}</span></div>
+              <div className={s.tile}><span className={s.tileLabel}>Invoices</span><span className={s.tileValue}>{t.invoices} <small className={s.tileSub}>{money(t.invoiced)} invoiced</small></span></div>
             </section>
-            <p className={s.statusLine}>Remaining is your balance today. Bought, used, paid and the lists below are for {periodDesc.toLowerCase() === 'all time' ? 'all time' : periodDesc}.</p>
+            <p className={s.statusLine}>Orders, invoices and amounts below are for {periodDesc.toLowerCase() === 'all time' ? 'all time' : periodDesc}. Amount paid counts successful orders only.</p>
           </div>
 
-          <div className={s.twoCol}>
-            <section className={s.card} aria-labelledby="bal-h">
-              <h2 id="bal-h" className={s.cardTitle}>Credit balance (today)</h2>
-              <p className={s.cardHint}>{b.bought} credits bought in {b.packs} pack{b.packs === 1 ? '' : 's'} · {usedPct}% used</p>
-              <SplitBar label="Credit balance" parts={[
-                { label: 'Used', value: b.used, className: s.st_in_progress },
-                { label: 'Remaining', value: Math.max(0, b.remaining), className: s.st_not_started },
-              ]} />
-              {b.remaining <= 0 && <p className={s.errorText}>No credits left — buy a credit pack to assign more courses.</p>}
-            </section>
-            <section className={s.card} aria-labelledby="mo-h">
-              <h2 id="mo-h" className={s.cardTitle}>By month</h2>
-              {report.monthly.length === 0 ? <p className={s.empty}>No purchases or usage in this period.</p> : (
-                <div className={s.tableWrap}>
-                  <table className={s.table}>
-                    <thead><tr><th>Month</th><th className={s.num}>Bought</th><th className={s.num}>Used</th><th className={s.num}>Paid</th></tr></thead>
-                    <tbody>{report.monthly.map(m => <tr key={m.month}><td>{monthLabel(m.month)}</td><td className={s.num}>{m.bought}</td><td className={s.num}>{m.used}</td><td className={s.num}>{money(m.spent)}</td></tr>)}</tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </div>
+          <section className={s.card} aria-labelledby="mo-h">
+            <h2 id="mo-h" className={s.cardTitle}>By month</h2>
+            {report.monthly.length === 0 ? <p className={s.empty}>No orders in this period.</p> : (
+              <div className={s.tableWrap}>
+                <table className={s.table}>
+                  <thead><tr><th>Month</th><th className={s.num}>Orders</th><th className={s.num}>Paid</th></tr></thead>
+                  <tbody>{report.monthly.map(m => <tr key={m.month}><td>{monthLabel(m.month)}</td><td className={s.num}>{m.orders}</td><td className={s.num}>{money(m.spent)}</td></tr>)}</tbody>
+                </table>
+              </div>
+            )}
+          </section>
 
-          <ReportTable id="pk-h" title="Credits bought" rows={report.packs} rowKey={r => r.id} pageSize={PAGE_SIZE}
-            empty="No credit packs bought in this period."
+          <ReportTable id="or-h" title="Orders" rows={report.orders} rowKey={r => r.id} pageSize={PAGE_SIZE}
+            empty="No orders in this period."
             columns={[
-              { label: 'Date', className: s.nowrap, render: r => dateLabel(r.boughtAt) },
-              { label: 'Package', className: s.nameCell, render: r => r.package },
-              { label: 'Credits', align: 'right', render: r => r.credits },
-              { label: 'Price', align: 'right', render: r => money(r.price) },
-              { label: 'Due date', className: s.nowrap, render: r => (r.dueDate ? dateLabel(r.dueDate) : '—') },
-              { label: 'Status', render: r => (
-                <span className={`${s.status} ${r.status === 'active' ? s.status_active : s.status_inactive}`}>
-                  {r.status === 'active' ? 'Active' : 'Inactive'}
-                </span>
-              ) },
-            ]} />
-
-          <div className={s.twoCol}>
-            <ReportTable id="uc-h" title="Credits used by course" rows={report.usageByCourse} rowKey={r => r.course} pageSize={10}
-              empty="No credits used in this period."
-              columns={[
-                { label: 'Course', className: s.nameCell, render: r => r.course },
-                { label: 'Credits', align: 'right', render: r => r.credits },
-                { label: 'Share', render: r => <ShareCell share={t.creditsUsed ? Math.round((r.credits / t.creditsUsed) * 1000) / 10 : 0} /> },
-              ]} />
-            <ReportTable id="ue-h" title="Credits used by employee" rows={report.usageByEmployee} rowKey={r => r.name} pageSize={10}
-              empty="No credits used in this period."
-              columns={[
-                { label: 'Employee', render: r => <Person r={r} /> },
-                { label: 'Credits', align: 'right', render: r => r.credits },
-                { label: 'Courses', align: 'right', render: r => r.courses.length },
-              ]} />
-          </div>
-
-          <ReportTable id="us-h" title="Credit usage" rows={report.usage} rowKey={(r, i) => i} pageSize={PAGE_SIZE}
-            empty="No credits used in this period."
-            columns={[
-              { label: 'Date', className: s.nowrap, render: r => dateLabel(r.usedAt) },
-              { label: 'Employee', render: r => <Person r={r} /> },
-              { label: 'Course', render: r => r.course },
-              { label: 'Credits', align: 'right', render: () => 1 },
+              { label: 'Order', className: s.nowrap, render: r => r.orderNo || '—' },
+              { label: 'Date', className: s.nowrap, render: r => dateLabel(r.date) },
+              { label: 'Item', className: s.nameCell, render: r => <>{r.item}{r.detail && <span className={s.subText}>{r.detail}</span>}</> },
+              { label: 'Price', align: 'right', render: r => <strong>{money(r.amount)}</strong> },
+              { label: 'Payment', render: r => methodLabel(r.gateway) },
+              { label: 'Status', render: r => <Badge tone={STATUS_TONE[r.status] || 'info'} label={ORDER_STATUS[r.status] || r.status} /> },
+              { label: 'Invoice', className: s.nowrap, render: r => r.invoiceNo || <span className={s.subText}>No invoice</span> },
             ]} />
 
           <ReportTable id="in-h" title="Invoices" rows={report.invoices} rowKey={r => r.id} pageSize={PAGE_SIZE}
@@ -127,7 +83,7 @@ export default function PurchasesReport() {
             columns={[
               { label: 'Invoice', className: s.nowrap, render: r => <Link href={`/storeowner/invoices/${r.id}`} className={s.linkBtn}>{r.invoiceNo}</Link> },
               { label: 'Date', className: s.nowrap, render: r => dateLabel(r.date) },
-              { label: 'Package', render: r => r.package },
+              { label: 'Item', render: r => r.item },
               { label: 'Subtotal', align: 'right', render: r => money(r.subTotal) },
               { label: 'Discount', align: 'right', render: r => (r.discount ? `− ${money(r.discount)}` : '—') },
               { label: 'Tax', align: 'right', render: r => (r.tax ? money(r.tax) : '—') },
@@ -137,26 +93,10 @@ export default function PurchasesReport() {
             ]}
             footer={missing.length > 0 && (
               <p className={s.note}>
-                {missing.length} paid order{missing.length === 1 ? ' has' : 's have'} no invoice: {missing.map(o => `${o.package} · ${money(o.amount)} on ${dateLabel(o.date)}`).join('; ')}.
+                {missing.length} paid order{missing.length === 1 ? ' has' : 's have'} no invoice: {missing.map(o => `${o.item} · ${money(o.amount)} on ${dateLabel(o.date)}`).join('; ')}.
               </p>
             )} />
 
-          <ReportTable id="or-h" title="Orders" rows={report.orders} rowKey={r => r.id} pageSize={PAGE_SIZE}
-            empty="No orders in this period."
-            columns={[
-              { label: 'Date', className: s.nowrap, render: r => dateLabel(r.date) },
-              { label: 'Package', className: s.nameCell, render: r => r.package },
-              { label: 'Credits', align: 'right', render: r => orDash(r.credits) },
-              { label: 'Amount', align: 'right', render: r => money(r.amount) },
-              { label: 'Payment', render: r => methodLabel(r.gateway) },
-              { label: 'Status', render: r => <Badge tone={STATUS_TONE[r.status] || 'info'} label={ORDER_STATUS[r.status] || r.status} /> },
-              { label: 'Invoice', className: s.nowrap, render: r => r.invoiceNo || <span className={s.subText}>No invoice</span> },
-            ]} />
-
-          <section className={s.card} aria-labelledby="pr-h">
-            <h2 id="pr-h" className={s.cardTitle}>How credits are counted</h2>
-            <ul className={s.rulesList}>{RULES_TEXT.map(x => <li key={x}>{x}</li>)}</ul>
-          </section>
         </div>
       )}
     </div>

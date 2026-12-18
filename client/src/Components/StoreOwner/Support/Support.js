@@ -13,13 +13,6 @@ import { formatDate } from '../../../lib/dateFormat';
 
 // ── Helpers ──────────────────────────────────────────────────────
 
-function formatDate(iso) {
-  if (!iso) return '—';
-  try {
-    return formatDate(iso);
-  } catch { return '—'; }
-}
-
 
 // ── Icons ─────────────────────────────────────────────────────────
 const ChevronDown = () => (

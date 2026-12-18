@@ -131,7 +131,7 @@ const testResultsReport = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
-// GET /org-report/purchases?from=&to= — credits bought / used / remaining, invoices
+// GET /org-report/purchases?from=&to= — the organization's orders (with their prices) and invoices
 const purchasesReport = async (req, res, next) => {
   try {
     const from = param(req.query.from), to = param(req.query.to);

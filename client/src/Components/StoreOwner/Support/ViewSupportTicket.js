@@ -17,13 +17,6 @@ const BackArrow = (
   </svg>
 );
 
-function formatDate(iso) {
-  if (!iso) return '—';
-  try {
-    return formatDate(iso);
-  } catch { return '—'; }
-}
-
 function formatDateTime(iso) {
   if (!iso) return '—';
   try {
