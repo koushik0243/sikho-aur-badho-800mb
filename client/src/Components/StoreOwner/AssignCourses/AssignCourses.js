@@ -349,11 +349,6 @@ export default function AssignCoursesPage() {
     });
   }
 
-  function formatDate(dateStr) {
-    if (!dateStr) return '—';
-    return formatDate(dateStr);
-  }
-
   const totalLearnerPages  = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
   const pagedLearnerGroups = groups;
   const idsOnPage          = groups.flatMap(recordIdsOf);

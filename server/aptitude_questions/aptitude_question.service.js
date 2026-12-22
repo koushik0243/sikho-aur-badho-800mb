@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import OpenAI from 'openai';
+import { makeOpenAI } from '../openai_usage/openai_client.js';
 import AptitudeQuestion from './aptitude_question.model.js';
 import Course from '../courses/course.model.js';
 import { getCourseTranscripts, limitTranscript } from '../topics/topic.transcript.js';
@@ -46,7 +46,7 @@ export const generateAndSaveQuestions = async ({ courseId, courseTitle, courseDe
     throw err;
   }
 
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const client = makeOpenAI();
 
   const contentSection = [
     courseTitle ? `Course: ${courseTitle}` : '',

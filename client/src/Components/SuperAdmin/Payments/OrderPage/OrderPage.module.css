@@ -77,10 +77,13 @@
 /* The summary stays in view beside the step cards while the page scrolls; when it is taller than
    the screen it scrolls inside itself, so every part of it can still be reached. */
 .aside {
-  position: sticky; top: 74px; align-self: start; /* 58px top bar + 16px */
-  max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain;
+  /* 58px top bar + 16px; --bar is the height of the red "credits expired" bar above the header (0 when it isn't shown) */
+  position: sticky; top: calc(74px + var(--bar, 0px)); align-self: start;
+  max-height: calc(100vh - 90px - var(--bar, 0px)); overflow-y: auto; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: 10px; min-width: 0;
 }
+/* Parts keep their full height and the aside scrolls, instead of squeezing the summary card (which clipped the Cancel button). */
+.aside > * { flex-shrink: 0; }
 
 /* ── Step cards ─────────────────────────────────────────────────────── */
 .card {

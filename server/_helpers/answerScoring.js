@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import { makeOpenAI } from '../openai_usage/openai_client.js';
 
 // Scores one spoken / typed answer of a chapter quiz or the aptitude test (QA C19/D12).
 // The model judges the meaning against the question and its expected answer. An answer that
@@ -10,7 +10,7 @@ import OpenAI from 'openai';
 // contradict the expected answer), so it uses the stronger model; override with ANSWER_JUDGE_MODEL.
 const MODEL = process.env.ANSWER_JUDGE_MODEL || 'gpt-4o';
 let client = null;
-const openai = () => (client ??= new OpenAI({ apiKey: process.env.OPENAI_API_KEY }));
+const openai = () => (client ??= makeOpenAI());
 
 const ROLE = {
   quiz: 'You are a quiz evaluator.',
@@ -65,6 +65,57 @@ export function judgementPrompt({ questionText, expectedAnswer, userAnswer }) {
     + 'Return JSON: {"on_topic": <true|false>, "points": [{"point": "<key idea>", "status": "covered|partial|missing|contradicted"}], "contradicts_expected": <true|false>, "feedback": "<Hindi>"}';
 }
 
+// ── Fallback when the AI judge can't be reached (no credits, no key, network, bad reply) ──
+// Compares the key words of the expected answer with the student's answer, so a right or
+// partly right answer still gets marks instead of 0. It matches words, not meaning, so it is
+// only a stand-in — the AI judgement is used whenever it is available.
+const STOP_WORDS = new Set((
+  'the a an is are was were be been of to in on at for and or but with by from as it this that these those you your i we they he she '
+  + 'है हैं था थी थे हो होता होती होते का की के को में से पर और या कि जो यह वह ये वे एक भी तो ही नहीं करना करता करती करते कर रहा रही रहे जा सकता सकती सकते'
+).split(/\s+/));
+
+/** Lower-case words (letters, marks and digits in any script) without filler words. */
+export function keyWords(text) {
+  const words = String(text || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  return [...new Set(words.filter(w => w.length >= 2 && !STOP_WORDS.has(w)))];
+}
+
+// Same word, or the same stem (so "shopping" matches "shop", "खरीदना" matches "खरीदने").
+function sameWord(a, b) {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (short.length < 4) return false;
+  let i = 0;
+  while (i < short.length && short[i] === long[i]) i += 1;
+  return i >= 4 && i >= Math.ceil(short.length * 0.75);
+}
+
+/**
+ * Marks from word overlap: the share of the expected answer's key words found in the student's
+ * answer, as a share of maxScore (one decimal). 85% or more counts as the full answer.
+ * No expected answer to compare with → null (can't be judged this way).
+ * @returns {{ score: number, matched: number, total: number } | null}
+ */
+export function scoreByOverlap({ expectedAnswer, userAnswer, maxScore }) {
+  const expected = keyWords(expectedAnswer);
+  if (!expected.length) return null;
+  const given = keyWords(userAnswer);
+  const matched = expected.filter(w => given.some(g => sameWord(w, g))).length;
+  const share = matched / expected.length;
+  const score = share >= 0.85 ? maxScore : Math.round(share * maxScore * 10) / 10;
+  return { score, matched, total: expected.length };
+}
+
+function fallbackResult({ expectedAnswer, userAnswer, maxScore }) {
+  const r = scoreByOverlap({ expectedAnswer, userAnswer, maxScore });
+  if (!r) return { score: 0, feedback: 'Evaluation unavailable.' };
+  const pct = Math.round((r.matched / r.total) * 100);
+  const feedback = r.matched === 0
+    ? 'स्वचालित जाँच: उत्तर में अपेक्षित उत्तर के मुख्य शब्द नहीं मिले।'
+    : `स्वचालित जाँच: अपेक्षित उत्तर के मुख्य शब्दों में से ${pct}% आपके उत्तर में मिले।`;
+  return { score: r.score, feedback };
+}
+
 /**
  * @param {{ kind: 'quiz'|'aptitude', questionText: string, expectedAnswer?: string, userAnswer: string, maxScore: number }} input
  * @returns {Promise<{ score: number, feedback: string }>}
@@ -88,7 +139,9 @@ export async function scoreAnswer({ kind, questionText, expectedAnswer = '', use
     });
     const parsed = JSON.parse(res.choices[0].message.content);
     return { score: scoreFromJudgement(parsed, maxScore), feedback: String(parsed.feedback || '').slice(0, 300) };
-  } catch {
-    return { score: 0, feedback: 'Evaluation unavailable.' };
+  } catch (error) {
+    // Never silent: the reason (e.g. 429 credit_balance_exhausted, 401 bad key) is what to fix.
+    console.error(`[answerScoring] AI judge failed (${error?.status || ''} ${error?.code || error?.name || ''}): ${String(error?.message || '').slice(0, 200)} — using word-match fallback`);
+    return fallbackResult({ expectedAnswer, userAnswer, maxScore });
   }
 }

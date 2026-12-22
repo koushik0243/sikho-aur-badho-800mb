@@ -68,9 +68,9 @@
   display: flex;
   flex-direction: row;
   position: fixed;
-  top: 58px;
+  top: calc(58px + var(--bar, 0px));
   left: 0;
-  height: calc(100vh - 58px);
+  height: calc(100vh - 58px - var(--bar, 0px));
   z-index: 20;
   background: #188985;
   overflow-y: auto;
@@ -297,7 +297,7 @@
 /* ─── Topbar ───────────────────────────────────────────────────── */
 .topbar {
   position: fixed;
-  top: 0;
+  top: var(--bar, 0px);
   left: 0;
   right: 0;
   height: 58px;
@@ -723,7 +723,7 @@
 /* ─── Main area ────────────────────────────────────────────────── */
 .main {
   margin-left: 64px; /* collapsed: only icon strip */
-  padding-top: 58px;
+  padding-top: calc(58px + var(--bar, 0px));
   flex: 1;
   min-width: 0;
   display: flex;
@@ -813,7 +813,7 @@
   .backdrop {
     display: block;
     position: fixed;
-    inset: 58px 0 0 0;
+    inset: calc(58px + var(--bar, 0px)) 0 0 0;
     background: rgba(15, 23, 23, 0.4);
     z-index: 15;
   }
@@ -907,3 +907,15 @@ a.navItem:focus-visible { outline: 2px solid #0b7b7b; outline-offset: -2px; }
 /* Long sub-menu labels wrap instead of being cut off ("Course Builder", QA A14). */
 .navItem { white-space: normal; line-height: 1.25; min-width: 0; }
 .navItem > :not(.navItemIcon) { min-width: 0; overflow-wrap: anywhere; }
+
+/* ─── Credits expired bar: above the header, white text on red (--bar shifts the fixed header, sidebar and content down) ─── */
+.shell[data-credits-expired='true'] { --bar: 40px; }
+.expiredBar {
+  position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 40;
+  display: flex; align-items: center; justify-content: center; gap: 6px 14px;
+  padding: 0 16px; background: #b91c1c; color: #fff; text-decoration: none; overflow: hidden; white-space: nowrap;
+}
+.expiredBar strong, .expiredBar span { color: #fff !important; }
+.expiredBar strong { font-size: 15px; font-weight: 800; letter-spacing: 0.5px; text-transform: uppercase; }
+.expiredBar span { font-size: 14px !important; overflow: hidden; text-overflow: ellipsis; }
+.expiredBar:hover { background: #991b1b; }

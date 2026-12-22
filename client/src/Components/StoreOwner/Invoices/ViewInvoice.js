@@ -68,6 +68,18 @@ export default function ViewInvoice() {
     finally { setGenerating(false); }
   }
 
+  // "View Invoice": the PDF opens in a new tab. The tab is opened in the click itself (a tab
+  // opened after the PDF is built would be blocked as a pop-up) and filled when the PDF is ready.
+  async function handleViewPDF() {
+    if (!inv) return;
+    const tab = window.open('', '_blank');
+    if (!tab) return handleDownloadPDF(false);   // pop-ups blocked: download instead
+    setGenerating(true);
+    try { await generateInvoicePDF(inv, { paymentMethodLabel, viewIn: tab }); }
+    catch (err) { tab.close(); throw err; }
+    finally { setGenerating(false); }
+  }
+
   if (loading) return <p className={vp.loadingText}>Loading…</p>;
   if (!inv?._id) return (
     <>
@@ -128,6 +140,11 @@ export default function ViewInvoice() {
                 {generating ? 'Generating…' : 'Credit note PDF'}
               </button>
             )}
+            <button type="button" className={vp.btnPDF} onClick={handleViewPDF} disabled={generating || !issued}
+              title={issued ? undefined : 'The invoice PDF is available once the payment is received and the invoice is issued.'}>
+              <PdfIcon />
+              View Invoice
+            </button>
             <button type="button" className={vp.btnPDF} onClick={() => handleDownloadPDF(false)} disabled={generating || !issued}
               title={issued ? undefined : 'The invoice PDF is available once the payment is received and the invoice is issued.'}>
               <PdfIcon />

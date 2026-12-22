@@ -65,6 +65,43 @@ async function courseDetail(db, learnerId, courseId) {
 }
 
 /**
+ * Time the learner spent, from what the app records: seconds of lesson video watched per
+ * chapter (progress.watchedSeconds — credited watch time, never more than real time) and
+ * seconds taken per quiz attempt (quiz_attempts.timeTakenSec, null on attempts from before
+ * it was saved — those are left out of the totals and averages).
+ * @returns {Promise<{ watchByChapter: Map<string, number>, quizByChapter: Map<string, number>, quizByTopic: Map<string, { total: number, timed: number, last: number | null }> }>}
+ */
+async function timeSpent(db, learnerId, courseIds) {
+  const userId = new ObjectId(learnerId);
+  const cIds = courseIds.map(id => new ObjectId(id));
+  const [progress, attempts] = await Promise.all([
+    db.collection('progresses').find({ userId, courseId: { $in: cIds }, watchedSeconds: { $gt: 0 } }).project({ topicId: 1, watchedSeconds: 1 }).toArray(),
+    db.collection('quiz_attempts').find({ userId, courseId: { $in: cIds }, status: { $ne: 'pending' } })
+      .project({ topicId: 1, chapterId: 1, timeTakenSec: 1, createdAt: 1 }).sort({ createdAt: 1 }).toArray(),
+  ]);
+  const topics = progress.length
+    ? await db.collection('topics').find({ _id: { $in: progress.map(p => p.topicId) } }).project({ chapterId: 1 }).toArray()
+    : [];
+  const chapterOfTopic = new Map(topics.map(tp => [oid(tp._id), oid(tp.chapterId)]));
+  const watchByChapter = new Map();
+  progress.forEach(p => {
+    const ch = chapterOfTopic.get(oid(p.topicId));
+    if (ch) watchByChapter.set(ch, (watchByChapter.get(ch) || 0) + (Number(p.watchedSeconds) || 0));
+  });
+  const quizByChapter = new Map();
+  const quizByTopic = new Map();
+  attempts.forEach(a => {
+    const sec = Number(a.timeTakenSec);
+    if (!Number.isFinite(sec) || a.timeTakenSec === null || sec < 0) return;
+    quizByChapter.set(oid(a.chapterId), (quizByChapter.get(oid(a.chapterId)) || 0) + sec);
+    const q = quizByTopic.get(oid(a.topicId)) || { total: 0, timed: 0, last: null };
+    q.total += sec; q.timed += 1; q.last = sec;
+    quizByTopic.set(oid(a.topicId), q);
+  });
+  return { watchByChapter, quizByChapter, quizByTopic };
+}
+
+/**
  * One learner, for the super admin: who they are, and per enrolled course the
  * progress / status (as on the Trainees report), chapters and best quiz scores.
  * Reuses the Trainees report's enrollments (status incl. dropout, last activity,
@@ -90,6 +127,7 @@ export async function getTraineeDetailReport({ learnerId, courseId = null }) {
     one ? courseDetail(db, learnerId, one) : null,
   ]);
 
+  const time = await timeSpent(db, learnerId, progress.courses.map(c => c.courseId));
   const enrollment = new Map(rows.map(r => [r.courseId, r]));
   const courses = progress.courses.map(c => {
     const r = enrollment.get(c.courseId);
@@ -150,8 +188,13 @@ export async function getTraineeDetailReport({ learnerId, courseId = null }) {
       courseId: c.courseId, course: c.course, chapterId: c.chapterId, chapter: c.chapter, order: c.order,
       lessons: c.lessons, lessonsDone: c.lessonsDone, quizzes: c.quizzes, quizPassed: c.quizPassed,
       attempts: c.attempts, bestScore: c.bestScore, progress: c.progress, status: c.status, result: c.result,
+      watchSec: time.watchByChapter.get(c.chapterId) || 0,
+      quizSec: time.quizByChapter.get(c.chapterId) || 0,
     })),
-    tests: progress.tests,
+    tests: progress.tests.map(q => {
+      const tm = time.quizByTopic.get(q.topicId);
+      return { ...q, timedAttempts: tm?.timed || 0, totalSec: tm?.total || 0, avgSec: tm?.timed ? Math.round(tm.total / tm.timed) : null, lastSec: tm?.last ?? null };
+    }),
     course, // null = every course
     generatedAt: new Date(),
   };

@@ -99,3 +99,13 @@ export function revenueSeries(report, view) {
   if (view === 'daily') return (report.daily || []).map(d => ({ ...d, label: dayLabel(d.key), shortLabel: dayLabel(d.key, true) }));
   return (report.monthly || []).map(m => ({ ...m, label: monthLabel(m.key), shortLabel: monthLabel(m.key, true) }));
 }
+
+/** Seconds as "1h 05m", "4m 12s" or "35s"; "—" when there is no time recorded. */
+export function durationText(seconds) {
+  const total = Math.round(Number(seconds));
+  if (!Number.isFinite(total) || total <= 0) return '—';
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), sec = total % 60;
+  if (h) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m) return `${m}m ${String(sec).padStart(2, '0')}s`;
+  return `${sec}s`;
+}

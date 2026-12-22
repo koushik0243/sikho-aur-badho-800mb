@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import OpenAI from 'openai';
+import { makeOpenAI } from '../openai_usage/openai_client.js';
 import QuizQuestion from './quiz_question.model.js';
 import Topic from '../topics/topic.model.js';
 import Course from '../courses/course.model.js';
@@ -108,7 +108,7 @@ export const generateAndSaveQuestions = async ({ courseId, chapterId, quizId, le
     contentSection = `LESSON CONTENT:\n"""\n${lines}\n"""`;
   }
 
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const client = makeOpenAI();
 
   // 50 questions (20 beginner, 20 intermediate, 10 advanced), in Hindi whatever language
   // the lesson video was spoken in (see _helpers/qaHindi.js).

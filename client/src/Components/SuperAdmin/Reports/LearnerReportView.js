@@ -5,7 +5,7 @@ import Link from 'next/link';
 import apiServiceHandler from '../../../service/apiService';
 import { ReportTable, ShareCell, Badge } from './ReportParts';
 import ExpiredCoursesTable from '../../ExpiredCourses/ExpiredCoursesTable';
-import { dateLabel } from './reportFormat';
+import { dateLabel, durationText } from './reportFormat';
 import { TRAINEE_STATUS, percentText } from './traineeData';
 import { CHAPTER_STATUS, QUIZ_RESULT } from '../../StoreOwner/Reports/employeeProgressData';
 import s from './Report.module.css';
@@ -189,13 +189,15 @@ export default function LearnerReportBody({ report, learnerId, quizResultPath = 
           ...(manyCourses ? [{ label: 'Course', render: c => c.course }] : []),
           { label: 'Chapter', className: s.nameCell, render: c => c.chapter },
           { label: 'Lessons', align: 'right', render: c => (c.lessons ? `${c.lessonsDone}/${c.lessons}` : '—') },
+          { label: 'Time on lessons', align: 'right', className: s.nowrap, render: c => durationText(c.watchSec) },
+          { label: 'Time on quiz', align: 'right', className: s.nowrap, render: c => durationText(c.quizSec) },
           { label: 'Quiz', render: c => <QuizResult result={c.result} /> },
           { label: 'Best score', align: 'right', render: c => (c.bestScore === null ? '—' : `${c.bestScore}%`) },
           { label: 'Attempts', align: 'right', render: c => (c.quizzes ? c.attempts : '—') },
           { label: 'Progress', render: c => <ShareCell share={c.progress} /> },
           { label: 'Status', className: s.nowrap, render: c => <StatusText status={c.status} /> },
         ]}
-        footer={<p className={s.note}>A chapter is completed when every lesson video is watched and every chapter quiz is passed. Best score = the highest quiz score in the chapter.</p>} />
+        footer={<p className={s.note}>A chapter is completed when every lesson video is watched and every chapter quiz is passed. Best score = the highest quiz score in the chapter. Time on lessons = lesson video time actually watched; time on quiz = total time taken across the quiz attempts in the chapter that recorded it.</p>} />
 
       <ReportTable id="qz-h" title="Quiz results" rows={report.tests} rowKey={q => q.topicId} pageSize={25}
         empty="No quiz attempts yet."
@@ -205,13 +207,16 @@ export default function LearnerReportBody({ report, learnerId, quizResultPath = 
             : q.quiz) },
           { label: 'Chapter', render: q => <>{q.chapter}{manyCourses && <span className={s.subText}>{q.course}</span>}</> },
           { label: 'Attempts', align: 'right', render: q => q.attempts },
+          { label: 'Time taken (last)', align: 'right', className: s.nowrap, render: q => durationText(q.lastSec) },
+          { label: 'Avg time', align: 'right', className: s.nowrap, render: q => durationText(q.avgSec) },
+          { label: 'Total time', align: 'right', className: s.nowrap, render: q => durationText(q.totalSec) },
           { label: 'Best', align: 'right', render: q => `${q.bestScore}%` },
           { label: 'Last', align: 'right', render: q => `${q.lastScore}%` },
           { label: 'Pass mark', align: 'right', render: q => percentText(q.passMark) },
           { label: 'Result', render: q => <QuizResult result={q.passed ? 'passed' : 'failed'} /> },
           { label: 'Last attempt', className: s.nowrap, render: q => dateLabel(q.lastAt) },
         ]}
-        footer={<p className={s.note}>One row per quiz taken. Passed shows once any attempt reached the pass mark.</p>} />
+        footer={<p className={s.note}>One row per quiz taken. Passed shows once any attempt reached the pass mark. Times come from the attempts that recorded them (older attempts have none).</p>} />
 
       {course && (
         <ReportTable id="asg-h" title="Assignments" rows={assignments} rowKey={a => a.topicId} pageSize={25}

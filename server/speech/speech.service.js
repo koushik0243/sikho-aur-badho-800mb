@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import { makeOpenAI } from '../openai_usage/openai_client.js';
 import { toFile } from 'openai';
 
 const MAX_AUDIO_BYTES = 24 * 1024 * 1024;
@@ -182,7 +182,7 @@ export const transcribeAudioBuffer = async (buffer, mimetype = 'audio/webm', opt
     throw err;
   }
 
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 30 * 1000 });
+  const client = makeOpenAI({ timeout: 30 * 1000 });
   const asFile = () => toFile(buffer, `recording.${extensionFor(mimetype)}`, { type: mimetype });
 
   // First choice: the GPT-4o transcription model, which writes each language in its own

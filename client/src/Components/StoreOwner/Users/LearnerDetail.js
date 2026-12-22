@@ -68,9 +68,9 @@ export default function LearnerDetailPage() {
     return name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   }
 
-  function formatDate(dateStr) {
-    if (!dateStr) return null;
-    return formatDate(dateStr);
+  // Empty or invalid → null, so the callers can show their own dash.
+  function dateText(dateStr) {
+    return formatDate(dateStr, null);
   }
 
   function fmtDuration(hr, min) {
@@ -161,7 +161,7 @@ export default function LearnerDetailPage() {
                 </div>
                 <div className={vp.sectionRow}>
                   <span className={vp.sectionLabel}>Date of Birth</span>
-                  <span className={vp.sectionValue}>{formatDate(learner.dob) || '—'}</span>
+                  <span className={vp.sectionValue}>{dateText(learner.dob) || '—'}</span>
                 </div>
                 <div className={vp.sectionRow}>
                   <span className={vp.sectionLabel}>Gender</span>
@@ -198,7 +198,7 @@ export default function LearnerDetailPage() {
                 </div>
                 <div className={vp.sectionRow}>
                   <span className={vp.sectionLabel}>Access Start</span>
-                  <span className={vp.sectionValue}>{formatDate(learner.access_start) || '—'}</span>
+                  <span className={vp.sectionValue}>{dateText(learner.access_start) || '—'}</span>
                 </div>
                 <div className={vp.sectionRow}>
                   <span className={vp.sectionLabel}>Account Status</span>
@@ -242,7 +242,7 @@ export default function LearnerDetailPage() {
                                 {a.status || 'active'}
                               </span>
                               {duration && <span className={s.courseDurationBadge}>{duration}</span>}
-                              <span className={s.courseDetailDate}>Assigned {formatDate(a.attemptedAt || a.createdAt) || '—'}</span>
+                              <span className={s.courseDetailDate}>Assigned {dateText(a.attemptedAt || a.createdAt) || '—'}</span>
                               {a.access?.label && (
                                 <span className={`${s.courseAccess} ${a.access.state === 'expired' ? s.courseAccessExpired : a.access.state === 'soon' ? s.courseAccessSoon : ''}`}>
                                   {a.access.state === 'expired' ? `Access expired on ${a.access.date}` : `Access: ${a.access.label}`}

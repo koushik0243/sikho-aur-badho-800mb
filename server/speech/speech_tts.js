@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import { makeOpenAI } from '../openai_usage/openai_client.js';
 
 // Text to natural speech for the learner "Read aloud" / "Read back" buttons. The browser's own
 // voices sound robotic; a neural voice from the speech model reads English and Hindi like a
@@ -23,7 +23,7 @@ export function ttsInput(text) {
 export async function speakText(text, { client } = {}) {
   const input = ttsInput(text);
   if (!client && !process.env.OPENAI_API_KEY) throw Object.assign(new Error('Voice reading is not configured.'), { statusCode: 503 });
-  const openai = client || new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 30 * 1000 });
+  const openai = client || makeOpenAI({ timeout: 30 * 1000 });
   const res = await openai.audio.speech.create({
     model: MODEL(), voice: VOICE(), input, instructions: STYLE, response_format: 'mp3',
   });

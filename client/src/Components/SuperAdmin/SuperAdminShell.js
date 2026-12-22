@@ -9,6 +9,7 @@ import { selectUser, selectUserType, selectAuthReady, selectIsAuthenticated, cle
 // Only super admin accounts may use these pages; anyone else is sent to their own dashboard.
 const ACCOUNT_TYPE = 'superadmin';
 import useAuthGuard from '../../hooks/useAuthGuard';
+import apiServiceHandler from '../../service/apiService';
 import { signOut, loginPath } from '../../utils/authSession';
 import NotificationBell from '../NotificationBell/NotificationBell';
 import s from "./SuperAdminShell.module.css";
@@ -244,6 +245,14 @@ const SECTIONS = [
         id: 'audit-log', label: 'Audit Log', path: '/superadmin/audit-log',
         icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z" /><path fillRule="evenodd" d="M4 5a2 2 0 012-2 3 3 0 003 3h2a3 3 0 003-3 2 2 0 012 2v11a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm9.707 5.707a1 1 0 00-1.414-1.414L9 12.586l-1.293-1.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>,
       },
+      {
+        id: 'openai-credits', label: 'OpenAI Credits', path: '/superadmin/openai-credits',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M8.433 7.418c.155-.103.346-.196.567-.267v1.698a2.305 2.305 0 01-.567-.267C8.07 8.34 8 8.114 8 8c0-.114.07-.34.433-.582zM11 12.849v-1.698c.22.071.412.164.567.267.364.243.433.468.433.582 0 .114-.07.34-.433.582a2.305 2.305 0 01-.567.267z" /><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-13a1 1 0 10-2 0v.092a4.535 4.535 0 00-1.676.662C6.602 6.234 6 7.009 6 8c0 .99.602 1.765 1.324 2.246.48.32 1.054.545 1.676.662v1.941c-.391-.127-.68-.317-.843-.504a1 1 0 10-1.51 1.31c.562.649 1.413 1.076 2.353 1.253V15a1 1 0 102 0v-.092a4.535 4.535 0 001.676-.662C13.398 13.766 14 12.991 14 12c0-.99-.602-1.765-1.324-2.246A4.535 4.535 0 0011 9.092V7.151c.391.127.68.317.843.504a1 1 0 101.511-1.31c-.563-.649-1.413-1.076-2.354-1.253V5z" clipRule="evenodd" /></svg>,
+      },
+      {
+        id: 'openai-credits-list', label: 'OpenAI Credits List', path: '/superadmin/openai-credits-list',
+        icon: <svg viewBox="0 0 20 20" fill="currentColor"><path d="M8.433 7.418c.155-.103.346-.196.567-.267v1.698a2.305 2.305 0 01-.567-.267C8.07 8.34 8 8.114 8 8c0-.114.07-.34.433-.582zM11 12.849v-1.698c.22.071.412.164.567.267.364.243.433.468.433.582 0 .114-.07.34-.433.582a2.305 2.305 0 01-.567.267z" /><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-13a1 1 0 10-2 0v.092a4.535 4.535 0 00-1.676.662C6.602 6.234 6 7.009 6 8c0 .99.602 1.765 1.324 2.246.48.32 1.054.545 1.676.662v1.941c-.391-.127-.68-.317-.843-.504a1 1 0 10-1.51 1.31c.562.649 1.413 1.076 2.353 1.253V15a1 1 0 102 0v-.092a4.535 4.535 0 001.676-.662C13.398 13.766 14 12.991 14 12c0-.99-.602-1.765-1.324-2.246A4.535 4.535 0 0011 9.092V7.151c.391.127.68.317.843.504a1 1 0 101.511-1.31c-.563-.649-1.413-1.076-2.354-1.253V5z" clipRule="evenodd" /></svg>,
+      },
     ],
   },
 ];
@@ -351,6 +360,22 @@ export default function SuperAdminShell({ children, activeSection: pageSection =
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
 
+  // OpenAI credits used up (everything added has been billed): a red bar above the header on
+  // every super admin page. Super admin only — this shell is never shown to the other accounts.
+  const [creditsExpired, setCreditsExpired] = useState(false);
+  const isSuperAdmin = authReady && isAuthed && accountType === ACCOUNT_TYPE;
+  useEffect(() => {
+    if (!isSuperAdmin) return undefined;
+    let cancelled = false;
+    apiServiceHandler('GET', 'openai-usage/credits?page=1&limit=1')
+      .then(res => {
+        const sum = res?.summary;
+        if (!cancelled) setCreditsExpired(Boolean(sum?.spendKnown && sum.addedUsd > 0 && sum.addedUsd <= sum.spentUsd));
+      })
+      .catch(() => { if (!cancelled) setCreditsExpired(false); });
+    return () => { cancelled = true; };
+  }, [isSuperAdmin]);
+
   function closeMobileMenu() {
     setMobileMenuOpen(false);
     setPanelOpen(false);
@@ -406,7 +431,13 @@ export default function SuperAdminShell({ children, activeSection: pageSection =
   const currentPageLabel = activeItem?.label || UNLISTED_PAGES[activeSection]?.label || 'Dashboard';
 
   return (
-    <div className={s.shell} data-superadmin="true">
+    <div className={s.shell} data-superadmin="true" data-credits-expired={creditsExpired ? 'true' : undefined}>
+      {creditsExpired && (
+        <Link href="/superadmin/openai-credits" className={s.expiredBar} role="alert">
+          <strong>Expired</strong>
+          <span>OpenAI credits are used up. AI features will stop working until credits are added.</span>
+        </Link>
+      )}
       {/* ── Sidebar ── */}
       <aside className={`${s.sidebar}${mobileMenuOpen ? ` ${s.sidebarMobileOpen}` : ''}`}>
         {/* Left icon strip */}

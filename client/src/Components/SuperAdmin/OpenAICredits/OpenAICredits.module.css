@@ -1,0 +1,44 @@
+/* Super admin → OpenAI Credits. Table, toolbar and pagination reuse AuditLog.module.css
+   (merged in the component); this adds the summary tiles, the alert and the balance form.
+   globals.css forces 15px on every element, so smaller text uses doubled classes. */
+
+.alert.alert { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 16px; padding: 12px 16px; border-radius: 10px; font-size: 14px !important; line-height: 1.45; }
+.alertBad.alertBad { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.alertWarn.alertWarn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.alert strong { font-weight: 700; }
+
+.tiles { display: grid; grid-template-columns: minmax(0, 340px); gap: 14px; margin-bottom: 18px; }
+.tile { background: #fff; border: 1px solid #e2eaea; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.tileHero { background: linear-gradient(135deg, #0b7b7b, #0f9a8f); border-color: transparent; color: #fff; }
+.tileLabel.tileLabel { font-size: 12px !important; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #6b7280; }
+.tileHero .tileLabel.tileLabel { color: rgba(255, 255, 255, 0.85); }
+.tileValue.tileValue { font-size: 26px !important; font-weight: 800; color: #12302f; line-height: 1.15; }
+.tileHero .tileValue.tileValue { color: #fff; }
+.tileSub.tileSub { font-size: 12.5px !important; color: #6b7280; }
+.tileHero .tileSub.tileSub { color: rgba(255, 255, 255, 0.85); }
+
+.balanceCard { margin-bottom: 18px; padding: 14px 16px; }
+.balanceForm { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.balanceField { display: flex; flex-direction: column; gap: 3px; }
+.balanceField span { font-size: 11.5px !important; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.4px; }
+.balanceInput.balanceInput { height: 38px; width: 160px; padding: 0 10px; border: 1.5px solid #e2e9ec; border-radius: 9px; font-size: 14px !important; outline: none; }
+.balanceInput.balanceInput:focus { border-color: #0b7b7b; box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.12); }
+.saveBtn.saveBtn { height: 38px; padding: 0 16px; border: 0; border-radius: 9px; background: #0b7b7b; color: #fff; font-size: 13.5px !important; font-weight: 700; cursor: pointer; }
+.saveBtn.saveBtn:disabled { opacity: 0.6; cursor: not-allowed; }
+.hint.hint { margin: 8px 0 0; color: #6b7280; font-size: 12.5px !important; line-height: 1.5; }
+.cardHead { margin: 0 0 10px; font-size: 15px; font-weight: 700; color: #12302f; }
+.usageHead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.usageHead .cardHead { margin: 0; }
+.periodSelect.periodSelect { height: 38px; padding: 0 10px; border: 1.5px solid #e2e9ec; border-radius: 9px; background: #fff; color: #12302f; font-size: 14px !important; outline: none; cursor: pointer; }
+.periodSelect.periodSelect:focus-visible { border-color: #0b7b7b; box-shadow: 0 0 0 3px rgba(11, 123, 123, 0.12); }
+.errText.errText { display: block; color: #b91c1c; font-size: 12px !important; overflow-wrap: anywhere; max-width: 360px; }
+.num { text-align: right; white-space: nowrap; }
+
+.remainBox { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; padding: 14px 16px; border-radius: 12px; background: #f0f8f8; border: 1px solid #cfe5e5; }
+.remainValue.remainValue { font-size: 30px !important; font-weight: 800; color: #0b6767; line-height: 1.1; }
+
+/* Credits remaining turns red once OpenAI has billed as much as (or more than) the credits added. */
+.tile.tileDanger { background: linear-gradient(135deg, #b91c1c, #dc2626); }
+.remainBox.remainDanger { background: #b91c1c; border-color: #991b1b; }
+.remainDanger .tileLabel.tileLabel, .remainDanger .remainValue.remainValue, .remainDanger .tileSub.tileSub { color: #fff; }
+

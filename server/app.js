@@ -78,6 +78,7 @@ import adminDashboardRouter from './admin_dashboard/admin_dashboard.controller.j
 import activityLogRouter from './activity_log/activity_log.controller.js';
 import settingRouter from './settings/setting.controller.js';
 import auditLogRouter from './audit_log/audit_log.controller.js';
+import openaiUsageRouter from './openai_usage/openai_usage.controller.js';
 import { auditTrail } from './audit_log/audit_log.middleware.js';
 import { trustProxySetting } from './_helpers/clientIp.js';
 import notificationRouter from './notifications/notification.controller.js';
@@ -193,6 +194,7 @@ app.use('/signup', organizationSignupRouter);
 app.use('/org-dashboard', protect, allowAccounts({ read: [SUPERADMIN, STORE_OWNER], write: [STORE_OWNER] }), orgDashboardRouter);
 app.use('/admin-dashboard', protect, requireSuperAdmin, adminDashboardRouter);
 app.use('/audit-log', protect, requireSuperAdmin, auditLogRouter);
+app.use('/openai-usage', protect, requireSuperAdmin, openaiUsageRouter);
 app.use('/activity-log', protect, allowAccounts({ read: ALL_ACCOUNTS, write: ALL_ACCOUNTS }), activityLogRouter);
 // Platform settings: GST % (store owners read it for the cart; super admin changes it on Setting).
 // The signed-in user's bell notifications (always their own — notification.controller.js).

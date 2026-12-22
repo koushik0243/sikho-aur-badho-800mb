@@ -8,7 +8,7 @@
 // transcript is cached on the lesson (Topic.transcript), so each video is sent only once.
 import fs from 'fs';
 import fsp from 'fs/promises';
-import OpenAI from 'openai';
+import { makeOpenAI } from '../openai_usage/openai_client.js';
 import Topic from './topic.model.js';
 import Chapter from '../chapters/chapter.model.js';
 import { createJobQueue } from '../_helpers/jobQueue.js';
@@ -164,7 +164,7 @@ export async function transcribeVideoFile(videoPath) {
   if (size > OPENAI_MAX_FILE_BYTES) {
     throw new Error(`The compressed lesson video is larger than ${COMPRESSED_MAX_LABEL}, so it can't be sent to OpenAI.`);
   }
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: OPENAI_TIMEOUT_MS });
+  const client = makeOpenAI({ timeout: OPENAI_TIMEOUT_MS });
   const text = await client.audio.transcriptions.create({
     file: fs.createReadStream(videoPath),
     model: TRANSCRIPTION_MODEL,

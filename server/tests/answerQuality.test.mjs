@@ -65,3 +65,20 @@ test('the prompt asks for a meaning check, key by key, and for a contradiction v
   assert.match(p, /contradicts_expected/);
   assert.match(p, /MEANING/);
 });
+
+// When the AI judge is unavailable, a right or partly right answer still earns marks.
+import { scoreByOverlap, keyWords } from '../_helpers/answerScoring.js';
+
+test('fallback: a full answer gets full marks, a partial one part, an unrelated one 0', () => {
+  const expectedAnswer = 'ऑनलाइन शॉपिंग सुविधाजनक है और समय बचाती है';
+  assert.equal(scoreByOverlap({ expectedAnswer, userAnswer: 'ऑनलाइन शॉपिंग सुविधाजनक है और समय बचाती है', maxScore: 10 }).score, 10);
+  const part = scoreByOverlap({ expectedAnswer, userAnswer: 'ऑनलाइन शॉपिंग सुविधाजनक है', maxScore: 10 }).score;
+  assert.ok(part > 0 && part < 10, `partial was ${part}`);
+  assert.equal(scoreByOverlap({ expectedAnswer, userAnswer: 'मौसम आज अच्छा है', maxScore: 10 }).score, 0);
+});
+
+test('fallback: matches word forms and cannot judge without an expected answer', () => {
+  assert.equal(scoreByOverlap({ expectedAnswer: 'online shopping saves time', userAnswer: 'shop online, it saved my time', maxScore: 4 }).score, 4);
+  assert.equal(scoreByOverlap({ expectedAnswer: '', userAnswer: 'anything', maxScore: 4 }), null);
+  assert.deepEqual(keyWords('The cat is on the mat'), ['cat', 'mat']);
+});
