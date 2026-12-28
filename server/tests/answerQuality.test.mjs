@@ -24,9 +24,9 @@ test('an on-topic answer scores its share of the marks', () => {
 
 test('the prompt carries the expected answer and asks whether it is on topic', () => {
   const p = judgementPrompt({ questionText: 'What is inventory?', expectedAnswer: 'Goods held for sale', userAnswer: 'I like cricket' });
-  assert.match(p, /Expected Answer: Goods held for sale/);
+  assert.match(p, /ONE example of a good answer\): Goods held for sale/);
   assert.match(p, /on_topic/);
-  assert.match(judgementPrompt({ questionText: 'Q', userAnswer: 'A' }), /no reference answer provided/);
+  assert.match(judgementPrompt({ questionText: 'Q', userAnswer: 'A' }), /none provided/);
 });
 
 test('a sentence said again right after itself is kept once (English and Hindi)', () => {
@@ -39,31 +39,20 @@ test('a sentence that comes back later in the answer stays', () => {
   assert.equal(collapseRepeats(''), '');
 });
 
-// Meaning-based marking: the score follows how many key ideas of the expected answer the student
-// really states, and an answer that says the opposite earns nothing.
+// The learner's own thinking is marked: the expected answer is an example, not a checklist,
+// and an answer that is wrong (the opposite of a correct one, or harmful) earns nothing.
 
-test('the marks follow the key points covered', async () => {
-  const { ratingFromPoints } = await import('../_helpers/answerScoring.js');
-  const pts = s => s.map(status => ({ point: 'x', status }));
-  assert.equal(ratingFromPoints(pts(['covered', 'covered'])), 10);
-  assert.equal(ratingFromPoints(pts(['covered', 'missing'])), 5);
-  assert.equal(ratingFromPoints(pts(['covered', 'partial'])), 7.5);
-  assert.equal(ratingFromPoints(pts(['contradicted'])), 0);
-  assert.equal(ratingFromPoints([]), null);
-  assert.equal(scoreFromJudgement({ on_topic: true, points: pts(['covered', 'missing']), rating: 10 }, 10), 5);
+test('the marks follow the rating, and a wrong answer scores 0', () => {
+  assert.equal(scoreFromJudgement({ on_topic: true, is_wrong: false, rating: 9 }, 10), 9);
+  assert.equal(scoreFromJudgement({ on_topic: true, is_wrong: true, rating: 8 }, 10), 0);
+  assert.equal(scoreFromJudgement({ on_topic: true, is_wrong: 'true', rating: 8 }, 10), 0);
 });
 
-test('an answer that contradicts the expected answer scores 0', () => {
-  const pts = [{ status: 'covered' }, { status: 'contradicted' }];
-  assert.equal(scoreFromJudgement({ on_topic: true, contradicts_expected: true, points: pts }, 10), 0);
-  assert.equal(scoreFromJudgement({ on_topic: true, points: [{ status: 'contradicted' }, { status: 'contradicted' }] }, 10), 0);
-});
-
-test('the prompt asks for a meaning check, key by key, and for a contradiction verdict', () => {
+test('the prompt says the expected answer is not a word-for-word checklist', () => {
   const p = judgementPrompt({ questionText: 'Q', expectedAnswer: 'A', userAnswer: 'B' });
-  assert.match(p, /contradicted/);
-  assert.match(p, /contradicts_expected/);
-  assert.match(p, /MEANING/);
+  assert.match(p, /NOT a checklist/);
+  assert.match(p, /OWN answer/);
+  assert.match(p, /is_wrong/);
 });
 
 // When the AI judge is unavailable, a right or partly right answer still earns marks.
