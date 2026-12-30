@@ -2,25 +2,14 @@ import mongoose from 'mongoose';
 import { makeOpenAI } from '../openai_usage/openai_client.js';
 import QuizQuestion from './quiz_question.model.js';
 import Topic from '../topics/topic.model.js';
-import Course from '../courses/course.model.js';
-import AptitudeAttempt from '../aptitude_attempts/aptitude_attempt.model.js';
-import { normalizeQuizSettings } from '../quiz_attempts/quiz_settings.js';
+import { selectedPool } from '../quiz_attempts/quiz_minimum.js';
 import { getLessonTranscript, limitTranscript } from '../topics/topic.transcript.js';
-import { generateHindiQASet } from '../_helpers/qaHindi.js';
+import { generateQuizQASet, lessonContentSection } from '../_helpers/quizQA.js';
 
 const { ObjectId } = mongoose.Types;
 
 // QA origin: 'generated' (AI) or 'created' (hand-written by a super admin).
 export const QA_STATUSES = ['generated', 'created'];
-
-// Aptitude level -> quiz-question difficulty distribution. Keys on the left are
-// aptitude_attempts.level values; keys on the right are quiz_questions.difficulty tiers.
-const LEVEL_DIFFICULTY_SPLIT = {
-  beginner:     { beginner: 0.8, intermediate: 0.1, advanced: 0.1 },
-  intermediate: { beginner: 0.1, intermediate: 0.8, advanced: 0.1 },
-  expert:       { beginner: 0.1, intermediate: 0.1, advanced: 0.8 },
-};
-const DIFFICULTY_TIERS = ['beginner', 'intermediate', 'advanced'];
 
 const buildQuery = (filters = {}) => {
   const query = { deletedAt: null };
@@ -95,29 +84,16 @@ export const generateAndSaveQuestions = async ({ courseId, chapterId, quizId, le
     throw new Error('No lesson content found. Please add a lesson with a video or description before generating quiz questions.');
   }
 
-  let contentSection;
-  if (transcript) {
-    contentSection = `LESSON TRANSCRIPT:\n"""\n${transcript}\n"""`;
-  } else {
-    const lines = [
-      `Course: ${courseTitle}`,
-      `Chapter: ${chapterTitle}`,
-      lessonTitle  ? `Lesson: ${lessonTitle}` : '',
-      lessonDesc   ? `Description:\n${lessonDesc}` : '',
-    ].filter(Boolean).join('\n');
-    contentSection = `LESSON CONTENT:\n"""\n${lines}\n"""`;
-  }
+  const contentSection = lessonContentSection({ transcript, courseTitle, chapterTitle, lessonTitle, lessonDesc });
 
   const client = makeOpenAI();
 
-  // 50 questions (20 beginner, 20 intermediate, 10 advanced), in Hindi whatever language
-  // the lesson video was spoken in (see _helpers/qaHindi.js).
+  // Up to 20 questions (8 beginner, 8 intermediate, 4 advanced) about the lesson's subject, in
+  // Hindi whatever language the video was spoken in (see _helpers/quizQA.js).
   // Every question this quiz already has (hand-written or generated, selected or not) is
   // kept out of the new set: Re-Generate always gives new questions.
   const existing = (await QuizQuestion.find({ quizId, deletedAt: null }).select('question').lean()).map(q => q.question);
-  const { questions, warning } = await generateHindiQASet({
-    client, role: 'an expert educator', basis: 'lesson content', contentSection, existing,
-  });
+  const { questions, warning } = await generateQuizQASet({ client, contentSection, existing });
 
   const lastBatch = await QuizQuestion.findOne(
     { quizId, deletedAt: null },
@@ -127,20 +103,21 @@ export const generateAndSaveQuestions = async ({ courseId, chapterId, quizId, le
   const batchNumber = (lastBatch?.batchNumber || 0) + 1;
 
   const VALID_DIFFICULTIES = ['beginner', 'intermediate', 'advanced'];
+  const tierOf = (q) => String(q.difficulty || '').trim().toLowerCase(); // the model may write "Advanced"
   const docs = questions.map(q => ({
     courseId, chapterId, quizId,
     lessonId: anyLesson?._id || null,
     question: q.question || '',
     answer: q.answer || '',
     options: [],
-    difficulty: VALID_DIFFICULTIES.includes(q.difficulty) ? q.difficulty : 'beginner',
+    difficulty: VALID_DIFFICULTIES.includes(tierOf(q)) ? tierOf(q) : 'beginner',
     explanation: q.explanation || '',
     batchNumber,
     status: 'generated',
     deletedAt: null,
   }));
 
-  // warning: set when a difficulty tier could not be generated (see generateHindiQASet).
+  // warning: set when fewer questions than usual were generated (see _helpers/quizQA.js).
   return { questions: await QuizQuestion.insertMany(docs), warning };
 };
 
@@ -208,72 +185,27 @@ export const listQuestions = async (filters = {}) => {
   }
 };
 
-// Learner-facing question list for a chapter quiz: restricts to the admin-curated
-// selection pool (Topic.quizSettings.selectedQuestionIds, falling back to every active
-// question for the quiz if nothing was explicitly selected), then takes a rounded
-// percentage from EACH difficulty tier's OWN selected count according to the learner's
-// aptitude level for this course — e.g. at Intermediate level (10/80/10), 42 selected
-// Intermediate questions contribute round(42 * 0.80) = 34, independent of how many
-// Basic/Advanced questions exist. Because a percentage of a count can never round above
-// that same count, no tier can ever come up short against its own target — the totals
-// simply add up to whatever the three tiers' roundings produce. If the course has no
-// aptitude test enabled, or no aptitude attempt is on record yet, the pool is returned
-// unfiltered — the level-based split only ever applies once a per-course level exists.
-export const listQuestionsForLearner = async ({ quizId, userId }) => {
-  try {
-    if (!quizId || !ObjectId.isValid(quizId)) return [];
+// Every question selected for a quiz (Topic.quizSettings.selectedQuestionIds) that still exists.
+// Nothing selected means no questions: the quiz's other questions are never used in their place.
+export const selectedQuestions = async (topic) => {
+  const selectedIds = topic?.quizSettings?.selectedQuestionIds;
+  if (!Array.isArray(selectedIds) || selectedIds.length === 0) return [];
+  // The Final Course Assignment has no questions of its own: its selection is picked
+  // from the course's other chapter quizzes.
+  const scope = topic.quizSettings.isFinalAssignment
+    ? { courseId: String(topic.courseId) }
+    : { quizId: String(topic._id) };
+  const questions = await QuizQuestion.find(buildQuery(scope)).sort({ batchNumber: 1, createdAt: 1 }).lean();
+  return selectedPool(questions, selectedIds);
+};
 
-    // Topic lookup and pool lookup are independent of each other (pool only needs
-    // quizId, not the topic doc) — run them in parallel instead of sequentially.
-    const [topic, pool0] = await Promise.all([
-      Topic.findById(quizId).select('courseId quizSettings').lean(),
-      QuizQuestion.find(buildQuery({ quizId })).sort({ batchNumber: 1, createdAt: 1 }).lean(),
-    ]);
-    const selectedIds = Array.isArray(topic?.quizSettings?.selectedQuestionIds)
-      ? topic.quizSettings.selectedQuestionIds.map(String)
-      : [];
-
-    let pool = pool0;
-    // The Final Course Assignment has no questions of its own: its selection is picked
-    // from the course's other chapter quizzes, so load those questions by id instead.
-    if (topic?.quizSettings?.isFinalAssignment) {
-      const ids = selectedIds.filter(id => ObjectId.isValid(id)).map(id => new ObjectId(id));
-      pool = ids.length
-        ? await QuizQuestion.find({ ...buildQuery({ courseId: String(topic.courseId) }), _id: { $in: ids } })
-          .sort({ batchNumber: 1, createdAt: 1 }).lean()
-        : [];
-    }
-    if (selectedIds.length > 0) {
-      const selectedSet = new Set(selectedIds);
-      pool = pool.filter(q => selectedSet.has(String(q._id)));
-    }
-
-    const settings = normalizeQuizSettings(topic?.quizSettings);
-    const level = await resolveAptitudeLevel({ userId, courseId: topic?.courseId });
-    if (!level) return applyOrderAndLimit(pool, settings);
-
-    const byTier = { beginner: [], intermediate: [], advanced: [] };
-    for (const q of pool) {
-      const tier = String(q.difficulty || '').toLowerCase();
-      if (byTier[tier]) byTier[tier].push(q);
-    }
-
-    const pcts = LEVEL_DIFFICULTY_SPLIT[level];
-    return applyOrderAndLimit(DIFFICULTY_TIERS.flatMap(tier => {
-      const available = byTier[tier].length;
-      if (available === 0) return [];
-      // A small selected count can round all the way down to 0 (e.g. 4 Advanced x 10% =
-      // 0.4). Rather than let a tier vanish entirely when it has any questions selected
-      // and the level assigns it a nonzero share, guarantee at least 1 from it.
-      const take = pcts[tier] > 0
-        ? Math.max(1, Math.round(available * pcts[tier]))
-        : Math.round(available * pcts[tier]);
-      // A random pick from the tier, so each attempt gets different questions.
-      return shuffled(byTier[tier]).slice(0, take);
-    }), settings);
-  } catch (error) {
-    throw error;
-  }
+// The learner's quiz: all the selected questions, in a fresh random order for every attempt
+// (never Basic → Intermediate → Advanced, never the builder's order). The quiz's minimum
+// (quiz_attempts/quiz_minimum.js) says how many of them must be answered.
+export const listQuestionsForLearner = async ({ quizId }) => {
+  if (!quizId || !ObjectId.isValid(quizId)) return [];
+  const topic = await Topic.findById(quizId).select('courseId quizSettings').lean();
+  return shuffled(await selectedQuestions(topic));
 };
 
 /** A shuffled copy (Fisher–Yates); the input is left as it is. */
@@ -284,26 +216,6 @@ export function shuffled(list) {
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
-}
-
-// Quiz settings → Max Question Allowed to Answer. Every attempt gets its questions in a
-// fresh random order (never Basic → Intermediate → Advanced, never the builder's order),
-// so a max below the pool size also picks a different random subset each time.
-function applyOrderAndLimit(questions, settings) {
-  const ordered = shuffled(questions);
-  return settings.maxQuestions > 0 ? ordered.slice(0, settings.maxQuestions) : ordered;
-}
-
-async function resolveAptitudeLevel({ userId, courseId }) {
-  if (!userId || !courseId) return null;
-  const course = await Course.findById(courseId).select('aptitudeEnabled').lean();
-  if (!course?.aptitudeEnabled) return null;
-
-  const attempt = await AptitudeAttempt.findOne({ userId, courseId })
-    .sort({ createdAt: -1 })
-    .select('level')
-    .lean();
-  return attempt?.level && LEVEL_DIFFICULTY_SPLIT[attempt.level] ? attempt.level : null;
 }
 
 export const listQuestionsPagination = async (page, limit, filters = {}) => {

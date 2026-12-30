@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { REPORT_TIMEZONE } from './report.service.js';
 import { pct, avg, scorePct, dateRange } from './report_stats.js';
+import { normalizeQuizSettings } from '../quiz_attempts/quiz_settings.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -193,13 +194,15 @@ export async function getChapterQualityReport({ from, to, courseId } = {}) {
       issue('critical', 'Lesson', at, 'Lesson has no video', 'Upload the lesson video in the course builder.');
     } else if (type === 'quiz') {
       const active = questionsByQuiz.get(oid(t._id)) || [];
-      const activeIds = new Set(active.map(q => oid(q._id)));
+      // The Final Course Assignment selects from the other quizzes' questions.
+      const selectable = t.quizSettings?.isFinalAssignment ? questions.filter(q => !q.deletedAt) : active;
+      const activeIds = new Set(selectable.map(q => oid(q._id)));
       const selected = (t.quizSettings?.selectedQuestionIds || []).map(String);
-      const pool = selected.length ? selected.filter(id => activeIds.has(id)).length : active.length;
+      const pool = selected.filter(id => activeIds.has(id)).length;
       const missing = selected.filter(id => !activeIds.has(id)).length;
-      const wanted = Number(t.quizSettings?.maxQuestions) || 0;
-      if (pool === 0) issue('critical', 'Quiz', at, 'Quiz has no questions', 'Generate or create questions and select them for the quiz.');
-      else if (wanted > 0 && pool < wanted) issue('warning', 'Quiz', at, `Quiz asks up to ${wanted} questions but only ${pool} are selected`, 'Select more questions or lower "Max questions".');
+      const wanted = normalizeQuizSettings(t.quizSettings).maxQuestions;
+      if (pool === 0) issue('critical', 'Quiz', at, 'Quiz has no selected questions, so learners can\'t start it', 'Generate or create questions and select them for the quiz.');
+      else if (wanted > 0 && pool < wanted) issue('critical', 'Quiz', at, `Quiz needs ${wanted} answers but only ${pool} questions are selected, so learners can't start it`, 'Select more questions or lower "Minimum Questions to Answer".');
       if (missing > 0) issue('warning', 'Quiz', at, `${missing} selected question${missing === 1 ? ' was' : 's were'} deleted`, 'Re-open the quiz and update its selected questions.');
       const seen = new Map();
       active.forEach(q => { const k = String(q.question || '').trim().toLowerCase(); seen.set(k, (seen.get(k) || 0) + 1); });

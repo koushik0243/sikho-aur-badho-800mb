@@ -1,13 +1,38 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import * as QuizQuestionHelper from './quiz_question.service.js';
+import QuizAttempt from '../quiz_attempts/quiz_attempt.model.js';
 import { requireSuperAdmin } from '../middleware/authMiddleware.js';
 import {
-    assertLearnerCanAccessCourse, assertLearnerCanAccessTopic, assertLearnerCanAccessScope,
+    assertLearnerCanAccessCourse, assertLearnerCanAccessTopic, assertLearnerCanAccessScope, isLearnerRequest,
 } from '../_helpers/learnerCourseAccess.js';
 
 const Router = express.Router();
 const MAX_BULK_DELETE = 1000; // one quiz's Generated QA never comes close
+
+// Without what gives a question's answer away: the expected answer, its explanation and, for a
+// multiple-choice question, which option is right.
+const withoutAnswer = ({ answer, explanation, options, ...question }) => ({
+    ...question,
+    ...(options && { options: options.map(({ isCorrect, ...option }) => option) }),
+});
+
+/**
+ * Quiz questions as the caller may see them. Admins see everything. A learner gets an answer
+ * only once they have passed a quiz, and only for the questions in their attempts of the
+ * quizzes they passed. None at all while taking a quiz (`taking`).
+ */
+async function visibleTo(req, questions, { taking = false } = {}) {
+    if (!(await isLearnerRequest(req))) return questions;
+    const earned = new Set();
+    if (!taking) {
+        const userId = req.user._id;
+        const passed = await QuizAttempt.distinct('topicId', { userId, passed: true });
+        const ids = await QuizAttempt.distinct('answers.questionId', { userId, topicId: { $in: passed } });
+        ids.forEach(id => earned.add(String(id)));
+    }
+    return questions.map(q => (earned.has(String(q._id)) ? q : withoutAnswer(q)));
+}
 
 const generateQuestions = async (req, res, next) => {
     try {
@@ -51,7 +76,8 @@ const editQuizQuestion = async (req, res, next) => {
         const data = await QuizQuestionHelper.editQuestion(req.params.id);
         // A learner may read only a question of a course assigned to them (404 otherwise).
         if (data) await assertLearnerCanAccessCourse(req, data.courseId);
-        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+        const visible = data ? (await visibleTo(req, [data]))[0] : data;
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data: visible });
     } catch (error) {
         next(error);
     }
@@ -79,15 +105,16 @@ const listQuizQuestions = async (req, res, next) => {
         }
         // The quiz (a topic) must belong to a course assigned to a learner caller.
         await assertLearnerCanAccessTopic(req, quizId);
-        // Only the learner quiz-taking UI opts into aptitude-level-based selection
+        // Only the learner quiz-taking UI opts into the learner's quiz (selected questions only)
         // (via forLearner=true). Admin/store-owner question-management views keep
         // seeing the full, unfiltered list they already rely on.
         if (forLearner === 'true') {
-            const data = await QuizQuestionHelper.listQuestionsForLearner({ quizId, userId: req.user?._id });
+            const questions = await QuizQuestionHelper.listQuestionsForLearner({ quizId });
+            const data = await visibleTo(req, questions, { taking: true });
             return res.status(200).json({ status: 200, message: "Successfully fetched.", data });
         }
         const data = await QuizQuestionHelper.listQuestions({ quizId, courseId, chapterId, difficulty, status });
-        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data: await visibleTo(req, data) });
     } catch (error) {
         next(error);
     }
@@ -109,7 +136,7 @@ const listQuizQuestionsPagination = async (req, res, next) => {
         res.status(200).json({
             status: 200,
             message: "Successfully fetched.",
-            data: questions,
+            data: await visibleTo(req, questions),
             total,
             totalPages: Math.ceil(total / limit),
             currentPage: page

@@ -152,9 +152,14 @@ export default function AptitudeTestPage({ params }) {
         const testSettings = normalizeQuizSettings(course.aptitudeSettings);
         setSettings(testSettings);
 
-        const qRes = await apiServiceHandler('GET', `aptitude-questions/list?courseId=${courseId}`).catch(() => null);
+        const [qRes, startRes] = await Promise.all([
+          apiServiceHandler('GET', `aptitude-questions/list?courseId=${courseId}`).catch(() => null),
+          apiServiceHandler('GET', `aptitude-attempt/start?courseId=${courseId}&t=${Date.now()}`).catch(() => null),
+        ]);
+        const started = startRes?.data ?? null;
         const allQuestions = toArr(qRes);
-        const selectedSet = new Set(selectedIds);
+        // A test already under way keeps the questions it started with: the server marks those.
+        const selectedSet = new Set(started?.questionIds?.length ? started.questionIds.map(String) : selectedIds);
         const selectedQuestions = allQuestions.filter(q => selectedSet.has(String(q._id)));
 
         if (cancelled) return;
@@ -173,9 +178,6 @@ export default function AptitudeTestPage({ params }) {
         setQuestions(testSettings.questionOrder === 'random' ? shuffle(sorted) : sorted);
         // Already started (the page was reloaded or reopened): resume with the server's clock —
         // the test is taken once and its timer never starts again (QA G5/C15).
-        const startRes = await apiServiceHandler('GET', `aptitude-attempt/start?courseId=${courseId}&t=${Date.now()}`).catch(() => null);
-        if (cancelled) return;
-        const started = startRes?.data ?? null;
         if (started) {
           setTestElapsed(Math.max(0, Number(started.elapsedSec) || 0));
           setPhase('question');

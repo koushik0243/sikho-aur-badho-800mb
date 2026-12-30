@@ -87,6 +87,8 @@ export function parseQuestions(raw) {
   const cleaned = String(raw || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();
   const fromParsed = (parsed) => {
     if (Array.isArray(parsed)) return parsed;
+    // A reply may hold other lists too (the quiz's key_points): "questions" wins.
+    if (Array.isArray(parsed?.questions)) return parsed.questions;
     const list = parsed && typeof parsed === 'object' ? Object.values(parsed).find(Array.isArray) : null;
     return list || [];
   };
@@ -94,7 +96,7 @@ export function parseQuestions(raw) {
     return fromParsed(JSON.parse(cleaned || '[]'));
   } catch {
     // Truncated: keep the questions up to the last complete object.
-    const start = cleaned.indexOf('[');
+    const start = cleaned.indexOf('[', Math.max(cleaned.indexOf('"questions"'), 0));
     const lastClose = cleaned.lastIndexOf('}');
     if (start !== -1 && lastClose > start) {
       try {

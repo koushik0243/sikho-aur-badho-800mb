@@ -109,6 +109,9 @@ app.use(compression());
 // Razorpay webhook — before express.json(): the signature is checked against the exact raw
 // body Razorpay sent. No login (Razorpay calls it); the signature is the authentication.
 app.post('/razorpay/webhook', express.raw({ type: 'application/json', limit: '1mb' }), razorpayWebhook);
+// A quiz submission carries every answer (a learner may answer hundreds), so it gets more room
+// than the default 100 KB. Before the global parser, which skips a body already read.
+app.use('/quiz-attempt/submit', express.json({ limit: '2mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 // Audit log: every change and sign-in, recorded after the response (audit_log.middleware.js).

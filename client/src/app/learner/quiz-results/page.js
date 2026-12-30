@@ -104,7 +104,7 @@ function ResultCard({ attempt, courseTitle, counts }) {
 }
 
 /** One question: the learner's answer next to the reference answer. */
-function QuestionCard({ answer, index, expected }) {
+function QuestionCard({ answer, index, expected, withheld }) {
   const skipped = answer.status === 'skipped';
   const pct = answer.maxScore > 0 ? Math.round((answer.aiScore / answer.maxScore) * 100) : 0;
   const isCorrect = !skipped && pct >= CORRECT_PCT;
@@ -118,7 +118,7 @@ function QuestionCard({ answer, index, expected }) {
       <div className={s.qAnswers}>
         <div className={s.qAnswerBlock}>
           <span className={s.qAnswerLabel}>Expected Answer</span>
-          <p className={s.qAnswerText}>{expected === null ? 'Loading…' : (expected || <em>Not available</em>)}</p>
+          <p className={s.qAnswerText}>{expected === null ? 'Loading…' : (expected || <em>{withheld ? 'Shown after you pass this quiz' : 'Not available'}</em>)}</p>
         </div>
         <div className={s.qAnswerBlock}>
           <span className={s.qAnswerLabel}>Your Answer</span>
@@ -169,7 +169,7 @@ export default function QuizResultsPage() {
     if (!quizId) return undefined;
     let cancelled = false;
     getList(`quiz-questions/list?quizId=${quizId}`).then(list => {
-      if (!cancelled) setAnswerData({ quizId, byId: Object.fromEntries(list.map(q => [String(q._id), q.answer || ''])) });
+      if (!cancelled) setAnswerData({ quizId, byId: Object.fromEntries(list.map(q => [String(q._id), q.answer])) }); // undefined: not sent until passed
     });
     return () => { cancelled = true; };
   }, [quizId]);
@@ -272,6 +272,7 @@ export default function QuizResultsPage() {
                     answer={a}
                     index={i}
                     expected={expectedById === null ? null : (expectedById[String(a.questionId)] || '')}
+                    withheld={expectedById !== null && String(a.questionId) in expectedById && expectedById[String(a.questionId)] === undefined}
                   />
                 ))}
               </div>

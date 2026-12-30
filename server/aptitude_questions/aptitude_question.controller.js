@@ -2,10 +2,14 @@ import express from 'express';
 import mongoose from 'mongoose';
 import * as AptitudeQuestionHelper from './aptitude_question.service.js';
 import { requireSuperAdmin } from '../middleware/authMiddleware.js';
-import { assertLearnerCanAccessCourse } from '../_helpers/learnerCourseAccess.js';
+import { assertLearnerCanAccessCourse, isLearnerRequest } from '../_helpers/learnerCourseAccess.js';
 
 const Router = express.Router();
 const MAX_BULK_DELETE = 1000; // one course's Generated QA never comes close
+
+// What a learner gets of a question they are about to answer. Listed field by field, so the
+// expected answer (and anything added to the model later) stays on the server.
+const forLearner = ({ _id, courseId, question, difficulty }) => ({ _id, courseId, question, difficulty });
 
 // POST /permanent-bulk { ids: [...] } — Generated QA / Selected Questions: delete the ticked questions for good.
 const permanentDeleteAptitudeQuestions = async (req, res, next) => {
@@ -55,7 +59,8 @@ const listAptitudeQuestions = async (req, res, next) => {
         // A learner takes the aptitude test only for a course assigned to them (404 otherwise).
         await assertLearnerCanAccessCourse(req, courseId);
         const data = await AptitudeQuestionHelper.listQuestions({ courseId, difficulty, status });
-        res.status(200).json({ status: 200, message: "Successfully fetched.", data });
+        const visible = (await isLearnerRequest(req)) ? data.map(forLearner) : data;
+        res.status(200).json({ status: 200, message: "Successfully fetched.", data: visible });
     } catch (error) {
         next(error);
     }

@@ -23,7 +23,7 @@ function settingRows(st, noun, withScoring) {
     [`Hide ${noun} Time`, yesNo(st.hideQuizTime)],
     ...(withScoring ? [
       ['Passing Grade', st.passingGrade ? `${st.passingGrade}%` : '—'],
-      ['Max Questions to Answer', st.maxQuestions || '—'],
+      ['Minimum Questions to Answer', st.maxQuestions || 'All selected'],
     ] : []),
     [`${noun} Auto Start`, yesNo(st.quizAutoStart)],
     ['Question Layout', LAYOUT_LABEL[st.questionLayout] || st.questionLayout || '—'],

@@ -8,6 +8,9 @@ const aptitudeStartSchema = new mongoose.Schema({
   userId:      { type: mongoose.Schema.Types.ObjectId, ref: 'User',   required: true },
   courseId:    { type: mongoose.Schema.Types.ObjectId, ref: 'Course', required: true },
   startedAt:   { type: Date, required: true },
+  // The test's questions at that moment: what the submit is marked over, even if the course's
+  // selection changes meanwhile. Empty for starts recorded before this was kept.
+  questionIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'aptitude_questions' }],
   submittedAt: { type: Date, default: null },
 });
 

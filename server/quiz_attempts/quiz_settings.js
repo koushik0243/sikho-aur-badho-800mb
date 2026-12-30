@@ -24,7 +24,7 @@ const UNIT_SECONDS = { seconds: 1, minutes: 60, hours: 3600 };
  *   hideQuizTime: boolean,
  *   attemptsAllowed: number,    // 0 = unlimited
  *   passingGrade: number,       // percent, 0–100
- *   maxQuestions: number,       // 0 = every selected question
+ *   maxQuestions: number,       // minimum to answer (quiz_minimum.js); 0 = every selected question
  *   quizAutoStart: boolean,
  *   questionLayout: 'single' | 'all',
  *   questionOrder: 'random' | 'sequential',

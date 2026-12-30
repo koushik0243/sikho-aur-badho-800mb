@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import QuizAttempt from './quiz_attempt.model.js';
 import QuizLock, { VideoLock } from './quiz_lock.model.js';
 import Topic from '../topics/topic.model.js';
@@ -6,52 +5,80 @@ import { normalizeQuizSettings } from './quiz_settings.js';
 import { assertChapterLessonsWatched, assertCanAttemptQuiz, requireLessonRewatch } from './quiz_rules.js';
 import { assertPreviousChaptersComplete } from '../chapters/chapter_gate.js';
 import { refreshCertificateScore } from '../course_completions/certificate_score.js';
-import QuizQuestion from '../quiz_questions/quiz_question.model.js';
+import { selectedQuestions } from '../quiz_questions/quiz_question.service.js';
+import { requiredAnswers, quizBlockMessage, countedAnswers, isAnsweredEntry, marksFor, marksScored, totalScoreOf, JUDGE_SCALE } from './quiz_minimum.js';
 import { scoreAnswer } from '../_helpers/answerScoring.js';
 
+// Answers are marked a few at a time: a learner may answer many more than the minimum.
+const JUDGES_AT_ONCE = 8;
+
+async function mapInBatches(items, size, fn) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(...await Promise.all(items.slice(i, i + size).map(fn)));
+  }
+  return out;
+}
+
+/** The quiz's settings, selected questions, minimum, and why it can't be started ('' = it can). */
+async function loadQuiz(topicId) {
+  const topic = await Topic.findById(topicId).select('quizSettings chapterId courseId').lean();
+  const settings = normalizeQuizSettings(topic?.quizSettings);
+  const pool = topic ? await selectedQuestions(topic) : [];
+  const required = requiredAnswers(settings, pool.length);
+  return { topic, settings, pool, required, message: quizBlockMessage({ available: pool.length, required }) };
+}
+
+/** For the learner's quiz start screen. No questions or expected answers are returned. */
+export const getQuizAvailability = async ({ topicId }) => {
+  const { pool, required, message } = await loadQuiz(topicId);
+  return { available: pool.length, required, message };
+};
+
+const refused = message => Object.assign(new Error(message), { status: 403 });
+
 export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answers, timeTakenSec = null }) => {
-  const n = answers.length;
-  if (n === 0) throw new Error('No answers submitted.');
+  if (answers.length === 0) throw new Error('No answers submitted.');
 
   // The quiz's own settings (course builder → Settings tab) decide the pass mark and the
   // attempts before a pass; quiz_rules.js adds: lessons watched first, and one extra
   // attempt after passing (see there).
-  const topic = await Topic.findById(topicId).select('quizSettings chapterId courseId').lean();
-  const settings = normalizeQuizSettings(topic?.quizSettings);
+  const { topic, settings, pool, required, message } = await loadQuiz(topicId);
   await assertPreviousChaptersComplete({ userId, topic });
   await assertChapterLessonsWatched({ userId, topic });
   const standing = await assertCanAttemptQuiz({ userId, topicId, settings });
 
-  const base = Math.floor(100 / n);
-  const remainder = 100 - base * n;
+  if (message) throw refused(message);
+  const counted = countedAnswers(answers, pool, required);
+  const answeredCount = counted.filter(isAnsweredEntry).length;
+  // When the time limit runs out the quiz is submitted as it stands.
+  const timedOut = settings.timeLimitSeconds > 0 && timeTakenSec >= settings.timeLimitSeconds;
+  if (answeredCount < required && !timedOut) {
+    throw refused(`Answer at least ${required} questions before submitting the quiz (${answeredCount} answered).`);
+  }
 
-  const withMax = answers.map((a, i) => ({
-    ...a,
-    maxScore: i === n - 1 ? base + remainder : base,
-  }));
+  // `counted` holds the answered questions, or the minimum when fewer: they share 100 marks equally.
+  const marks = marksFor(counted.length);
+  const withMax = counted.map((a, i) => ({ ...a, maxScore: marks[i] }));
 
   // The question and its expected answer come from the server, never from the request
   // (QA C19/D12: answers are judged against the expected answer; off-topic scores 0).
-  const questionIds = withMax.map(a => a.questionId).filter(id => mongoose.isValidObjectId(id));
-  const questions = questionIds.length
-    ? await QuizQuestion.find({ _id: { $in: questionIds } }).select('question answer').lean()
-    : [];
-  const questionOf = new Map(questions.map(q => [String(q._id), q]));
-  const evaluations = await Promise.all(withMax.map((a) => {
+  const questionOf = new Map(pool.map(q => [String(q._id), q]));
+  const evaluations = await mapInBatches(withMax, JUDGES_AT_ONCE, (a) => {
     const q = questionOf.get(String(a.questionId));
     return scoreAnswer({
-      kind: 'quiz', questionText: q?.question || a.questionText || '', expectedAnswer: q?.answer || '',
-      userAnswer: a.userAnswer, maxScore: a.maxScore,
+      kind: 'quiz', questionText: q?.question || '', expectedAnswer: q?.answer || '',
+      userAnswer: a.userAnswer, maxScore: JUDGE_SCALE,
     });
-  }));
+  });
 
   const evaluated = withMax.map((a, i) => ({
     ...a,
-    aiScore:    evaluations[i].score,
+    aiScore:    marksScored(evaluations[i].score, a.maxScore),
     aiFeedback: evaluations[i].feedback,
   }));
 
-  const totalScore = Math.min(100, Math.round(evaluated.reduce((s, a) => s + a.aiScore, 0)));
+  const totalScore = totalScoreOf(evaluated);
   const passed = totalScore >= settings.passingGrade;
 
   const attempt = await QuizAttempt.create({

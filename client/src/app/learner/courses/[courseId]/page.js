@@ -15,7 +15,7 @@ import VoiceBar, { ReadAloudBar, ReadOneButton, VOICE_LANGUAGE_KEY, withLiveText
 import { normalizeQuizSettings } from '../../../../Components/Learner/quizSettings';
 import { recordCourseCompletion, completedChapterIdSet, fetchCourseProgressPercent } from '../../../../Components/Learner/courseCompletion';
 import {
-  unansweredIndexes, nextUnansweredCycling, answersForTimeUp, withSkipped,
+  isQuestionAnswered, nextUnansweredCycling, answersForTimeUp, withSkipped,
 } from '../../../../Components/Learner/QuestionFlow';
 import { TypedAnswerBox, AnswerModeToggle } from '../../../../Components/Learner/TypedAnswer';
 import { uploadAssignmentVideo, checkSubmissionFile, formatBytes, formatDayDate, videoComments, loadSubmissionVideo, pauseOtherVideos, SUBMISSION_ACCEPT, SUBMISSION_UPLOAD_NOTE, MAX_SUBMISSION_LABEL, videoLimitOf, currentAttemptOf, currentAttemptVideos, pastAttempts, reviewerRoleLabel } from '../../../../lib/assignmentSubmission';
@@ -1176,7 +1176,7 @@ function QuizRulesNote({ settings }) {
   const t = settings.timeLimitSeconds;
   if (t > 0) items.push(t < 60 ? `Time limit: ${t}s` : `Time limit: ${Math.round(t / 60)} min`);
   if (settings.attemptsAllowed > 0) items.push(`Attempts allowed: ${settings.attemptsAllowed}`);
-  if (settings.maxQuestions > 0) items.push(`Up to ${settings.maxQuestions} questions`);
+  if (settings.maxQuestions > 0) items.push(`Answer at least ${settings.maxQuestions} questions`);
   return <p className={s.quizRulesNote}>{items.join(' · ')}</p>;
 }
 
@@ -1202,7 +1202,10 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
   // Before a pass the quiz's "Attempts allowed" applies; after it, exactly one more attempt.
   const quizClosed = isPassed && extraAttemptUsed;
   const outOfAttempts = isPassed ? quizClosed : attemptsLeft <= 0;
-  const canStart = lessonsWatched && !outOfAttempts;
+  // Whether the quiz has enough selected questions to be taken at all (checked by the server).
+  const [availability, setAvailability] = useState(null); // null = checking; { available, required, message }
+  const blockMessage = availability?.message || '';
+  const canStart = lessonsWatched && !outOfAttempts && availability !== null && !blockMessage;
   const finalScoreText = bestScore != null ? `${bestScore}%` : 'your best score';
   const [phase,       setPhase]       = useState('start');
   const [checkingLock, setCheckingLock] = useState(false);
@@ -1218,6 +1221,16 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
   const [quizElapsed, setQuizElapsed] = useState(0); // seconds spent on this attempt
   const [submitError, setSubmitError] = useState('');
   const [evalResult,   setEvalResult]   = useState(null);
+
+  // Checked whenever the start screen is shown.
+  useEffect(() => {
+    if (phase !== 'start') return undefined;
+    let stale = false;
+    apiServiceHandler('GET', `quiz-attempt/availability?topicId=${topic._id}&t=${Date.now()}`)
+      .then(res => { if (!stale) setAvailability(res?.data ?? res); })
+      .catch(() => { if (!stale) setAvailability({ message: 'This quiz could not be checked. Please reload the page.' }); });
+    return () => { stale = true; };
+  }, [phase, topic._id]);
 
   // While a quiz is being taken the rest of the course is read-only — tell the
   // page so it can lock lesson playback and navigation.
@@ -1336,7 +1349,7 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
       const res = await apiServiceHandler('GET', `quiz-questions/list?quizId=${topic._id}&forLearner=true&t=${Date.now()}`); // t: every attempt gets a fresh draw (defeats the GET cache)
       const qs  = toArr(res);
       if (qs.length === 0) { setPhase('empty'); return; }
-      // The server already drew a random set (by difficulty mix) in random order, up to Max Question Allowed.
+      // Every question selected for the quiz, already in random order.
       setQuestions(qs);
       setCurrentIdx(0);
       setAnswers({});
@@ -1362,11 +1375,11 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
   // only while attempts remain). Only on first open, not after a cancel.
   const autoStartedRef = useRef(false);
   useEffect(() => {
-    if (autoStartedRef.current || !qSettings.quizAutoStart || isPassed || !canStart) return;
+    if (autoStartedRef.current || !availability) return;
     autoStartedRef.current = true;
-    startQuiz();
+    if (qSettings.quizAutoStart && !isPassed && canStart) startQuiz();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [availability]);
 
   // Reset mic + restore the submitted answer (or unsubmitted draft) on question
   // change (timer continues across questions)
@@ -1398,18 +1411,17 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
     const qId = String(questions[currentIdx]._id);
     const newAnswers = { ...answers, [qId]: { status: 'answered', transcript } };
     setAnswers(newAnswers);
-    moveOnOrSubmit(newAnswers);
+    moveToNextOpen(newAnswers);
   }
 
-  // "Skip question": no answer for now (scores 0); it can still be answered before the quiz
-  // is submitted — the quiz submits once every question is answered or skipped.
+  // "Skip question": no answer for now; it can still be answered before the quiz is submitted.
   function skipQuestion() {
     stopRecording();
     const qId = String(questions[currentIdx]._id);
     draftsRef.current = { ...draftsRef.current, [qId]: '' };
     const newAnswers = withSkipped(answers, qId);
     setAnswers(newAnswers);
-    moveOnOrSubmit(newAnswers);
+    moveToNextOpen(newAnswers);
   }
 
   function toggleTyping() {
@@ -1418,13 +1430,12 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
   }
 
   // After an answer: on to the next unanswered question, wrapping round to the
-  // first unanswered one after the last question. The quiz submits once every
-  // question is answered.
-  function moveOnOrSubmit(answersMap) {
-    if (unansweredIndexes(questions, answersMap).length === 0) { submitQuiz(questions, answersMap); return; }
+  // first unanswered one after the last question. The quiz is never submitted on its
+  // own here — the learner presses "Finish & Submit Quiz".
+  function moveToNextOpen(answersMap) {
     const next = nextUnansweredCycling(questions, answersMap, currentIdx);
     if (next !== -1) setCurrentIdx(next);
-    // else: the current question is the only one left — stay on it
+    // else: no other question is open — stay here
   }
 
   // Previous / Next (and the All-questions list) move through every question in
@@ -1449,7 +1460,6 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
         chapterId: topic.chapterId || undefined,
         answers: qs.map(q => ({
           questionId:   q._id,
-          questionText: q.question,
           userAnswer:   allAnswers[String(q._id)]?.transcript || '',
           status:       allAnswers[String(q._id)]?.status     || 'skipped',
         })),
@@ -1497,7 +1507,7 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
             <>
               {!quizClosed && (
                 <button className={s.panelBtn} onClick={startQuiz} disabled={phase === 'loading' || checkingLock || videoBlocked || !canStart}>
-                  {phase === 'loading' ? 'Loading…' : checkingLock ? 'Checking…' : isPassed ? 'Improve Score' : attemptCount > 0 ? 'Re-Take Quiz' : 'Start Quiz'}
+                  {phase === 'loading' ? 'Loading…' : checkingLock || !availability ? 'Checking…' : isPassed ? 'Improve Score' : attemptCount > 0 ? 'Re-Take Quiz' : 'Start Quiz'}
                 </button>
               )}
               {onWatchLesson && (
@@ -1516,6 +1526,9 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
           </p>
         )}
         {submitError && <p className={s.quizBlockedNote}>{submitError}</p>}
+        {lessonsWatched && !quizClosed && blockMessage && (
+          <p className={s.quizBlockedNote} role="alert">{blockMessage}</p>
+        )}
         {!quizClosed && <QuizRulesNote settings={qSettings} />}
         {!lessonsWatched ? null : isPassed ? (
           !quizClosed && (
@@ -1544,7 +1557,7 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
       <div className={s.panelInner}>
         <div className={s.panelIcon} style={{ background: '#fef9e7', color: '#d97706' }}>{QuizIcon}</div>
         <h3 className={s.panelTitle}>{topic.title}</h3>
-        <p className={s.panelSub}>No questions have been added to this quiz yet.</p>
+        <p className={s.panelSub}>No questions have been selected for this quiz yet.</p>
         <button className={s.panelBtn} onClick={() => setPhase('start')}>Go Back</button>
       </div>
     );
@@ -1695,7 +1708,10 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
   const savedAns   = answers[qId];
   const isAnswered = savedAns?.status === 'answered';
   const isSkipped  = savedAns?.status === 'skipped';
-  const allAnswered = unansweredIndexes(questions, answers).length === 0; // answered or skipped
+  const answeredCount = questions.filter(qq => isQuestionAnswered(answers, qq)).length;
+  // The quiz's minimum; the learner may answer every question before submitting.
+  const required   = Math.min(availability?.required || total, total);
+  const canSubmitQuiz = answeredCount >= required;
   const hasSpeech  = !!String(transcript || '').trim();
   // No moving while the mic is on or speech is being transcribed — the text
   // would otherwise land on the wrong question.
@@ -1855,6 +1871,13 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
         </div>
       </div>
 
+      <p className={s.quizProgressNote} role="status">
+        Answered {answeredCount} of {total}.{' '}
+        {canSubmitQuiz
+          ? (answeredCount < total ? 'You can submit the quiz now, or answer more questions first.' : 'You can submit the quiz now.')
+          : `Answer at least ${required} to submit the quiz (${required - answeredCount} more).`}
+      </p>
+
       {/* Footer */}
       <div className={s.quizVoiceFooter}>
         <button type="button" className={s.quizNavBtn}
@@ -1867,11 +1890,7 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
           disabled={currentIdx >= total - 1 || navLocked} title={navLockTip}>
           Next →
         </button>
-        {allAnswered && !(!isAnswered && hasSpeech) ? (
-          <button type="button" className={s.quizSubmitAnswerBtn} onClick={() => submitQuiz(questions, answers)}>
-            Submit Quiz
-          </button>
-        ) : !isAnswered && (
+        {!isAnswered && (
           <button
             type="button"
             className={s.quizSubmitAnswerBtn}
@@ -1880,6 +1899,17 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
             title={!hasSpeech ? (typing ? 'Type your answer first' : 'Record or type your answer first') : undefined}
           >
             Submit Answer
+          </button>
+        )}
+        {canSubmitQuiz && (
+          <button
+            type="button"
+            className={s.quizFinishBtn}
+            onClick={() => submitQuiz(questions, answers)}
+            disabled={navLocked || (!isAnswered && hasSpeech)}
+            title={!isAnswered && hasSpeech ? 'Submit or clear your current answer first' : navLockTip}
+          >
+            Finish &amp; Submit Quiz
           </button>
         )}
       </div>

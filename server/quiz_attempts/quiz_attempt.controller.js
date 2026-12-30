@@ -41,6 +41,19 @@ const submit = async (req, res, next) => {
   }
 };
 
+// GET /availability?topicId= — whether the quiz can be started, and how many answers it needs.
+const availability = async (req, res, next) => {
+  try {
+    const { topicId } = req.query;
+    if (!mongoose.isValidObjectId(topicId)) return res.status(400).json({ status: 400, message: 'topicId is required.' });
+    await assertLearnerCanAccessTopic(req, topicId);
+    const data = await Service.getQuizAvailability({ topicId });
+    res.status(200).json({ status: 200, message: 'Success.', data });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const history = async (req, res, next) => {
   try {
     const { topicId } = req.query;
@@ -177,6 +190,7 @@ Router.post('/video-lock',   makeLockHeartbeat(Service.acquireVideoLock));
 Router.post('/video-unlock', makeUnlock(Service.releaseVideoLock));
 Router.get('/lock',          lockStatus);
 Router.get('/history',       history);
+Router.get('/availability',  availability);
 Router.get('/course',        byCourse);
 Router.get('/course-all',    byCourseAdmin);
 

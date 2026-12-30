@@ -36,6 +36,10 @@ const DEFAULT_QUIZ_SETTINGS = Object.freeze({
   advancedOpen: true,
 });
 
+// A new chapter quiz asks for 10: one Generate gives at most 20 questions, so the admin can
+// leave some out. Saved quizzes and the Final Course Assignment keep the defaults above.
+const NEW_QUIZ_SETTINGS = Object.freeze({ ...DEFAULT_QUIZ_SETTINGS, maxQuestions: '10' });
+
 // QA origin filter (Generated QA / Selected Questions columns). A question's
 // status is 'generated' (AI) or 'created' (hand-written by a super admin).
 const QA_ORIGIN_FILTERS = [
@@ -834,12 +838,12 @@ export default function AddCourseBuilder({ editId } = {}) {
     setQuizLessonId(defaultQuizLessonId(chIdx));
     setQuizForm({ title: '', summary: '' });
     setQuizTab('details');
-    setQuizSettings(DEFAULT_QUIZ_SETTINGS);
+    setQuizSettings(NEW_QUIZ_SETTINGS);
     setQuizQAPool([]);
     setQuizQASelected([]);
     setQuizQAHasGenerated(false);
     setExpandedQIds(new Set());
-    rememberQuizOnOpen({ title: '', summary: '' }, DEFAULT_QUIZ_SETTINGS, []);
+    rememberQuizOnOpen({ title: '', summary: '' }, NEW_QUIZ_SETTINGS, []);
     setQuizQAReady(true); // a new quiz has no saved questions to load
     setQuizModal({ chIdx, topicName: chapters[chIdx]?.title || 'demo' });
     refreshQuizLessonsAiCopy(chIdx);
@@ -3244,7 +3248,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 </div>
               </div>
               <div className={s.qsRow}>
-                <label className={s.qsLabelRow}>Max Question Allowed to Answer {InfoIcon}</label>
+                <label className={s.qsLabelRow}>Minimum Questions to Answer {InfoIcon}</label>
                 <input className={s.qsInput} type="number" min="0"
                   value={settings.maxQuestions}
                   onChange={e => set('maxQuestions', e.target.value)}
@@ -3305,10 +3309,10 @@ export default function AddCourseBuilder({ editId } = {}) {
     const lessonNameById = new Map(quizLessons.map(l => [String(l.serverId), l.name || 'Untitled lesson']));
     const hasOtherQA = quizQAPool.some(q => lessonKeyOf(q, lessonIds) === OTHER_LESSON_QA);
     const isLessonPicked = lessonIds.has(quizLessonId);
-    // "Max Question Allowed to Answer" can't be more than the questions selected for the quiz.
+    // "Minimum Questions to Answer" can't be more than the questions selected for the quiz.
     const maxAllowed = Number.parseInt(quizSettings.maxQuestions, 10) || 0;
     const maxQuestionsError = quizQASelected.length > 0 && maxAllowed > quizQASelected.length
-      ? `Max Question Allowed to Answer is ${maxAllowed}, but only ${quizQASelected.length} quiz question${quizQASelected.length === 1 ? ' is' : 's are'} selected. Select ${maxAllowed - quizQASelected.length} more or lower the limit.`
+      ? `Minimum Questions to Answer is ${maxAllowed}, but only ${quizQASelected.length} quiz question${quizQASelected.length === 1 ? ' is' : 's are'} selected. Learners can't start the quiz until you select ${maxAllowed - quizQASelected.length} more or lower the minimum.`
       : '';
     // Generate / Re-Generate need the picked lesson's video; without it they only say so.
     const pickedLessonNoVideo = isLessonPicked && !lessonVideoUsable(pickedQuizLesson);
