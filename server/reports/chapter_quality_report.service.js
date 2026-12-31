@@ -202,7 +202,7 @@ export async function getChapterQualityReport({ from, to, courseId } = {}) {
       const missing = selected.filter(id => !activeIds.has(id)).length;
       const wanted = normalizeQuizSettings(t.quizSettings).maxQuestions;
       if (pool === 0) issue('critical', 'Quiz', at, 'Quiz has no selected questions, so learners can\'t start it', 'Generate or create questions and select them for the quiz.');
-      else if (wanted > 0 && pool < wanted) issue('critical', 'Quiz', at, `Quiz needs ${wanted} answers but only ${pool} questions are selected, so learners can't start it`, 'Select more questions or lower "Minimum Questions to Answer".');
+      else if (wanted > 0 && pool < wanted) issue('critical', 'Quiz', at, `Quiz asks ${wanted} questions but only ${pool} are selected, so learners can't start it`, 'Select more questions or lower "Number of Questions to Answer".');
       if (missing > 0) issue('warning', 'Quiz', at, `${missing} selected question${missing === 1 ? ' was' : 's were'} deleted`, 'Re-open the quiz and update its selected questions.');
       const seen = new Map();
       active.forEach(q => { const k = String(q.question || '').trim().toLowerCase(); seen.set(k, (seen.get(k) || 0) + 1); });

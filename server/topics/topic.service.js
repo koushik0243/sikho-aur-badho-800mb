@@ -5,6 +5,7 @@ import { CLEARED_LESSON_VIDEO, deleteVideoFiles } from '../_helpers/deleteVideoF
 import { isCourseDeleted, isChapterOfDeletedCourse } from '../_helpers/deletedCourse.js';
 import { unpublishIfIncomplete } from '../_helpers/coursePublishable.js';
 import { refreshCourseDurationQuietly } from '../courses/course_duration.js';
+import { quizSettingsError } from '../quiz_attempts/quiz_settings.js';
 
 // What a course needs to stay published: a chapter with a lesson and a quiz.
 const COUNTS_FOR_PUBLISHING = new Set(['lesson', 'quiz']);
@@ -100,8 +101,15 @@ export function withoutBuilderFields(data) {
     return Array.isArray(data) ? data.map(strip) : strip(data);
 }
 
+/** 400 for quiz settings that can't be saved (quiz_settings.js). */
+function assertQuizSettings(settings) {
+    const message = quizSettingsError(settings);
+    if (message) throw Object.assign(new Error(message), { statusCode: 400 });
+}
+
 export const createTopic = async (data) => {
     try {
+        assertQuizSettings(data.quizSettings);
         if (data.video_type === 'quiz') await assertChapterHasNoQuiz(data.chapterId);
         if (data.video_type === 'lesson') await assertChapterHasNoLesson(data.chapterId);
         const created = await new Topic({
@@ -159,6 +167,7 @@ export const updateTopic = async (updateId, data) => {
             const changes = current && (targetChapter !== String(current.chapterId) || current.video_type !== 'lesson');
             if (changes && type === 'lesson') await assertChapterHasNoLesson(targetChapter, updateId);
         }
+        assertQuizSettings(data.quizSettings);
         if (data.maxVideos !== undefined) data = { ...data, maxVideos: cleanMaxVideos(data.maxVideos) };
         const updateFields = {};
         for (const field of fields) {

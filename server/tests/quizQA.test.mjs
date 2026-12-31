@@ -7,23 +7,34 @@ const TOPICS = ['जीएसटी', 'इनवॉइस', 'बैंकिं�
 const answer = 'यह एक पूरा उत्तर है। इसका कारण यह है कि विषय महत्वपूर्ण है।';
 const hindiQ = (topic) => ({ question: `${topic} ${topic}नियम समझाइए?`, answer, difficulty: 'beginner', explanation: '' });
 
+// The second request, which checks the answers against the lesson: here it changes nothing.
+const isCheck = messages => messages[0].content.startsWith('You check quiz answers');
+const nothingChanged = messages => {
+  const batch = JSON.parse(messages[1].content.split('\n').find(line => line.startsWith('[{"id":0')));
+  return { choices: [{ message: { content: JSON.stringify({ results: batch }) } }] };
+};
+
 function fakeClient(questions) {
   const requests = [];
   return {
     requests,
     chat: { completions: { create: async (request) => {
       requests.push(request);
+      if (isCheck(request.messages)) return nothingChanged(request.messages);
       const content = JSON.stringify({ main_topic: 'विषय', key_points: ['पहला', 'दूसरा'], questions });
       return { choices: [{ message: { content } }] };
     } } },
   };
 }
 
-test('quiz generation is one gpt-4o request and returns the questions, not the key points', async () => {
+test('quiz generation is one gpt-4o request, then checks, and returns the questions, not the key points', async () => {
   const client = fakeClient(TOPICS.map(hindiQ));
   const { questions, warning } = await generateQuizQASet({ client, contentSection: 'x' });
-  assert.equal(client.requests.length, 1);
-  assert.equal(client.requests[0].model, 'gpt-4o');
+  const [writing, ...checks] = client.requests;
+  assert.equal(checks.length, Math.ceil(QUIZ_TOTAL / 6)); // 6 questions to a check
+  assert.ok(checks.every(r => isCheck(r.messages)));
+  assert.ok(!isCheck(writing.messages));
+  assert.ok(client.requests.every(r => r.model === 'gpt-4o'));
   assert.equal(questions.length, QUIZ_TOTAL);
   assert.equal(questions[0].answer, answer);
   assert.equal(warning, null);

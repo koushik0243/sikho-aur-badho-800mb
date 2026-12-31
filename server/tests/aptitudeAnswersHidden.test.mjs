@@ -11,7 +11,7 @@ import attemptRouter from '../aptitude_attempts/aptitude_attempt.controller.js';
 // could be copied into the answer box. Admins write and check those answers, so they get them.
 
 const id = n => String(n).padStart(24, '0');
-const QUESTION = { _id: id(1), courseId: id(91), question: 'Question', answer: 'SECRET ANSWER', explanation: 'SECRET WHY', difficulty: 'beginner' };
+const QUESTION = { _id: id(1), courseId: id(91), question: 'Question', answer: 'SECRET ANSWER', explanation: 'SECRET WHY', lessonContext: 'SECRET LESSON', difficulty: 'beginner' };
 const ATTEMPT = { _id: id(5), totalScore: 40, answers: [{ questionText: 'Question', originalAnswer: 'SECRET ANSWER', userAnswer: 'mine', aiScore: 40 }] };
 
 let userType;

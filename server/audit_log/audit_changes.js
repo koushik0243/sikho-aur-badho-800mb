@@ -8,7 +8,7 @@ import { currentAudit } from './audit_context.js';
 // tokens, codes) are never stored: their change shows as "(changed)". Anything that goes
 // wrong here is ignored — the audit log never breaks a request.
 
-const SKIP_MODELS = new Set(['AuditLog']);
+const SKIP_MODELS = new Set(['AuditLog', 'QuizStart']); // QuizStart: the quiz's drawn questions, bookkeeping only
 // Bookkeeping that changes along with something else and says nothing on its own.
 const IGNORED_FIELDS = new Set([
   '_id', '__v', 'createdAt', 'updatedAt', 'lastLoginAt', 'reportedAt',

@@ -95,7 +95,7 @@ function ResultCard({ attempt, courseTitle, counts }) {
           </div>
           <div className={s.stat}>
             <span className={s.statVal}>{attempt.passingGrade ?? DEFAULT_PASSING_GRADE}%</span>
-            <span className={s.statLbl}>Pass mark</span>
+            <span className={s.statLbl}>Passing Percentage</span>
           </div>
         </div>
       </div>

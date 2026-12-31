@@ -3,7 +3,7 @@ import { makeOpenAI } from '../openai_usage/openai_client.js';
 import AptitudeQuestion from './aptitude_question.model.js';
 import Course from '../courses/course.model.js';
 import { getCourseTranscripts, limitTranscript } from '../topics/topic.transcript.js';
-import { generateHindiQASet } from '../_helpers/qaHindi.js';
+import { generateHindiQASet, lessonContextAfterEdit, lessonContextOf } from '../_helpers/qaHindi.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -55,7 +55,7 @@ export const generateAndSaveQuestions = async ({ courseId, courseTitle, courseDe
     lessonScripts.text ? `LESSON VIDEO TRANSCRIPTS:\n"""\n${lessonScripts.text}\n"""` : '',
   ].filter(Boolean).join('\n');
 
-  // 50 aptitude questions (20 beginner, 20 intermediate, 10 advanced), in Hindi whatever
+  // Up to 50 aptitude questions (20 beginner, 20 intermediate, 10 advanced), in Hindi whatever
   // language the context and lesson videos are in (see _helpers/qaHindi.js).
   // The course's existing aptitude questions are kept out of the new set: Re-Generate always
   // gives new questions.
@@ -88,6 +88,7 @@ export const generateAndSaveQuestions = async ({ courseId, courseTitle, courseDe
     answer: q.answer || '',
     difficulty: VALID_DIFFICULTIES.includes(q.difficulty) ? q.difficulty : 'beginner',
     explanation: q.explanation || '',
+    lessonContext: lessonContextOf(q),
     batchNumber,
     status: 'generated',
     deletedAt: null,
@@ -139,6 +140,11 @@ export const updateQuestion = async (updateId, data) => {
   }
   if (Object.keys(updateFields).length === 0) {
     return await AptitudeQuestion.findOne({ _id: updateId, deletedAt: null }).lean();
+  }
+  if (updateFields.answer !== undefined) {
+    const stored = await AptitudeQuestion.findOne({ _id: updateId, deletedAt: null }).select('answer lessonContext').lean();
+    const lessonContext = lessonContextAfterEdit(stored, updateFields.answer);
+    if (lessonContext !== undefined) updateFields.lessonContext = lessonContext;
   }
   return await AptitudeQuestion.findOneAndUpdate(
     { _id: updateId, deletedAt: null },

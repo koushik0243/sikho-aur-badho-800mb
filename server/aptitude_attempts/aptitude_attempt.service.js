@@ -85,7 +85,7 @@ async function selectedIdsOf(courseId) {
 /** Those of `ids` that are still questions of this course, with their expected answers. */
 async function questionsOf(courseId, ids) {
   if (!ids.length) return [];
-  return AptitudeQuestion.find({ _id: { $in: ids }, courseId, deletedAt: null }).select('question answer').lean();
+  return AptitudeQuestion.find({ _id: { $in: ids }, courseId, deletedAt: null }).select('question answer lessonContext').lean();
 }
 
 /**
@@ -99,11 +99,14 @@ async function testPool(courseId, startedIds) {
 }
 
 async function evaluateAndSave({ userId, courseId, answers, questionIds, timeTakenSec }) {
-  const withMax = testEntries(await testPool(courseId, questionIds), answers);
+  const pool = await testPool(courseId, questionIds);
+  const withMax = testEntries(pool, answers);
+  const contextOf = new Map(pool.map(q => [String(q._id), q.lessonContext || '']));
 
   const evaluations = await Promise.all(
     withMax.map(a => scoreAnswer({
-      kind: 'aptitude', questionText: a.questionText, expectedAnswer: a.originalAnswer, userAnswer: a.userAnswer, maxScore: JUDGE_SCALE,
+      kind: 'aptitude', questionText: a.questionText, expectedAnswer: a.originalAnswer,
+      lessonContext: contextOf.get(a.questionId), userAnswer: a.userAnswer, maxScore: JUDGE_SCALE,
     }))
   );
 

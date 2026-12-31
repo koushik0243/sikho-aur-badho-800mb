@@ -40,6 +40,13 @@ const DEFAULT_QUIZ_SETTINGS = Object.freeze({
 // leave some out. Saved quizzes and the Final Course Assignment keep the defaults above.
 const NEW_QUIZ_SETTINGS = Object.freeze({ ...DEFAULT_QUIZ_SETTINGS, maxQuestions: '10' });
 
+// Passing Percentage and Number of Questions to Answer are whole numbers of at least 1 (the
+// server refuses anything else). '' = fine.
+const isWholeFromOne = (v, max = Infinity) => /^\d+$/.test(String(v).trim()) && Number(v) >= 1 && Number(v) <= max;
+const passingPercentageError = v => (isWholeFromOne(v, 100) ? '' : 'Passing Percentage must be a whole number from 1 to 100.');
+const questionCountError = v => (isWholeFromOne(v) ? '' : 'Number of Questions to Answer must be a whole number, 1 or more.');
+const scoringSettingsError = st => passingPercentageError(st.passingGrade) || questionCountError(st.maxQuestions);
+
 // QA origin filter (Generated QA / Selected Questions columns). A question's
 // status is 'generated' (AI) or 'created' (hand-written by a super admin).
 const QA_ORIGIN_FILTERS = [
@@ -242,10 +249,10 @@ const chapterHasLesson = (ch) => (ch?.lessons?.length || 0) > 0;
 
 /** "0 questions", "1 question", "36 questions": singular only for exactly 1. */
 const questionsText = (n) => `${n} question${n === 1 ? '' : 's'}`;
-/** "Selected: 12 questions" / "Selected: 1 question" / "Selected: 0 questions". */
-const selectedQACountText = (n) => `Selected: ${questionsText(n)}`;
-/** "Pool: 36 questions": generated / written questions not picked yet. */
-const poolQACountText = (n) => `Pool: ${questionsText(n)}`;
+/** "Pool (Selected): 12 questions" / "Pool (Selected): 1 question" / "Pool (Selected): 0 questions". */
+const selectedQACountText = (n) => `Pool (Selected): ${questionsText(n)}`;
+/** "Generated: 36 questions": generated / written questions not picked yet. */
+const poolQACountText = (n) => `Generated: ${questionsText(n)}`;
 
 // A chapter's quiz always comes after its lesson video (its questions come from that video).
 const QUIZ_ORDER_HINT = 'The quiz can’t be placed before the lesson video.';
@@ -723,7 +730,7 @@ export default function AddCourseBuilder({ editId } = {}) {
   const [quizQAPool, setQuizQAPool] = useState([]);
   const [quizQASelected, setQuizQASelected] = useState([]);
   // Questions each quiz has (pool + selected), by quiz server id, for the Curriculum rows'
-  // "N in pool" count. A new course starts with none; when editing it is null until loaded
+  // "Generated: N" count. A new course starts with none; when editing it is null until loaded
   // (or if loading failed), so no wrong count shows.
   const [quizQATotals, setQuizQATotals] = useState(() => (editId ? null : {}));
   const [quizQAGenerating, setQuizQAGenerating] = useState(false);
@@ -879,7 +886,7 @@ export default function AddCourseBuilder({ editId } = {}) {
     quizOpenSnapshot.current = quizSnapshot(quizFormValues, settings, selectedIds);
     quizCloseSaveFailed.current = false;
   }
-  // Fixed after a failed save (e.g. the Passing Grade): the next × tries to save again.
+  // Fixed after a failed save (e.g. the Passing Percentage): the next × tries to save again.
   useEffect(() => { quizCloseSaveFailed.current = false; }, [quizForm, quizSettings, quizQASelected]);
 
   // × on the quiz popup: saves the quiz, then closes.
@@ -1038,7 +1045,12 @@ export default function AddCourseBuilder({ editId } = {}) {
       title: autoTitle,
       desc: quizForm.summary || '',
       video_type: 'quiz',
-      quizSettings: { ...quizSettings },
+      // A value still being typed isn't saved: Save Quiz asks for a proper one.
+      quizSettings: {
+        ...quizSettings,
+        ...(passingPercentageError(quizSettings.passingGrade) && { passingGrade: NEW_QUIZ_SETTINGS.passingGrade }),
+        ...(questionCountError(quizSettings.maxQuestions) && { maxQuestions: NEW_QUIZ_SETTINGS.maxQuestions }),
+      },
       order, isPreview: false, status: 'active',
     });
     const quizServerId = saveRes?.data?._id;
@@ -1303,9 +1315,9 @@ export default function AddCourseBuilder({ editId } = {}) {
       toast.warning("This quiz's questions have not loaded yet, so it can't be saved. Please wait, or close the quiz and open it again.");
       return false;
     }
-    const grade = Number(quizSettings.passingGrade);
-    if (!Number.isFinite(grade) || grade < 0 || grade > 100) {
-      toast.warning('Passing Grade must be between 0 and 100.');
+    const settingsError = scoringSettingsError(quizSettings);
+    if (settingsError) {
+      toast.warning(settingsError);
       setQuizTab('settings');
       return false;
     }
@@ -1492,9 +1504,9 @@ export default function AddCourseBuilder({ editId } = {}) {
   }
 
   async function saveFinalAssignment() {
-    const grade = Number(finalSettings.passingGrade);
-    if (!Number.isFinite(grade) || grade < 0 || grade > 100) {
-      toast.warning('Passing Grade must be between 0 and 100.');
+    const settingsError = scoringSettingsError(finalSettings);
+    if (settingsError) {
+      toast.warning(settingsError);
       setFinalTab('settings');
       return;
     }
@@ -3239,21 +3251,27 @@ export default function AddCourseBuilder({ editId } = {}) {
               </div>
               {showScoring && (<>
               <div className={s.qsRow}>
-                <label className={s.qsLabelRow}>Passing Grade {InfoIcon}</label>
+                <label className={s.qsLabelRow}>Passing Percentage {InfoIcon}</label>
                 <div className={s.qsInputSuffix}>
-                  <input className={s.qsInput} type="number" min="0" max="100"
+                  <input className={s.qsInput} type="number" min="1" max="100" step="1"
                     value={settings.passingGrade}
-                    onChange={e => set('passingGrade', e.target.value)} />
+                    onChange={e => set('passingGrade', e.target.value)}
+                    aria-invalid={Boolean(passingPercentageError(settings.passingGrade)) || undefined} />
                   <span className={s.qsSuffix}>%</span>
                 </div>
+                {passingPercentageError(settings.passingGrade) && (
+                  <span className={s.qsError} role="alert">{passingPercentageError(settings.passingGrade)}</span>
+                )}
               </div>
               <div className={s.qsRow}>
-                <label className={s.qsLabelRow}>Minimum Questions to Answer {InfoIcon}</label>
-                <input className={s.qsInput} type="number" min="0"
+                <label className={s.qsLabelRow}>Number of Questions to Answer {InfoIcon}</label>
+                <input className={s.qsInput} type="number" min="1" step="1"
                   value={settings.maxQuestions}
                   onChange={e => set('maxQuestions', e.target.value)}
-                  aria-invalid={Boolean(maxQuestionsError) || undefined} />
-                {maxQuestionsError && <span className={s.qsError} role="alert">{maxQuestionsError}</span>}
+                  aria-invalid={Boolean(questionCountError(settings.maxQuestions) || maxQuestionsError) || undefined} />
+                {(questionCountError(settings.maxQuestions) || maxQuestionsError) && (
+                  <span className={s.qsError} role="alert">{questionCountError(settings.maxQuestions) || maxQuestionsError}</span>
+                )}
               </div>
               </>)}
             </div>
@@ -3309,10 +3327,10 @@ export default function AddCourseBuilder({ editId } = {}) {
     const lessonNameById = new Map(quizLessons.map(l => [String(l.serverId), l.name || 'Untitled lesson']));
     const hasOtherQA = quizQAPool.some(q => lessonKeyOf(q, lessonIds) === OTHER_LESSON_QA);
     const isLessonPicked = lessonIds.has(quizLessonId);
-    // "Minimum Questions to Answer" can't be more than the questions selected for the quiz.
+    // "Number of Questions to Answer" can't be more than the questions selected for the quiz.
     const maxAllowed = Number.parseInt(quizSettings.maxQuestions, 10) || 0;
     const maxQuestionsError = quizQASelected.length > 0 && maxAllowed > quizQASelected.length
-      ? `Minimum Questions to Answer is ${maxAllowed}, but only ${quizQASelected.length} quiz question${quizQASelected.length === 1 ? ' is' : 's are'} selected. Learners can't start the quiz until you select ${maxAllowed - quizQASelected.length} more or lower the minimum.`
+      ? `Number of Questions to Answer is ${maxAllowed}, but only ${quizQASelected.length} quiz question${quizQASelected.length === 1 ? ' is' : 's are'} selected. Learners can't start the quiz until you select ${maxAllowed - quizQASelected.length} more or lower the number.`
       : '';
     // Generate / Re-Generate need the picked lesson's video; without it they only say so.
     const pickedLessonNoVideo = isLessonPicked && !lessonVideoUsable(pickedQuizLesson);
@@ -3657,11 +3675,11 @@ export default function AddCourseBuilder({ editId } = {}) {
                   {quizQAHasGenerated && (
                     <div className={s.quizRightStats}>
                       <div className={s.quizRightStatRow}>
-                        <span>Pool</span>
+                        <span>Generated</span>
                         <strong>{lessonPool.length}</strong>
                       </div>
                       <div className={s.quizRightStatRow}>
-                        <span>Selected</span>
+                        <span>Pool (Selected)</span>
                         <strong>{quizQASelected.length}</strong>
                       </div>
                       <div className={s.quizRightStatRow}>
@@ -3993,11 +4011,11 @@ export default function AddCourseBuilder({ editId } = {}) {
                 {aptitudeQAHasGenerated && (
                   <div className={s.quizRightStats}>
                     <div className={s.quizRightStatRow}>
-                      <span>Pool</span>
+                      <span>Generated</span>
                       <strong>{aptitudeQAPool.length}</strong>
                     </div>
                     <div className={s.quizRightStatRow}>
-                      <span>Selected</span>
+                      <span>Pool (Selected)</span>
                       <strong>{aptitudeQASelected.length}</strong>
                     </div>
                     <div className={s.quizRightStatRow}>
@@ -4270,8 +4288,8 @@ export default function AddCourseBuilder({ editId } = {}) {
                   The questions come from the quiz QA of this course&apos;s chapters, plus the ones you add here with &quot;+ Add Question&quot; (Created). What you select here is saved only for the {FINAL_TITLE}{' '}— the chapter quizzes don&apos;t change. Editing or deleting a chapter quiz question changes it in its chapter quiz too.
                 </p>
                 <div className={s.quizRightStats}>
-                  <div className={s.quizRightStatRow}><span>Pool</span><strong>{finalPool.length}</strong></div>
-                  <div className={s.quizRightStatRow}><span>Selected</span><strong>{finalSelected.length}</strong></div>
+                  <div className={s.quizRightStatRow}><span>Generated</span><strong>{finalPool.length}</strong></div>
+                  <div className={s.quizRightStatRow}><span>Pool (Selected)</span><strong>{finalSelected.length}</strong></div>
                   <div className={s.quizRightStatRow}><span>Total</span><strong>{finalPool.length + finalSelected.length}</strong></div>
                 </div>
                 <div className={s.quizRightFooter}>
@@ -4502,7 +4520,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                                       </span>
                                     )}
                                     {item._type === 'quiz' && quizQATotals && (
-                                      <span className={`${s.qaCount} ${s.qaCountPool}`} title="Questions in this quiz's pool, not selected yet">
+                                      <span className={`${s.qaCount} ${s.qaCountPool}`} title="This quiz's generated or added questions, not selected yet">
                                         {poolQACountText(Math.max(0, (quizQATotals[String(item.serverId)] || 0) - (item.settings?.selectedQuestionIds?.length || 0)))}
                                       </span>
                                     )}
@@ -5106,7 +5124,7 @@ export default function AddCourseBuilder({ editId } = {}) {
                 <span className={s.quizRightChapterLabel}>Selected Questions</span>
                 <span className={s.qaCounts}>
                   {(!editId || aptitudeLoadedOnce) && (
-                    <span className={`${s.qaCount} ${s.qaCountPool}`} title="Questions in the pool, not selected yet">
+                    <span className={`${s.qaCount} ${s.qaCountPool}`} title="Generated or added questions, not selected yet">
                       {poolQACountText(aptitudeQAPool.length)}
                     </span>
                   )}

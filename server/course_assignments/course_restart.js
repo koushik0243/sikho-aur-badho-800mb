@@ -17,6 +17,7 @@ import Topic from '../topics/topic.model.js';
 import Progress from '../progress/progress.model.js';
 import QuizAttempt from '../quiz_attempts/quiz_attempt.model.js';
 import QuizLock, { VideoLock } from '../quiz_attempts/quiz_lock.model.js';
+import QuizStart from '../quiz_attempts/quiz_start.model.js';
 import TopicActivity, { allVideos } from '../topic_activity/topic_activity.model.js';
 import CourseCompletion from '../course_completions/course_completion.model.js';
 import AptitudeAttempt from '../aptitude_attempts/aptitude_attempt.model.js';
@@ -102,6 +103,7 @@ export async function clearLearnerCourseProgress({ userId, courseId }) {
         TopicActivity.deleteMany(activityFilter),
         CourseCompletion.deleteMany({ userId: uid, courseId: cid }),
         AptitudeAttempt.deleteMany({ userId: uid, courseId: cid }),
+        QuizStart.deleteMany({ userId: uid, courseId: cid }),
     ]);
     await removeSubmissionFiles(videoFiles); // only once their records are gone
 

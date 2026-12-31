@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shuffled } from '../quiz_questions/quiz_question.service.js';
+import { shuffled } from '../quiz_attempts/quiz_draw.js';
 
 test('shuffled keeps every item, leaves the input alone and changes the order', () => {
   const input = Array.from({ length: 30 }, (_, i) => i);

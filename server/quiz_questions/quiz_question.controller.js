@@ -10,9 +10,9 @@ import {
 const Router = express.Router();
 const MAX_BULK_DELETE = 1000; // one quiz's Generated QA never comes close
 
-// Without what gives a question's answer away: the expected answer, its explanation and, for a
-// multiple-choice question, which option is right.
-const withoutAnswer = ({ answer, explanation, options, ...question }) => ({
+// Without what gives a question's answer away: the expected answer, its explanation, what the
+// teacher explained and, for a multiple-choice question, which option is right.
+const withoutAnswer = ({ answer, explanation, lessonContext, options, ...question }) => ({
     ...question,
     ...(options && { options: options.map(({ isCorrect, ...option }) => option) }),
 });
@@ -109,7 +109,7 @@ const listQuizQuestions = async (req, res, next) => {
         // (via forLearner=true). Admin/store-owner question-management views keep
         // seeing the full, unfiltered list they already rely on.
         if (forLearner === 'true') {
-            const questions = await QuizQuestionHelper.listQuestionsForLearner({ quizId });
+            const questions = await QuizQuestionHelper.listQuestionsForLearner({ quizId, userId: req.user._id });
             const data = await visibleTo(req, questions, { taking: true });
             return res.status(200).json({ status: 200, message: "Successfully fetched.", data });
         }

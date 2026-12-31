@@ -2,6 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isHindiQA, isHindiText, parseQuestions, generateHindiQuestions, generateHindiQASet, QA_TIERS, sentenceCount } from '../_helpers/qaHindi.js';
 
+// The second request, which checks the answers against the lesson: here it changes nothing.
+const isCheck = messages => messages[0].content.startsWith('You check quiz answers');
+const nothingChanged = messages => {
+  const batch = JSON.parse(messages[1].content.split('\n').find(line => line.startsWith('[{"id":0')));
+  return { choices: [{ message: { content: JSON.stringify({ results: batch }) } }] };
+};
+
 const hindiQ = {
   question: 'GST का पूरा नाम क्या है?',
   answer: 'GST का पूरा नाम वस्तु एवं सेवा कर है। यह पूरे देश में वस्तुओं और सेवाओं पर लगने वाला एक ही अप्रत्यक्ष कर है।',
@@ -49,9 +56,10 @@ test('retries once when the reply is not Hindi and keeps the Hindi reply', async
 test('builds the 50-question set with one request per difficulty tier', async () => {
   const prompts = [];
   const client = { chat: { completions: { create: async ({ messages }) => {
+    if (isCheck(messages)) return nothingChanged(messages);
     const prompt = messages[1].content;
     prompts.push(prompt);
-    const count = Number(/exactly (\d+) short-answer/.exec(prompt)[1]);
+    const count = Number(/up to (\d+) short-answer/.exec(prompt)[1]);
     // The model labels everything "beginner": the tier's own difficulty must win.
     // distinct questions (a reply that repeats itself is cut down, see qaRepeats.test.mjs)
     const letters = 'कखगघचछजझटठडढतथदधनपफबभमयरलवशषसह';
@@ -91,6 +99,7 @@ test('counts the sentences of a Hindi or English answer', () => {
 test('every prompt asks for 2 to 3 sentence answers', async () => {
   const prompts = [];
   const client = { chat: { completions: { create: async ({ messages }) => {
+    if (isCheck(messages)) return nothingChanged(messages);
     prompts.push(messages.map(m => m.content).join('\n'));
     return { choices: [{ message: { content: JSON.stringify({ questions: [hindiQ] }) } }] };
   } } } };

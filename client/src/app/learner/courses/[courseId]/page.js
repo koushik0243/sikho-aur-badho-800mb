@@ -1171,12 +1171,12 @@ const QRowXIcon = (
 );
 
 // Start screen summary of the quiz's rules (from its builder settings).
-function QuizRulesNote({ settings }) {
-  const items = [`Pass mark: ${settings.passingGrade}%`];
+function QuizRulesNote({ settings, questionCount = 0 }) {
+  const items = [`Passing Percentage: ${settings.passingGrade}%`];
   const t = settings.timeLimitSeconds;
   if (t > 0) items.push(t < 60 ? `Time limit: ${t}s` : `Time limit: ${Math.round(t / 60)} min`);
   if (settings.attemptsAllowed > 0) items.push(`Attempts allowed: ${settings.attemptsAllowed}`);
-  if (settings.maxQuestions > 0) items.push(`Answer at least ${settings.maxQuestions} questions`);
+  if (questionCount > 0) items.push(`Number of questions to answer: ${questionCount}`);
   return <p className={s.quizRulesNote}>{items.join(' · ')}</p>;
 }
 
@@ -1329,14 +1329,6 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
     }
   }
 
-  async function beginRetake() {
-    if (!canStart) return;
-    if (videoBlocked || await isVideoPlayingElsewhere()) return;
-    setSubmitError('');
-    draftsRef.current = {};
-    setAnswers({}); setCurrentIdx(0); setQuizElapsed(0); setEvalResult(null); setPhase('question');
-  }
-
   async function startQuiz() {
     if (!canStart) return;
     if (videoBlocked || await isVideoPlayingElsewhere()) return;
@@ -1344,12 +1336,12 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
     setSubmitError('');
     setPhase('loading');
     try {
-      // forLearner=true opts into the server's aptitude-level-weighted question selection
-      // (see quiz_question.service.js listQuestionsForLearner) instead of the full admin pool.
+      // forLearner=true: this attempt's questions, as many as the quiz asks, mixed by the learner's
+      // aptitude level (server quiz_attempts/quiz_draw.js), instead of the full admin list.
       const res = await apiServiceHandler('GET', `quiz-questions/list?quizId=${topic._id}&forLearner=true&t=${Date.now()}`); // t: every attempt gets a fresh draw (defeats the GET cache)
       const qs  = toArr(res);
       if (qs.length === 0) { setPhase('empty'); return; }
-      // Every question selected for the quiz, already in random order.
+      // Already in random order.
       setQuestions(qs);
       setCurrentIdx(0);
       setAnswers({});
@@ -1529,7 +1521,7 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
         {lessonsWatched && !quizClosed && blockMessage && (
           <p className={s.quizBlockedNote} role="alert">{blockMessage}</p>
         )}
-        {!quizClosed && <QuizRulesNote settings={qSettings} />}
+        {!quizClosed && <QuizRulesNote settings={qSettings} questionCount={qSettings.maxQuestions || availability?.required || 0} />}
         {!lessonsWatched ? null : isPassed ? (
           !quizClosed && (
             <p className={s.attemptNote}>
@@ -1619,7 +1611,7 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
               </div>
             </div>
 
-            <p className={s.threshold}>Pass Threshold: {passMark}%</p>
+            <p className={s.threshold}>Passing Percentage: {passMark}%</p>
           </div>
         </div>
 
@@ -1660,7 +1652,7 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
 
         <div className={s.resultBtns}>
           {canStart && (
-            <button className={s.panelBtn} onClick={beginRetake} disabled={checkingLock || videoBlocked}>
+            <button className={s.panelBtn} onClick={startQuiz} disabled={checkingLock || videoBlocked}>
               {checkingLock ? 'Checking…' : isPassed ? 'Improve Score' : 'Re-Take Quiz'}
             </button>
           )}
@@ -1709,9 +1701,8 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
   const isAnswered = savedAns?.status === 'answered';
   const isSkipped  = savedAns?.status === 'skipped';
   const answeredCount = questions.filter(qq => isQuestionAnswered(answers, qq)).length;
-  // The quiz's minimum; the learner may answer every question before submitting.
-  const required   = Math.min(availability?.required || total, total);
-  const canSubmitQuiz = answeredCount >= required;
+  // Every question asked has to be answered before the quiz can be submitted.
+  const canSubmitQuiz = answeredCount >= total;
   const hasSpeech  = !!String(transcript || '').trim();
   // No moving while the mic is on or speech is being transcribed — the text
   // would otherwise land on the wrong question.
@@ -1874,8 +1865,8 @@ function QuizPanel({ topic, chapterTitle, chapterNo = 0, onQuizPass, onQuizAttem
       <p className={s.quizProgressNote} role="status">
         Answered {answeredCount} of {total}.{' '}
         {canSubmitQuiz
-          ? (answeredCount < total ? 'You can submit the quiz now, or answer more questions first.' : 'You can submit the quiz now.')
-          : `Answer at least ${required} to submit the quiz (${required - answeredCount} more).`}
+          ? 'You can submit the quiz now.'
+          : `Answer all ${total} questions to submit the quiz (${total - answeredCount} more).`}
       </p>
 
       {/* Footer */}

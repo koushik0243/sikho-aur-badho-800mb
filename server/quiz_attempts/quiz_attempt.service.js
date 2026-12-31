@@ -8,8 +8,9 @@ import { refreshCertificateScore } from '../course_completions/certificate_score
 import { selectedQuestions } from '../quiz_questions/quiz_question.service.js';
 import { requiredAnswers, quizBlockMessage, countedAnswers, isAnsweredEntry, marksFor, marksScored, totalScoreOf, JUDGE_SCALE } from './quiz_minimum.js';
 import { scoreAnswer } from '../_helpers/answerScoring.js';
+import { runningAttempt, claimAttempt, releaseAttempt, finishAttempt } from './quiz_draw.service.js';
 
-// Answers are marked a few at a time: a learner may answer many more than the minimum.
+// Answers are marked a few at a time: a quiz may ask many questions.
 const JUDGES_AT_ONCE = 8;
 
 async function mapInBatches(items, size, fn) {
@@ -20,7 +21,7 @@ async function mapInBatches(items, size, fn) {
   return out;
 }
 
-/** The quiz's settings, selected questions, minimum, and why it can't be started ('' = it can). */
+/** The quiz's settings, selected questions, how many it asks, and why it can't be started ('' = it can). */
 async function loadQuiz(topicId) {
   const topic = await Topic.findById(topicId).select('quizSettings chapterId courseId').lean();
   const settings = normalizeQuizSettings(topic?.quizSettings);
@@ -43,32 +44,54 @@ export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answ
   // The quiz's own settings (course builder → Settings tab) decide the pass mark and the
   // attempts before a pass; quiz_rules.js adds: lessons watched first, and one extra
   // attempt after passing (see there).
-  const { topic, settings, pool, required, message } = await loadQuiz(topicId);
+  const { topic, settings, message } = await loadQuiz(topicId);
   await assertPreviousChaptersComplete({ userId, topic });
   await assertChapterLessonsWatched({ userId, topic });
+  // Read before the standing: an earlier submit is then either still holding this draw or already
+  // counted as an attempt.
+  const running = await runningAttempt({ userId, topicId });
   const standing = await assertCanAttemptQuiz({ userId, topicId, settings });
 
-  if (message) throw refused(message);
-  const counted = countedAnswers(answers, pool, required);
+  // Marked over the questions drawn for this attempt (quiz_draw.js), never a list from the request.
+  if (!running) throw refused(message || 'This quiz was not started, or was already submitted. Please start the quiz again.');
+  const asked = running.questions;
+  const counted = countedAnswers(answers, asked, asked.length);
   const answeredCount = counted.filter(isAnsweredEntry).length;
   // When the time limit runs out the quiz is submitted as it stands.
   const timedOut = settings.timeLimitSeconds > 0 && timeTakenSec >= settings.timeLimitSeconds;
-  if (answeredCount < required && !timedOut) {
-    throw refused(`Answer at least ${required} questions before submitting the quiz (${answeredCount} answered).`);
+  if (answeredCount < asked.length && !timedOut) {
+    throw refused(`Answer all ${asked.length} questions before submitting the quiz (${answeredCount} answered).`);
   }
 
-  // `counted` holds the answered questions, or the minimum when fewer: they share 100 marks equally.
+  if (!await claimAttempt(running.start)) throw refused('This quiz was already submitted.');
+  let attempt;
+  try {
+    attempt = await evaluateAndSave({ userId, topicId, courseId, chapterId, counted, asked, settings, timeTakenSec });
+  } catch (error) {
+    // Nothing saved: let the learner send the answers again.
+    await releaseAttempt(running.start)
+      .catch(err => console.error('Could not release the quiz attempt:', err?.message || err));
+    throw error;
+  }
+  await finishAttempt(running.start)
+    .catch(err => console.error('Could not clear the quiz draw:', err?.message || err));
+  return afterSubmit({ attempt, userId, topic, courseId, standing });
+};
+
+/** Marks the answers and saves the attempt. */
+async function evaluateAndSave({ userId, topicId, courseId, chapterId, counted, asked, settings, timeTakenSec }) {
+  // Every question asked shares the 100 marks equally.
   const marks = marksFor(counted.length);
   const withMax = counted.map((a, i) => ({ ...a, maxScore: marks[i] }));
 
   // The question and its expected answer come from the server, never from the request
   // (QA C19/D12: answers are judged against the expected answer; off-topic scores 0).
-  const questionOf = new Map(pool.map(q => [String(q._id), q]));
+  const questionOf = new Map(asked.map(q => [String(q._id), q]));
   const evaluations = await mapInBatches(withMax, JUDGES_AT_ONCE, (a) => {
     const q = questionOf.get(String(a.questionId));
     return scoreAnswer({
       kind: 'quiz', questionText: q?.question || '', expectedAnswer: q?.answer || '',
-      userAnswer: a.userAnswer, maxScore: JUDGE_SCALE,
+      lessonContext: q?.lessonContext || '', userAnswer: a.userAnswer, maxScore: JUDGE_SCALE,
     });
   });
 
@@ -91,10 +114,14 @@ export const submitAttempt = async ({ userId, topicId, courseId, chapterId, answ
     status: 'evaluated',
     evaluatedAt: new Date(),
   });
+  return attempt;
+}
 
+/** What follows a saved attempt. */
+async function afterSubmit({ attempt, userId, topic, courseId, standing }) {
   // A failed attempt (the quiz not passed yet): the learner must watch the complete lesson
   // video once more before the next attempt (quiz_rules.js requireLessonRewatch).
-  const rewatchRequired = !passed && !standing.passed ? await requireLessonRewatch({ userId, topic }) : false;
+  const rewatchRequired = !attempt.passed && !standing.passed ? await requireLessonRewatch({ userId, topic }) : false;
 
   // The extra attempt after passing may improve the quiz's best score — and with it the
   // score on a certificate already earned (certificate_score.js). Use the topic's own

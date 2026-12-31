@@ -25,8 +25,8 @@ export function normalizeQuizSettings(raw) {
       : toInt(s.timeLimit, 0) * unit, // 0 = no time limit
     hideQuizTime:       s.hideQuizTime === true,
     attemptsAllowed:    0, // the "Attempts Allowed" setting was removed — attempts are unlimited
-    passingGrade:       Math.min(100, toInt(s.passingGrade, DEFAULT_PASSING_GRADE)),
-    maxQuestions:       toInt(s.maxQuestions, DEFAULT_MAX_QUESTIONS),     // minimum to answer; 0 = every selected question
+    passingGrade:       Math.max(1, Math.min(100, toInt(s.passingGrade, DEFAULT_PASSING_GRADE))),
+    maxQuestions:       toInt(s.maxQuestions, DEFAULT_MAX_QUESTIONS),     // number of questions asked; 0 = every selected question
     quizAutoStart:      s.quizAutoStart === true,
     questionLayout:     s.questionLayout === 'all' ? 'all' : 'single',
     questionOrder:      s.questionOrder === 'random' ? 'random' : 'sequential',

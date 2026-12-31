@@ -1,8 +1,8 @@
 // Chapter-quiz generation from a lesson: its own model, size and prompt. It uses the shared
 // Hindi QA checks (qaHindi.js); the aptitude test does not use any of this.
 import {
-  generateHindiQuestions, splitRepeats, avoidSection,
-  HINDI_ONLY_RULE, QA_COMPLETION_OPTIONS, QA_JSON_FORMAT,
+  generateHindiQuestions, nothingNewError, reviewAgainstLesson, splitRepeats, uncheckedWarning, avoidSection,
+  ANSWER_SOURCE_RULES, FINAL_CHECK, HINDI_ONLY_RULE, QA_COMPLETION_OPTIONS, QA_JSON_FORMAT,
 } from './qaHindi.js';
 
 export const QUIZ_COMPLETION_OPTIONS = Object.freeze({ ...QA_COMPLETION_OPTIONS, model: 'gpt-4o' });
@@ -21,10 +21,20 @@ Step 1: Identify the main topic, using the titles and what the teacher keeps ret
 Step 2: List the key points the teacher teaches about that topic. If a point is explained through an example, write the point itself without the example.
 Step 3: Write questions only from that list.
 
-Check every question: could someone who learned this topic from a different teacher, with different examples, answer it? If not, rewrite it to ask about the underlying point, or drop it. Do not mention the examples, or the people, teams or events in them, anywhere in a question, answer or explanation.`;
+Check every question: it must ask about the subject, not about the example used to explain it. Do not mention the examples, or the people, teams or events in them, anywhere in a question, answer or explanation.`;
 
-const SIZE_RULES = `Write ${QUIZ_TOTAL} questions: ${QUIZ_COUNTS.beginner} beginner (recall the ideas), ${QUIZ_COUNTS.intermediate} intermediate (apply an idea to a realistic situation in the same field), ${QUIZ_COUNTS.advanced} advanced (compare, analyse or judge). No two questions may test the same idea, even in different words.
-Every answer MUST contain 2 or 3 complete sentences. A one-sentence answer is not acceptable: add a sentence that gives the reason or says what to do. Use only what the teacher taught. If the lesson cannot support ${QUIZ_TOTAL} distinct questions, write fewer instead of repeating or inventing.`;
+const sizeRules = (expected) => `Write up to ${QUIZ_TOTAL} questions: up to ${QUIZ_COUNTS.beginner} beginner (recall what the teacher explained), ${QUIZ_COUNTS.intermediate} intermediate (use what the teacher explained in a situation the teacher talked about) and ${QUIZ_COUNTS.advanced} advanced (connect or compare points the teacher explained). What the teacher said must be enough to answer every one of them. No two questions may test the same idea, even in different words.
+First take notes. Go through the whole lesson from start to end and write in "key_points" everything the teacher explained, one note for each step, rule, check, mistake, reason, policy and piece of advice. Each note is one or two full sentences in simple Hindi holding what the teacher said about it, with the reason or number if one was given. A lesson of this length usually gives ${expected} or more notes.
+Then write the questions from the notes, in the same order, up to ${QUIZ_TOTAL}. Use every note, joining two short neighbouring notes in one question where needed. Never repeat a note or invent one to reach the number.
+When the teacher gives a list, ask about the whole list once, and ask separately about each item the teacher explained further.
+Every answer has 2 or 3 short, complete sentences.`;
+
+// About how many questions a lesson can carry: a short video holds only a few points, and asked
+// for more the model invents them; asked for no number, it stops after a handful.
+const CHARS_PER_QUESTION = 200;
+const MIN_EXPECTED = 5;
+export const expectedQuestions = (content) =>
+  Math.min(QUIZ_TOTAL, Math.max(MIN_EXPECTED, Math.round(content.length / CHARS_PER_QUESTION)));
 
 // The key points come first so the model lists them before it writes any question.
 const JSON_FORMAT = QA_JSON_FORMAT.replace(
@@ -62,10 +72,15 @@ export async function generateQuizQASet({ client, contentSection, existing = [] 
 ${avoidSection(existing)}
 ${SUBJECT_RULES}
 
-${SIZE_RULES}
+${sizeRules(expectedQuestions(contentSection))}
+
+${ANSWER_SOURCE_RULES}
+
 ${HINDI_ONLY_RULE}
 
-${JSON_FORMAT}`;
+${JSON_FORMAT}
+
+${FINAL_CHECK}`;
 
   const asked = await generateHindiQuestions({
     client,
@@ -73,14 +88,15 @@ ${JSON_FORMAT}`;
     prompt,
     options: QUIZ_COMPLETION_OPTIONS,
   });
-  const { fresh, repeats } = splitRepeats(asked, existing);
+  const { questions: checked, unchecked, removed } = await reviewAgainstLesson({ client, contentSection, questions: asked, options: QUIZ_COMPLETION_OPTIONS });
+  const { fresh, repeats } = splitRepeats(checked, existing);
   if (!fresh.length) {
-    throw Object.assign(new Error('No new questions could be made: the lesson content is already covered by the questions you have. Add more content or write some by hand.'), { statusCode: 422 });
+    throw nothingNewError(removed && !checked.length);
   }
   const questions = fresh.slice(0, QUIZ_TOTAL);
   // A short set is always reported; repeats are named only when some were actually dropped.
-  const warning = questions.length < QUIZ_TOTAL
+  const shortWarning = questions.length < QUIZ_TOTAL
     ? `Only ${questions.length} of ${QUIZ_TOTAL} questions were generated this time${repeats.length ? ': the others repeated questions already asked' : ''}.`
     : null;
-  return { questions, warning };
+  return { questions, warning: [shortWarning, uncheckedWarning(unchecked)].filter(Boolean).join(' ') || null };
 }

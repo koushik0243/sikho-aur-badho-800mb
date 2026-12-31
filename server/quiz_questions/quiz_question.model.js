@@ -19,6 +19,9 @@ const QuizQuestionSchema = new Schema(
     options:     [OptionSchema],
     difficulty:  { type: String, enum: ['beginner', 'intermediate', 'advanced'], required: true },
     explanation: { type: String, default: '' },
+    // What the teacher explained about this point, for marking (see _helpers/lessonMarking.js). Empty
+    // for hand-written and older questions. It holds the answer: never sent to a learner before it.
+    lessonContext: { type: String, default: '' },
     batchNumber: { type: Number, default: 1 },
     // How the question came to exist: 'generated' by AI, or 'created' by hand
     // by a super admin in the course builder. (Removal is tracked by deletedAt.)

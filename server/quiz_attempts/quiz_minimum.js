@@ -1,12 +1,11 @@
-// The quiz's "minimum questions to answer" rule. The learner is shown every selected question,
-// may submit once at least the minimum are answered, and may answer all of them. Saved as
-// quizSettings.maxQuestions (the field's old meaning was a maximum); 0 = every selected question.
+// The quiz's "Number of Questions to Answer" (saved as quizSettings.maxQuestions; 0 = every
+// selected question) and the marking of the questions asked.
 
 const MARKS_TOTAL = 100;
 // Each answer is judged out of this and then scaled to the question's marks.
 export const JUDGE_SCALE = 10;
 
-/** How many questions must be answered, given how many the quiz has to offer. */
+/** How many questions the quiz asks, given how many are selected for it. */
 export function requiredAnswers(settings, available) {
   return settings.maxQuestions > 0 ? settings.maxQuestions : available;
 }
@@ -17,7 +16,7 @@ export function quizBlockMessage({ available, required }) {
     return 'This quiz can\'t be started: no questions have been selected for it yet. Please contact your administrator.';
   }
   if (available < required) {
-    return `This quiz can't be started: you need to answer at least ${required} questions, but only ${available} ${available === 1 ? 'is' : 'are'} available. Please contact your administrator.`;
+    return `This quiz can't be started: it asks ${required} questions, but only ${available} ${available === 1 ? 'is' : 'are'} available. Please contact your administrator.`;
   }
   return '';
 }

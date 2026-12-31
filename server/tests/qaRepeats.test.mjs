@@ -27,6 +27,13 @@ test('avoidSection names the existing questions and is empty without any', () =>
   assert.match(avoidSection(['GST का पूरा नाम क्या है?']), /ALREADY ASKED[\s\S]*GST का पूरा नाम/);
 });
 
+// The second request, which checks the answers against the lesson: here it changes nothing.
+const isCheck = messages => messages[0].content.startsWith('You check quiz answers');
+const nothingChanged = messages => {
+  const batch = JSON.parse(messages[1].content.split('\n').find(line => line.startsWith('[{"id":0')));
+  return { choices: [{ message: { content: JSON.stringify({ results: batch }) } }] };
+};
+
 // A fake model: first answers with the questions the quiz already has, then with new ones.
 function fakeClient(existingTopics) {
   const prompts = [];
@@ -34,9 +41,10 @@ function fakeClient(existingTopics) {
   return {
     prompts,
     chat: { completions: { create: async ({ messages }) => {
+      if (isCheck(messages)) return nothingChanged(messages);
       const prompt = messages[1].content;
       prompts.push(prompt);
-      const need = Number(/generate exactly (\d+)/.exec(prompt)[1]);
+      const need = Number(/generate up to (\d+)/.exec(prompt)[1]);
       call += 1;
       // Round 1 of a tier: repeats of what exists; afterwards: questions on other topics.
       const questions = call <= QA_TIERS.length
@@ -61,7 +69,8 @@ test('Re-Generate: repeats of existing questions are dropped and asked for again
 test('without existing questions nothing is filtered and no avoid list is sent', async () => {
   const client = fakeClient([]);
   client.chat.completions.create = async ({ messages }) => {
-    const need = Number(/generate exactly (\d+)/.exec(messages[1].content)[1]);
+    if (isCheck(messages)) return nothingChanged(messages);
+    const need = Number(/generate up to (\d+)/.exec(messages[1].content)[1]);
     assert.ok(!messages[1].content.includes('ALREADY ASKED'));
     return { choices: [{ message: { content: JSON.stringify({ questions: Array.from({ length: need }, (_, i) => hindiQ(TOPICS[i % TOPICS.length], `क${i}`)) }) } }] };
   };

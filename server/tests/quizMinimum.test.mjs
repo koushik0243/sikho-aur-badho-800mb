@@ -8,7 +8,7 @@ const q = id => ({ _id: id });
 const answered = id => ({ questionId: id, status: 'answered', userAnswer: 'उत्तर' });
 const open = id => ({ questionId: id, status: 'skipped', userAnswer: '' });
 
-test('the minimum is the quiz setting; 0 means every selected question', () => {
+test('the number of questions is the quiz setting; 0 means every selected question', () => {
   assert.equal(requiredAnswers({ maxQuestions: 20 }, 30), 20);
   assert.equal(requiredAnswers({ maxQuestions: 0 }, 12), 12);
 });
@@ -20,7 +20,7 @@ test('a quiz with no selected question cannot be started', () => {
 
 test('a quiz with fewer selected questions than the minimum cannot be started', () => {
   const message = quizBlockMessage({ available: 10, required: 20 });
-  assert.match(message, /at least 20/);
+  assert.match(message, /asks 20/);
   assert.match(message, /only 10/);
 });
 

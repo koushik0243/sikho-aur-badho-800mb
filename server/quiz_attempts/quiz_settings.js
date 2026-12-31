@@ -17,14 +17,28 @@ const toInt = (v, fallback) => {
 
 const UNIT_SECONDS = { seconds: 1, minutes: 60, hours: 3600 };
 
+const isWholeFromOne = (v, max = Infinity) => /^\d+$/.test(String(v).trim()) && Number(v) >= 1 && Number(v) <= max;
+
+/** Why a quiz's settings can't be saved ('' when they can). Only the values sent are checked. */
+export function quizSettingsError(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  if (s.passingGrade !== undefined && !isWholeFromOne(s.passingGrade, 100)) {
+    return 'Passing Percentage must be a whole number from 1 to 100.';
+  }
+  if (s.maxQuestions !== undefined && !isWholeFromOne(s.maxQuestions)) {
+    return 'Number of Questions to Answer must be a whole number, 1 or more.';
+  }
+  return '';
+}
+
 /**
  * @param {object|null|undefined} raw Topic.quizSettings
  * @returns {{
  *   timeLimitSeconds: number,   // 0 = no time limit
  *   hideQuizTime: boolean,
  *   attemptsAllowed: number,    // 0 = unlimited
- *   passingGrade: number,       // percent, 0–100
- *   maxQuestions: number,       // minimum to answer (quiz_minimum.js); 0 = every selected question
+ *   passingGrade: number,       // percent, 1–100
+ *   maxQuestions: number,       // number of questions asked (quiz_minimum.js); 0 (saved before 1 was required) = every selected question
  *   quizAutoStart: boolean,
  *   questionLayout: 'single' | 'all',
  *   questionOrder: 'random' | 'sequential',
@@ -40,7 +54,7 @@ export function normalizeQuizSettings(raw) {
       : toInt(s.timeLimit, 0) * unit,
     hideQuizTime:       s.hideQuizTime === true,
     attemptsAllowed:    0, // the "Attempts Allowed" setting was removed — attempts are unlimited
-    passingGrade:       Math.min(100, toInt(s.passingGrade, DEFAULT_PASSING_GRADE)),
+    passingGrade:       Math.max(1, Math.min(100, toInt(s.passingGrade, DEFAULT_PASSING_GRADE))),
     maxQuestions:       toInt(s.maxQuestions, DEFAULT_MAX_QUESTIONS),
     quizAutoStart:      s.quizAutoStart === true,
     questionLayout:     s.questionLayout === 'all' ? 'all' : 'single',

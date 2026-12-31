@@ -1,4 +1,5 @@
 import { makeOpenAI } from '../openai_usage/openai_client.js';
+import { scoreAgainstLesson } from './lessonMarking.js';
 
 // Scores one spoken / typed answer of a chapter quiz or the aptitude test (QA C19/D12).
 // The model does not pick a mark. It lists what the QUESTION asks for (usually one thing) and
@@ -134,12 +135,14 @@ function fallbackResult({ expectedAnswer, userAnswer, maxScore }) {
 }
 
 /**
- * @param {{ kind: 'quiz'|'aptitude', questionText: string, expectedAnswer?: string, userAnswer: string, maxScore: number }} input
+ * @param {{ kind: 'quiz'|'aptitude', questionText: string, expectedAnswer?: string, lessonContext?: string, userAnswer: string, maxScore: number }} input
+ *   lessonContext — what the teacher explained (see lessonMarking.js); without it, as on older and
+ *   hand-written questions, the answer is judged against the expected answer alone
  * @returns {Promise<{ score: number, feedback: string }>}
  */
-export async function scoreAnswer({ kind, questionText, expectedAnswer = '', userAnswer, maxScore }) {
+export async function scoreAnswer({ kind, questionText, expectedAnswer = '', lessonContext = '', userAnswer, maxScore }) {
   if (!String(userAnswer || '').trim()) return { score: 0, feedback: 'No answer provided.' };
-  try {
+  const ask = async (prompt) => {
     const res = await openai().chat.completions.create({
       model: MODEL,
       temperature: 0,
@@ -151,10 +154,23 @@ export async function scoreAnswer({ kind, questionText, expectedAnswer = '', use
           role: 'system',
           content: `${ROLE[kind] || ROLE.quiz} Return JSON only. You mark workplace learners fairly and strictly on correctness: different words are fine, but a wrong answer is never marked right and encouragement never raises a mark. Answers are voice-transcribed or typed, so ignore grammar, spelling and transcription mistakes. Questions are in Hindi; the student may answer in Hindi, English or a mix. Be consistent: the same answer must always get the same verdict.`,
         },
-        { role: 'user', content: judgementPrompt({ questionText, expectedAnswer, userAnswer }) },
+        { role: 'user', content: prompt },
       ],
     });
-    const parsed = JSON.parse(res.choices[0].message.content);
+    return JSON.parse(res.choices[0].message.content);
+  };
+  try {
+    if (String(lessonContext || '').trim() && String(expectedAnswer || '').trim()) {
+      try {
+        const marked = await scoreAgainstLesson({
+          ask, questionText, expectedAnswer, lessonContext, userAnswer: String(userAnswer).slice(0, MAX_ANSWER_CHARS), maxScore,
+        });
+        return { ...marked, feedback: marked.feedback.slice(0, 300) };
+      } catch (error) {
+        console.error(`[answerScoring] marking against the lesson failed: ${String(error?.message || '').slice(0, 200)} — judging against the expected answer instead`);
+      }
+    }
+    const parsed = await ask(judgementPrompt({ questionText, expectedAnswer, userAnswer }));
     // A reply without a usable verdict is a failed judgement, not a mark of 0.
     if (!isUsableJudgement(parsed)) throw new Error('the reply had no usable verdict');
     return { score: scoreFromJudgement(parsed, maxScore), feedback: String(parsed.feedback || '').slice(0, 300) };

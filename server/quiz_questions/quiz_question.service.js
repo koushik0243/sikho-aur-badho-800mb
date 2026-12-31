@@ -2,9 +2,12 @@ import mongoose from 'mongoose';
 import { makeOpenAI } from '../openai_usage/openai_client.js';
 import QuizQuestion from './quiz_question.model.js';
 import Topic from '../topics/topic.model.js';
-import { selectedPool } from '../quiz_attempts/quiz_minimum.js';
+import { selectedPool, requiredAnswers, quizBlockMessage } from '../quiz_attempts/quiz_minimum.js';
+import { normalizeQuizSettings } from '../quiz_attempts/quiz_settings.js';
+import { questionsForAttempt } from '../quiz_attempts/quiz_draw.service.js';
 import { getLessonTranscript, limitTranscript } from '../topics/topic.transcript.js';
 import { generateQuizQASet, lessonContentSection } from '../_helpers/quizQA.js';
+import { lessonContextAfterEdit, lessonContextOf } from '../_helpers/qaHindi.js';
 
 const { ObjectId } = mongoose.Types;
 
@@ -112,6 +115,7 @@ export const generateAndSaveQuestions = async ({ courseId, chapterId, quizId, le
     options: [],
     difficulty: VALID_DIFFICULTIES.includes(tierOf(q)) ? tierOf(q) : 'beginner',
     explanation: q.explanation || '',
+    lessonContext: lessonContextOf(q),
     batchNumber,
     status: 'generated',
     deletedAt: null,
@@ -164,6 +168,12 @@ export const updateQuestion = async (updateId, data) => {
       return await QuizQuestion.findOne({ _id: updateId, deletedAt: null }).lean();
     }
 
+    if (updateFields.answer !== undefined) {
+      const stored = await QuizQuestion.findOne({ _id: updateId, deletedAt: null }).select('answer lessonContext').lean();
+      const lessonContext = lessonContextAfterEdit(stored, updateFields.answer);
+      if (lessonContext !== undefined) updateFields.lessonContext = lessonContext;
+    }
+
     updateFields.updatedAt = new Date();
 
     return await QuizQuestion.findOneAndUpdate(
@@ -199,24 +209,17 @@ export const selectedQuestions = async (topic) => {
   return selectedPool(questions, selectedIds);
 };
 
-// The learner's quiz: all the selected questions, in a fresh random order for every attempt
-// (never Basic → Intermediate → Advanced, never the builder's order). The quiz's minimum
-// (quiz_attempts/quiz_minimum.js) says how many of them must be answered.
-export const listQuestionsForLearner = async ({ quizId }) => {
+// The learner's quiz: the quiz's "Number of Questions to Answer" out of the selected ones, mixed by
+// the learner's aptitude level (quiz_attempts/quiz_draw.js), in random order (never the builder's).
+// None when the quiz can't be taken (too few selected).
+export const listQuestionsForLearner = async ({ quizId, userId }) => {
   if (!quizId || !ObjectId.isValid(quizId)) return [];
   const topic = await Topic.findById(quizId).select('courseId quizSettings').lean();
-  return shuffled(await selectedQuestions(topic));
+  const pool = await selectedQuestions(topic);
+  const count = requiredAnswers(normalizeQuizSettings(topic?.quizSettings), pool.length);
+  if (quizBlockMessage({ available: pool.length, required: count })) return [];
+  return questionsForAttempt({ userId, topic, pool, count });
 };
-
-/** A shuffled copy (Fisher–Yates); the input is left as it is. */
-export function shuffled(list) {
-  const out = [...list];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
 
 export const listQuestionsPagination = async (page, limit, filters = {}) => {
   try {
